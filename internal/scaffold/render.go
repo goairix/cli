@@ -1,0 +1,111 @@
+package scaffold
+
+import (
+	"bytes"
+	"fmt"
+	"go/format"
+	"io/fs"
+	"path"
+	"slices"
+	"strings"
+	"text/template"
+
+	"gopkg.in/yaml.v3"
+)
+
+// File contains exactly what will be written to the project.
+type File struct {
+	Data []byte
+	Mode fs.FileMode
+}
+
+type renderData struct {
+	Project
+	Modules map[string]string
+}
+
+// Render evaluates one component combination entirely against the verified pack.
+func (p *Pack) Render(project Project) (map[string]File, error) {
+	if err := project.Validate(); err != nil {
+		return nil, err
+	}
+	data := renderData{project, map[string]string{}}
+	include := func(modules map[string]string) error {
+		for mod, v := range modules {
+			if prev := data.Modules[mod]; prev != "" && prev != v {
+				return fmt.Errorf("inconsistent versions for %s: %s and %s", mod, prev, v)
+			}
+			data.Modules[mod] = v
+		}
+		return nil
+	}
+	for _, c := range project.Components {
+		spec, ok := p.Catalog.Components[c]
+		if !ok {
+			return nil, fmt.Errorf("unknown component %q", c)
+		}
+		if err := include(spec.Modules); err != nil {
+			return nil, err
+		}
+	}
+	for _, e := range p.Extras {
+		if !slices.ContainsFunc(e.Requires, func(n string) bool { return !project.Has(n) }) {
+			if err := include(e.Modules); err != nil {
+				return nil, err
+			}
+		}
+	}
+	common := template.New("root").Option("missingkey=error")
+	for _, f := range p.Files {
+		if strings.HasPrefix(f.Source, "base/_partials/") {
+			b, err := fs.ReadFile(p.FS, f.Source)
+			if err != nil {
+				return nil, err
+			}
+			if _, err = common.New(strings.TrimSuffix(path.Base(f.Source), ".tmpl")).Parse(string(b)); err != nil {
+				return nil, err
+			}
+		}
+	}
+	files := map[string]File{}
+	for _, f := range p.Files {
+		if (f.Component != "base" && f.Component != "" && !project.Has(f.Component)) || strings.HasPrefix(f.Source, "base/_partials/") {
+			continue
+		}
+		if _, ok := files[f.Target]; ok || f.Target == ".goairix.yaml" {
+			return nil, fmt.Errorf("%s collides with project file %s", f.Source, f.Target)
+		}
+		b, err := fs.ReadFile(p.FS, f.Source)
+		if err != nil {
+			return nil, err
+		}
+		if strings.HasSuffix(f.Source, ".tmpl") {
+			t, cloneErr := common.Clone()
+			if cloneErr != nil {
+				return nil, cloneErr
+			}
+			t, err = t.New(f.Source).Parse(string(b))
+			if err != nil {
+				return nil, err
+			}
+			var buf bytes.Buffer
+			if err = t.Execute(&buf, data); err != nil {
+				return nil, err
+			}
+			b = buf.Bytes()
+		}
+		if strings.HasSuffix(f.Target, ".go") {
+			b, err = format.Source(b)
+			if err != nil {
+				return nil, fmt.Errorf("%s: %w", f.Source, err)
+			}
+		}
+		files[f.Target] = File{b, f.Mode}
+	}
+	record, err := yaml.Marshal(project)
+	if err != nil {
+		return nil, err
+	}
+	files[".goairix.yaml"] = File{record, 0644}
+	return files, nil
+}
