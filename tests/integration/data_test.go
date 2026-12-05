@@ -57,21 +57,22 @@ func TestDataComponents(t *testing.T) {
 			id := strings.TrimSpace(runAt(t, dir, "docker", args...))
 			t.Cleanup(func() { runAtCleanup(t, "docker", "rm", "-f", id) })
 			addr = strings.TrimSpace(runAt(t, dir, "docker", "port", id, f.port+"/tcp"))
-			if f.key == "RABBIT" {
-				deadline := time.Now().Add(time.Minute)
-				for {
-					b, err := exec.Command("docker", "logs", id).CombinedOutput()
-					if err != nil {
-						t.Fatal(err)
-					}
-					if strings.Contains(string(b), "Server startup complete") {
-						break
-					}
-					if time.Now().After(deadline) {
-						t.Fatal("RabbitMQ did not become ready")
-					}
-					time.Sleep(250 * time.Millisecond)
+			checks := map[string][]string{
+				"MYSQL":    {"exec", id, "mysqladmin", "--protocol=tcp", "-h", "127.0.0.1", "ping"},
+				"POSTGRES": {"exec", id, "pg_isready", "-q", "-h", "127.0.0.1", "-d", "hello"},
+				"REDIS":    {"exec", id, "redis-cli", "PING"},
+				"RABBIT":   {"logs", id},
+			}
+			deadline := time.Now().Add(2 * time.Minute)
+			for {
+				out, err := exec.CommandContext(t.Context(), "docker", checks[f.key]...).CombinedOutput()
+				if err == nil && (f.key != "RABBIT" || strings.Contains(string(out), "Server startup complete")) {
+					break
 				}
+				if time.Now().After(deadline) {
+					t.Fatalf("%s readiness: %s %v", f.key, out, err)
+				}
+				time.Sleep(500 * time.Millisecond)
 			}
 			if f.key == "MYSQL" {
 				t.Setenv("FIXTURE_MYSQL_PASSWORD", "fixture")

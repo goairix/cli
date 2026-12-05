@@ -20,9 +20,11 @@ func runAt(t *testing.T, root, command string, args ...string) string {
 	cmd := exec.CommandContext(t.Context(), command, args...)
 	cmd.Dir = root
 	cmd.Env = append(os.Environ(), "GOWORK=off", "GOTOOLCHAIN=auto", "GIT_AUTHOR_NAME=Fixture", "GIT_COMMITTER_NAME=Fixture", "GIT_AUTHOR_EMAIL=test@example.org", "GIT_COMMITTER_EMAIL=test@example.org")
-	b, err := cmd.CombinedOutput()
+	var diagnostic bytes.Buffer
+	cmd.Stderr = &diagnostic
+	b, err := cmd.Output()
 	if err != nil {
-		t.Fatalf("%s %v: %v\n%s", command, args, err, b)
+		t.Fatalf("%s %v: %v\n%s%s", command, args, err, b, diagnostic.String())
 	}
 	return string(b)
 }
