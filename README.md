@@ -51,6 +51,19 @@ internal/interfaces/http/router
 
 仓储实现位于 `internal/infrastructure/persistence/repository`，通过 `internal/di/modules/hello.go` 和 Wire 装配。选中 gRPC 后会生成 `api/proto`、客户端 stub、`internal/interfaces/grpc/service` 和独立的 gRPC server。公共配置、日志、监听器和维护脚本沿用模板锁记录的 app 提交。
 
+## 给已有项目添加业务模块
+
+在 `goairix new` 创建的项目根目录执行。模块名使用小写字母和数字，以字母开头。
+
+```sh
+goairix module add user --dry-run
+goairix module add user
+```
+
+命令生成 `internal/domain/user` 的模型和领域服务、`internal/application/user` 的 DTO 和应用服务，以及 `internal/di/modules/user.go` 中的 `UserModuleSet`。在已选 HTTP 的项目中，还会生成 `internal/interfaces/http/handler/user` 和对应的请求、响应 DTO。gRPC 服务端、WebSocket 和 MQ 各自生成对应的适配器；仅选出站 gRPC 或健康监听时，这些组件没有业务协议入口。
+
+新增模块使用项目自己的 Go 模块路径，沿用项目记录的组件选择和模板锁。首次添加生成构造函数和类型，业务字段和用例由开发者定义。需要对外提供服务时，在项目的 Wire 注入器中引用 `modules.UserModuleSet`，再显式注册路由、RPC 方法或消费者。预览列出将新增的文件；遇到同名模块或路径冲突即退出。正式写入前在独立副本中编译。
+
 ## 给已有项目追加组件
 
 在 `goairix new` 创建的项目根目录执行。

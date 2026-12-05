@@ -147,6 +147,11 @@ func validateCandidate(ctx context.Context, dir string) error {
 
 // ApplyAdd rechecks the complete candidate input set while serializing this project's writers.
 func ApplyAdd(ctx context.Context, root string, changes ChangeSet) error {
+	if changes.moduleName != "" {
+		return applyChanges(ctx, root, changes, func(ctx context.Context, candidate string) error {
+			return runChild(ctx, candidate, "go", "build", "-mod=readonly", "./internal/...")
+		})
+	}
 	return applyChanges(ctx, root, changes, validateCandidate)
 }
 
@@ -231,6 +236,20 @@ func applyChanges(ctx context.Context, root string, c ChangeSet, validate func(c
 		if err := validate(ctx, candidate); err != nil {
 			return err
 		}
+		if c.moduleName != "" {
+			// A module adds source only. Keep the unmodified generation record as the
+			// journal checkpoint and publish only the files advertised by the preview.
+			if err := moduleAvailable(r, c.moduleName); err != nil {
+				return err
+			}
+			record, err := readState(copyDir, recordPath)
+			if err != nil {
+				return err
+			}
+			writes := maps.Clone(c.files)
+			writes[recordPath] = replacement{recordPath, record, record}
+			return commitCandidate(ctx, r, writes, copied)
+		}
 		candidateFiles, err := snapshot(ctx, copyDir, nil)
 		if err != nil {
 			return err
@@ -269,15 +288,20 @@ func applyChanges(ctx context.Context, root string, c ChangeSet, validate func(c
 				return fmt.Errorf("%s: missing from validated candidate", k)
 			}
 		}
-		now, err := snapshot(ctx, r, nil)
-		if err != nil {
-			return err
-		}
-		if err := sameSnapshot(copied, now); err != nil {
-			return err
-		}
-		return commitAdd(ctx, r, writes, copied)
+		return commitCandidate(ctx, r, writes, copied)
 	})
+}
+
+// Reject changes to the source tree while the candidate was being validated.
+func commitCandidate(ctx context.Context, r *os.Root, writes map[string]replacement, copied map[string]fingerprint) error {
+	now, err := snapshot(ctx, r, nil)
+	if err != nil {
+		return err
+	}
+	if err := sameSnapshot(copied, now); err != nil {
+		return err
+	}
+	return commitAdd(ctx, r, writes, copied)
 }
 
 // RecoverAdd is called before formal planning, so a crash cannot turn a partial write into a conflict.
@@ -408,6 +432,10 @@ func commitAdd(ctx context.Context, r *os.Root, writes map[string]replacement, i
 		}
 		if err = syncDir(j, "."); err != nil {
 			break
+		}
+		// A source-only module uses the existing record as a read-only checkpoint.
+		if x.Before.equal(x.After) {
+			continue
 		}
 		if err = replaceState(r, x.Path, x.Before, x.After); err != nil {
 			break

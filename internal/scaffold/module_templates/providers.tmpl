@@ -1,0 +1,38 @@
+package modules
+
+import (
+	"github.com/google/wire"
+
+	application "{{.Module}}/internal/application/{{.Name}}/service"
+	domain "{{.Module}}/internal/domain/{{.Name}}/service"
+{{- if .Has "http"}}
+	httpHandler "{{.Module}}/internal/interfaces/http/handler/{{.Name}}"
+{{- end}}
+{{- if .Has "grpc-server"}}
+	grpcService "{{.Module}}/internal/interfaces/grpc/service"
+{{- end}}
+{{- if .Has "websocket"}}
+	wsHandler "{{.Module}}/internal/interfaces/websocket/{{.Name}}"
+{{- end}}
+{{- if .Has "mq"}}
+	eventHandler "{{.Module}}/internal/interfaces/event/{{.Name}}"
+{{- end}}
+)
+
+// {{.Title}}ModuleSet makes {{.Name}} constructors available to Wire injectors.
+var {{.Title}}ModuleSet = wire.NewSet(
+	domain.New{{.Title}}DomainService,
+	application.New{{.Title}}ApplicationService,
+{{- if .Has "http"}}
+	httpHandler.NewHandler,
+{{- end}}
+{{- if .Has "grpc-server"}}
+	grpcService.New{{.Title}}Service,
+{{- end}}
+{{- if .Has "websocket"}}
+	wsHandler.NewHandler,
+{{- end}}
+{{- if .Has "mq"}}
+	eventHandler.NewHandler,
+{{- end}}
+)

@@ -42,7 +42,7 @@ type replacement struct {
 type ChangeSet struct {
 	Requested, Added, Notes, ConfigKeys []string
 	Regenerated                         []string
-	root                                string
+	root, moduleName                    string
 	files                               map[string]replacement
 	inputs                              map[string]fingerprint
 	tools                               map[string]File
@@ -122,27 +122,40 @@ func readProject(root *os.Root) (Project, error) {
 	return p, nil
 }
 
-// PlanAdd renders both component sets from the recorded pack before touching the project.
-func PlanAdd(ctx context.Context, root string, requested []string) (ChangeSet, error) {
-	c := ChangeSet{Requested: slices.Clone(requested), files: map[string]replacement{}}
+// openPlan binds a change set to the same canonical directory used by the writer lock.
+func openPlan(root string) (ChangeSet, *os.Root, error) {
+	c := ChangeSet{files: map[string]replacement{}}
 	abs, err := filepath.Abs(root)
 	if err != nil {
-		return c, err
+		return c, nil, err
 	}
 	c.root, err = filepath.EvalSymlinks(abs)
 	if err != nil {
-		return c, err
+		return c, nil, err
 	}
 	dir, err := os.OpenRoot(c.root)
+	if err != nil {
+		return c, nil, err
+	}
+	_, err = dir.Lstat(journalPath)
+	if errors.Is(err, fs.ErrNotExist) {
+		return c, dir, nil
+	}
+	_ = dir.Close()
+	if err == nil {
+		err = errors.New("unfinished add: rerun the add command without --dry-run to recover")
+	}
+	return c, nil, err
+}
+
+// PlanAdd renders both component sets from the recorded pack before touching the project.
+func PlanAdd(ctx context.Context, root string, requested []string) (ChangeSet, error) {
+	c, dir, err := openPlan(root)
 	if err != nil {
 		return c, err
 	}
 	defer func() { _ = dir.Close() }()
-	if _, err := dir.Lstat(journalPath); err == nil {
-		return c, fmt.Errorf("unfinished add: run goairix add to recover before previewing")
-	} else if !errors.Is(err, fs.ErrNotExist) {
-		return c, err
-	}
+	c.Requested = slices.Clone(requested)
 	p, err := readProject(dir)
 	if err != nil {
 		return c, err

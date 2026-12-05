@@ -17,7 +17,9 @@ import (
 	"golang.org/x/mod/modfile"
 )
 
-const usage = "goairix new <name> --module <path> --components <list> [--dry-run]\ngoairix add <component...> [--dry-run]\ngoairix version"
+const moduleUsage = "goairix module add <name> [--dry-run]"
+
+const usage = "goairix new <name> --module <path> --components <list> [--dry-run]\ngoairix add <component...> [--dry-run]\n" + moduleUsage + "\ngoairix version"
 
 // Run executes one command in root. Interactive prompts share flag validation.
 func Run(ctx context.Context, root string, args []string, in io.Reader, out io.Writer, tty bool) error {
@@ -44,6 +46,8 @@ func Run(ctx context.Context, root string, args []string, in io.Reader, out io.W
 		return nil
 	case "new":
 		return create(ctx, root, args[1:], in, out, tty)
+	case "module":
+		return addModule(ctx, root, args[1:], out)
 	case "add":
 		return add(ctx, root, args[1:], out)
 	default:
@@ -198,6 +202,31 @@ func add(ctx context.Context, root string, args []string, out io.Writer) error {
 			return err
 		}
 		return nil
+	}
+	if dry {
+		return nil
+	}
+	return scaffold.ApplyAdd(ctx, root, changes)
+}
+
+func addModule(ctx context.Context, root string, args []string, out io.Writer) error {
+	dry := len(args) == 3 && args[2] == "--dry-run"
+	if (len(args) != 2 && !dry) || args[0] != "add" {
+		return errors.New("usage: " + moduleUsage)
+	}
+	if !dry {
+		if err := scaffold.RecoverAdd(ctx, root); err != nil {
+			return err
+		}
+	}
+	changes, err := scaffold.PlanModule(ctx, root, args[1])
+	if err != nil {
+		return err
+	}
+	for _, name := range changes.Paths() {
+		if _, err := fmt.Fprintln(out, name); err != nil {
+			return err
+		}
 	}
 	if dry {
 		return nil
