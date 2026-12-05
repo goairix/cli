@@ -4,13 +4,20 @@ export GOWORK=off GOTOOLCHAIN=go1.26.11
 root=$(git rev-parse --show-toplevel)
 cd "$root"
 goimports=""
+go_changed=false
 # Format the staged blob so a partially staged file keeps its remaining edits.
 while IFS= read -r -d '' file; do
  case "$file" in *.go) ;; *) continue ;; esac
- if [[ -z "$goimports" ]]; then goimports=$(scripts/tools/resolve.sh goimports); fi
+ go_changed=true
  staged=$(mktemp); formatted=$(mktemp)
  trap 'rm -f "$staged" "$formatted"' EXIT
  git show ":$file" >"$staged"
+ # Wire and Buf own generated Go files, including their import grouping.
+ if grep -q '^// Code generated .* DO NOT EDIT\.$' "$staged"; then
+  rm -f "$staged" "$formatted"
+  continue
+ fi
+ if [[ -z "$goimports" ]]; then goimports=$(scripts/tools/resolve.sh goimports); fi
  "$goimports" -srcdir "$root/$file" <"$staged" >"$formatted"
  if ! cmp -s "$formatted" "$staged"; then
   mode=$(git ls-files --stage -- "$file" | cut -d' ' -f1)
@@ -20,7 +27,7 @@ while IFS= read -r -d '' file; do
  fi
  rm -f "$staged" "$formatted"
 done < <(git diff --cached --name-only --diff-filter=ACM -z)
-if [[ -n "$goimports" ]]; then
+if "$go_changed"; then
  go vet ./...
  go vet -vettool="$(scripts/tools/resolve.sh shadow)" ./...
  "$(scripts/tools/resolve.sh golangci-lint)" run ./...

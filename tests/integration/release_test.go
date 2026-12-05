@@ -141,6 +141,7 @@ func TestReleaseBinary(t *testing.T) {
 		releaseCmd(t, env, true, dir, "go", "test", "./...")
 		releaseCmd(t, env, true, dir, "git", "add", "-A")
 		releaseCmd(t, env, true, dir, "git", "commit", "-m", "test: exercise release hooks")
+		releaseCmd(t, env, true, dir, "./scripts/tools/generate.sh")
 		got := trackedAndUntracked(t, dir)
 		if attempt == 0 {
 			previous = got
@@ -148,7 +149,7 @@ func TestReleaseBinary(t *testing.T) {
 			assertSameProject(t, previous, got)
 		}
 		if strings.TrimSpace(releaseCmd(t, env, true, dir, "git", "status", "--porcelain")) != "" {
-			t.Fatal("first commit left changes")
+			t.Fatal("regenerating after first commit left changes")
 		}
 	}
 	for _, s := range env {
