@@ -1,0 +1,45 @@
+package hello
+
+import (
+	"errors"
+	"net/http"
+
+	"github.com/gin-gonic/gin"
+	"go.uber.org/zap"
+
+	"{{.Module}}/internal/application/hello/dto/command"
+	"{{.Module}}/internal/application/hello/service"
+	domainErrors "{{.Module}}/internal/domain/hello/errors"
+	request "{{.Module}}/internal/interfaces/http/dto/request/hello"
+	response "{{.Module}}/internal/interfaces/http/dto/response/hello"
+)
+
+type Handler struct {
+	hello service.HelloApplicationService
+	log   *zap.Logger
+}
+
+func NewHandler(hello service.HelloApplicationService, log *zap.Logger) *Handler {
+	return &Handler{hello: hello, log: log}
+}
+
+func (h *Handler) SayHello(c *gin.Context) {
+	var req request.SayHelloRequest
+	if err := c.ShouldBindQuery(&req); err != nil {
+		c.JSON(http.StatusBadRequest, response.ErrorResponse{Error: domainErrors.ErrInvalidName.Error()})
+		return
+	}
+	id := c.GetHeader("X-Request-ID")
+	out, err := h.hello.SayHello(c.Request.Context(), &command.SayHelloCommand{Name: req.Name, RequestID: id})
+	if errors.Is(err, domainErrors.ErrInvalidName) {
+		c.JSON(http.StatusBadRequest, response.ErrorResponse{Error: err.Error()})
+		return
+	}
+	if err != nil {
+		h.log.Error("hello failed", zap.Error(err))
+		c.Status(http.StatusInternalServerError)
+		return
+	}
+	h.log.Info("hello", zap.String("request_id", id))
+	c.JSON(http.StatusOK, response.HelloResponse{Greeting: out.Greeting})
+}

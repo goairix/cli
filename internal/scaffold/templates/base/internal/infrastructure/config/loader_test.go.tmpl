@@ -1,0 +1,31 @@
+package config
+
+import (
+	"testing"
+
+	"github.com/spf13/viper"
+)
+
+func TestServiceEnvironmentAndNameLimit(t *testing.T) {
+	t.Setenv("APP_ENV", "staging")
+	t.Setenv("HELLO_MAX_NAME_RUNES", "4")
+	v:=viper.New()
+	cfg,err:=decodeConfig(v)
+	if err!=nil || cfg.App.Environment!="staging" || cfg.Hello.MaxNameRunes!=4 { t.Fatalf("incorrect config: %+v, %v",cfg,err) }
+	t.Setenv("HELLO_MAX_NAME_RUNES", "0")
+	if _,err=decodeConfig(v);err==nil {t.Fatal("accepted an invalid hot-update limit")}
+}
+
+{{if .Has "storage"}}
+func TestStorageDeploymentKeys(t *testing.T) {
+	v := viper.New()
+	v.Set("storage.hw_obs", map[string]any{"access_key_id":"id", "access_key_secret":"secret", "endpoint_internal":"inner"})
+	t.Setenv("HW_OBS_ENDPOINT","outer")
+	cfg, err := decodeConfig(v)
+	if err != nil {t.Fatal(err)}
+	s := cfg.Storage.HwObs
+	if s.AccessKey!="id" || s.AccessSecret!="secret" || s.InternalEndpoint!="inner" || s.Endpoint!="outer" {
+		t.Fatal("cloud storage lost YAML or environment settings")
+	}
+}
+{{end}}

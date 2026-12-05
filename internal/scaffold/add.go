@@ -175,7 +175,9 @@ func PlanAdd(ctx context.Context, root string, requested []string) (ChangeSet, e
 	if err != nil {
 		return c, err
 	}
+	hadPublication := p.Has("registry") && p.Has("grpc-server")
 	p.Components = components
+	disableNewPublication := pack.Format >= 2 && !hadPublication && p.Has("registry") && p.Has("grpc-server")
 	targets, err := pack.Render(p)
 	if err != nil {
 		return c, err
@@ -190,6 +192,8 @@ func PlanAdd(ctx context.Context, root string, requested []string) (ChangeSet, e
 	for _, core := range []struct{ path, declaration string }{
 		{"internal/application/hello/service.go", "Service"},
 		{"internal/domain/hello/hello.go", "Repository"},
+		{"internal/application/hello/service/hello.go", "HelloApplicationService"},
+		{"internal/domain/hello/repository/hello.go", "HelloRepository"},
 	} {
 		original, exists := originals[core.path]
 		if !exists {
@@ -216,7 +220,7 @@ func PlanAdd(ctx context.Context, root string, requested []string) (ChangeSet, e
 		}
 	}
 	if helloChanged {
-		c.Notes = append(c.Notes, "Review your Hello binding: connect your replacement for domain.Repository or the SayHello use case in internal/di/components.go and internal/di/entries.go.")
+		c.Notes = append(c.Notes, "Review your Hello binding in internal/di/components.go and internal/di/entries.go. Connect the new component to your repository or SayHello use case.")
 	}
 	paths := map[string]bool{}
 	for k := range originals {
@@ -240,7 +244,7 @@ func PlanAdd(ctx context.Context, root string, requested []string) (ChangeSet, e
 		}
 		if manual && (businessBinding(k, after.Data, p.Module) ||
 			strings.HasPrefix(k, "internal/di/") && !strings.HasPrefix(k, "internal/di/provider/") ||
-			strings.HasPrefix(k, "api/buf")) {
+			strings.HasPrefix(k, "cmd/app/") || strings.HasPrefix(k, "api/buf")) {
 			c.Notes = append(c.Notes, "Manual application binding: "+k+" (supply your own business port in internal/di).")
 			continue
 		}
@@ -271,7 +275,13 @@ func PlanAdd(ctx context.Context, root string, requested []string) (ChangeSet, e
 			}
 		case aok:
 			if bok || strings.HasPrefix(k, "configs/") && path.Ext(k) == ".yaml" {
-				data, keys, err := mergeContent(k, before.Data, actual.Data, after.Data)
+				var data []byte
+				var keys []string
+				if disableNewPublication && k == "configs/config.yaml" {
+					data, keys, err = mergeYAML(k, before.Data, actual.Data, after.Data, true)
+				} else {
+					data, keys, err = mergeContent(k, before.Data, actual.Data, after.Data)
+				}
 				if err != nil {
 					conflicts = append(conflicts, err)
 					continue
@@ -326,7 +336,10 @@ func businessBinding(k string, data []byte, module string) bool {
 	if !strings.HasSuffix(k, ".go") {
 		return false
 	}
-	return bytes.Contains(data, []byte(module+"/internal/application/hello\"")) ||
-		bytes.Contains(data, []byte(module+"/internal/domain/hello\"")) ||
-		bytes.Contains(data, []byte("a.Hello"))
+	for _, root := range []string{"/internal/domain/hello", "/internal/application/hello", "/internal/infrastructure/persistence/entity/hello", "/internal/infrastructure/persistence/repository/hello", "/internal/interfaces"} {
+		if bytes.Contains(data, []byte(module+root+"/")) || bytes.Contains(data, []byte(module+root+"\"")) {
+			return true
+		}
+	}
+	return bytes.Contains(data, []byte("a.Hello"))
 }

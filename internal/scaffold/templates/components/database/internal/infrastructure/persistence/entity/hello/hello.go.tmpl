@@ -1,0 +1,9 @@
+package hello
+
+// HelloGreeting stores the editable greeting pattern at id 1.
+type HelloGreeting struct {
+	ID   uint `gorm:"primaryKey"`
+	Text string
+}
+
+func (HelloGreeting) TableName() string { return "hello_greeting" }

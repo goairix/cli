@@ -1,0 +1,118 @@
+package logger
+
+import (
+	"context"
+	"log"
+
+	"{{.Module}}/internal/infrastructure/config"
+	{{if .Has "observability"}}"github.com/goairix/observability/otelzap"{{end}}
+	"go.uber.org/zap"
+	"go.uber.org/zap/zapcore"
+)
+
+type logger struct {
+	raw        *zap.Logger
+	caller     *zap.Logger
+{{if .Has "observability"}}	exportLogs bool
+{{end}}}
+
+type Field struct {
+	Key   string
+	Value any
+}
+
+// ErrorField 错误堆栈
+func ErrorField(err error) Field {
+	return Field{Key: "error_field", Value: err}
+}
+
+func AddField(key string, value any) Field {
+	return Field{Key: key, Value: value}
+}
+
+func ZapLogger() *zap.Logger {
+	if _logger == nil {return zap.NewNop()}
+ return _logger.raw
+}
+
+var _logger *logger
+
+// InitLogger installs the application logger and transfers ownership of its rotating file.
+func InitLogger(cfg *config.Config) (func() error, error) {
+{{if .Has "observability"}}	exportLogs := cfg.Monitor.IsEnabled() && cfg.Monitor.Log.OtlpEnabled
+{{end}}	raw, closeLog, err := newZapLogger(cfg{{if .Has "observability"}}, exportLogs{{end}})
+	if err != nil {
+		return nil, err
+	}
+	_logger = &logger{raw: raw, caller: raw.WithOptions(zap.AddCallerSkip(2)){{if .Has "observability"}}, exportLogs: exportLogs{{end}}}
+	return closeLog, nil
+}
+
+func (l *logger) log({{if .Has "observability"}}ctx context.Context, {{end}}level zapcore.Level, message string, fields ...Field) {
+	// logger 未初始化时降级到标准库日志
+	if l == nil {
+		if level == zapcore.FatalLevel {
+			log.Fatalf("[FATAL] %s %v", message, fieldsToArgs(fields))
+		}
+		log.Printf("[%s] %s %v", level.CapitalString(), message, fieldsToArgs(fields))
+		return
+	}
+
+	check := l.caller.Check(level, message)
+	if check == nil {
+		return
+	}
+	zapFields := make([]zap.Field, 0, len(fields)+3)
+	for _, field := range fields {
+		if field.Key == "error_field" {
+			zapFields = append(zapFields, zap.Error(field.Value.(error)))
+		} else {
+			zapFields = append(zapFields, zap.Any(field.Key, field.Value))
+		}
+	}
+
+	{{if .Has "observability"}}zapFields = otelzap.AppendTraceFields(ctx, zapFields, l.exportLogs){{end}}
+	check.Write(zapFields...)
+}
+
+// TraceFields associates a Zap entry with the active span on both outputs.
+func TraceFields(ctx context.Context) []zap.Field {
+	{{if .Has "observability"}}return otelzap.AppendTraceFields(ctx, nil, _logger != nil && _logger.exportLogs){{else}}return nil{{end}}
+}
+
+// fieldsToArgs 将 Field 切片转为适合标准库日志输出的参数
+func fieldsToArgs(fields []Field) []any {
+	args := make([]any, 0, len(fields)*2)
+	for _, f := range fields {
+		args = append(args, f.Key, f.Value)
+	}
+	return args
+}
+
+func Debug(ctx context.Context, message string, fields ...Field) {
+	_logger.log({{if .Has "observability"}}ctx, {{end}}zapcore.DebugLevel, message, fields...)
+}
+
+func Info(ctx context.Context, message string, fields ...Field) {
+	_logger.log({{if .Has "observability"}}ctx, {{end}}zapcore.InfoLevel, message, fields...)
+}
+
+func Warn(ctx context.Context, message string, fields ...Field) {
+	_logger.log({{if .Has "observability"}}ctx, {{end}}zapcore.WarnLevel, message, fields...)
+}
+
+func Error(ctx context.Context, message string, fields ...Field) {
+	_logger.log({{if .Has "observability"}}ctx, {{end}}zapcore.ErrorLevel, message, fields...)
+}
+
+func Fatal(ctx context.Context, message string, fields ...Field) {
+	_logger.log({{if .Has "observability"}}ctx, {{end}}zapcore.FatalLevel, message, fields...)
+}
+
+func Panic(ctx context.Context, message string, fields ...Field) {
+	_logger.log({{if .Has "observability"}}ctx, {{end}}zapcore.PanicLevel, message, fields...)
+}
+
+func WithOptions(opts ...zap.Option) *zap.Logger {
+	return ZapLogger().WithOptions(opts...)
+}

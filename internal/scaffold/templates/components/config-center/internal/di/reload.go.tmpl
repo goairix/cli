@@ -1,19 +1,21 @@
 package di
 
 import (
-	"go.uber.org/zap"
 	"reflect"
 	"strings"
+
+	"go.uber.org/zap"
 
 	"{{.Module}}/internal/infrastructure/config"
 )
 
 func (a *App) update(next *config.Config) {
+	config.Publish(next)
 	a.limit.Store(int64(next.Hello.MaxNameRunes))
 	var keys []string
-	changedKeys(reflect.ValueOf(*a.cfg), reflect.ValueOf(*next), "", &keys)
+	changedKeys(reflect.ValueOf(*a.Config), reflect.ValueOf(*next), "", &keys)
 	if len(keys) > 0 {
-		a.log.Info("configuration changes require restart", zap.Strings("fields", keys))
+		a.Logger.Info("configuration changes require restart", zap.Strings("fields", keys))
 	}
 }
 

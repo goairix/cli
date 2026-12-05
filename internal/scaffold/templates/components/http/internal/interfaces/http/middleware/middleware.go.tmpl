@@ -1,0 +1,145 @@
+package middleware
+
+import (
+
+	"strconv"
+
+	"time"
+
+	"github.com/gin-gonic/gin"
+	{{if .Has "observability"}}"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/metric"
+
+	"{{.Module}}/internal/infrastructure/pkg/telemetry/metrics"{{end}}
+)
+
+// Logger 日志中间件
+func Logger() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		start := time.Now()
+		path := c.Request.URL.Path
+		method := c.Request.Method
+
+		c.Next()
+
+		// 记录请求日志
+		statusCode := c.Writer.Status()
+
+		// 状态码颜色
+		var statusColor string
+		switch {
+		case statusCode >= 200 && statusCode < 300:
+			statusColor = "\033[97;42m" // 绿色
+		case statusCode >= 300 && statusCode < 400:
+			statusColor = "\033[90;47m" // 白色
+		case statusCode >= 400 && statusCode < 500:
+			statusColor = "\033[97;43m" // 黄色
+		default:
+			statusColor = "\033[97;41m" // 红色
+		}
+
+		// 方法颜色
+		var methodColor string
+		switch method {
+		case "GET":
+			methodColor = "\033[97;44m" // 蓝色
+		case "POST":
+			methodColor = "\033[97;42m" // 绿色
+		case "PUT":
+			methodColor = "\033[97;43m" // 黄色
+		case "DELETE":
+			methodColor = "\033[97;41m" // 红色
+		case "PATCH":
+			methodColor = "\033[97;45m" // 紫色
+		case "HEAD":
+			methodColor = "\033[97;46m" // 青色
+		default:
+			methodColor = "\033[97;44m" // 蓝色
+		}
+
+		// 重置颜色
+		resetColor := "\033[0m"
+
+		_, _ = gin.DefaultWriter.Write([]byte(
+			"[GIN] " + time.Now().Format("2006/01/02 - 15:04:05") +
+				" | " + methodColor + method + resetColor +
+				" | " + path +
+				" | " + c.ClientIP() +
+				" | " + c.Request.UserAgent() +
+				" | " + time.Since(start).String() +
+				" | " + statusColor + strconv.Itoa(statusCode) + resetColor +
+				" | " + c.Errors.String() +
+				"\n",
+		))
+	}
+}
+
+// Recovery 恢复中间件
+func Recovery() gin.HandlerFunc {
+	return gin.Recovery()
+}
+
+// CORS 跨域中间件
+func CORS() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		c.Writer.Header().Set("Access-Control-Allow-Origin", "*")
+		c.Writer.Header().Set("Access-Control-Allow-Credentials", "true")
+		c.Writer.Header().Set("Access-Control-Allow-Headers", "Content-Type, Content-Length, Accept-Encoding, X-CSRF-Token, Authorization, accept, origin, Cache-Control, X-Requested-With")
+		c.Writer.Header().Set("Access-Control-Allow-Methods", "POST, OPTIONS, GET, PUT, DELETE")
+
+		if c.Request.Method == "OPTIONS" {
+			c.AbortWithStatus(204)
+			return
+		}
+
+		c.Next()
+	}
+}
+
+{{if .Has "observability"}}
+// Metrics installs instruments for this listener's current meter provider.
+func Metrics() gin.HandlerFunc {
+    meter:=metrics.Meter()
+    if meter==nil {return func(c *gin.Context){c.Next()}}
+    httpRequestCounter,_:=meter.Int64Counter("http.server.requests_total")
+    httpRequestDuration,_:=meter.Float64Histogram("http.server.duration",metric.WithUnit("s"))
+    httpRequestsInflight,_:=meter.Int64UpDownCounter("http.server.inflight")
+
+	return func(c *gin.Context) {
+		if httpRequestCounter == nil || httpRequestDuration == nil || httpRequestsInflight == nil {
+ c.Next()
+			return
+		}
+
+		route := c.FullPath()
+		method := c.Request.Method
+
+		ctx := c.Request.Context()
+
+		attrs := []attribute.KeyValue{
+			attribute.String("http.request.method", method),
+			attribute.String("http.route", route),
+		}
+
+		inflightAttrs := metric.WithAttributes(attrs...)
+		httpRequestsInflight.Add(ctx, 1, inflightAttrs)
+
+		start := time.Now()
+
+		defer func() {
+			httpRequestsInflight.Add(ctx, -1, inflightAttrs)
+
+			duration := time.Since(start).Seconds()
+			status := c.Writer.Status()
+
+			attrs = append(attrs, attribute.String("http.response.status_code", strconv.Itoa(status)))
+
+			requestAttrs := metric.WithAttributes(attrs...)
+			httpRequestCounter.Add(ctx, 1, requestAttrs)
+			httpRequestDuration.Record(ctx, duration, requestAttrs)
+		}()
+
+		c.Next()
+	}
+}
+{{end}}

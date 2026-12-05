@@ -1,76 +1,170 @@
 package di
 
 import (
-    "context"
-    {{if or (.Has "gateway") (and (.Has "registry") (.Has "grpc-server"))}}
-    "time"
-    "sync"
-    "github.com/goairix/registry"
-    etcd "github.com/goairix/registry/backend/etcd"
-    "github.com/google/uuid"
-    "{{.Module}}/internal/infrastructure/server"
-    {{end}}
-    {{if or (.Has "mq") (.Has "database") (.Has "gateway") (and (.Has "registry") (.Has "grpc-server"))}}"errors"{{end}}
-    {{if .Has "grpc-client"}}"maps";"slices"
-    "{{.Module}}/internal/di/provider"{{end}}
+	"context"
+	"errors"
+{{- if or (.Has "database") (.Has "mq") (.Has "storage") (.Has "grpc-client")}}
+	"fmt"
+{{- end}}
+{{- if and (.Has "grpc-client") (or (.Has "http") (.Has "grpc-server") (.Has "websocket") (.Has "mq"))}}
+	"maps"
+{{- end}}
+{{- if .Has "grpc-client"}}
+	"slices"
+{{- end}}
 
-    domain "{{.Module}}/internal/domain/hello"
-    memory "{{.Module}}/internal/infrastructure/persistence/hello"
+	"{{.Module}}/internal/infrastructure/config"
 )
 
-{{if or (.Has "database") (.Has "redis") (.Has "storage") (.Has "grpc-client")}}
-func (a *App) helloEnabled() bool {
-    return {{- $sep := ""}} {{if .Has "http"}}a.cfg.Server.HTTP.Enabled{{$sep = " || "}}{{end}}{{if .Has "grpc-server"}}{{$sep}}a.cfg.Server.GRPC.Enabled{{$sep = " || "}}{{end}}{{if .Has "websocket"}}{{$sep}}a.cfg.Server.WebSocket.Enabled{{else if eq $sep ""}}false{{end}}
-}
+type component string
+
+{{if or (.Has "database") (.Has "redis") (.Has "storage") (.Has "mq")}}
+const (
+
+{{if .Has "database"}}
+	componentSQL component = "database.enabled"
 {{end}}
 
-func (a *App) validate()error {
-    {{if .Has "database"}}if a.cfg.Database.Migration.Enabled && !a.cfg.Database.Enabled {return errors.New("database.migration.enabled requires database.enabled")}{{end}}
-    {{if .Has "mq"}}if a.cfg.Server.Event.Enabled && !a.cfg.MessageQueue.Enabled{return errors.New("event.hello requires message_queue.enabled")}{{end}}
-    {{if .Has "grpc-client"}}if a.helloEnabled(){{if .Has "mq"}} || a.cfg.Server.Event.Enabled{{end}} {for name:=range a.cfg.GRPCClient.Targets {if err:=a.cfg.ValidateGRPCTarget(name);err!=nil{return err}}} {{end}}
-    {{if .Has "storage"}}if a.helloEnabled() {if err:=validateStorage(a.cfg);err!=nil{return err}}{{end}}
-    return nil
-}
-
-func (a *App) openComponents(ctx context.Context) error {
-    var repo domain.Repository=memory.Memory{}
-    {{if or (.Has "database") (.Has "redis") (.Has "grpc-client")}}var err error{{end}}
-    {{if .Has "database"}}if a.cfg.Database.Enabled && (a.helloEnabled() || a.cfg.Database.Migration.Enabled) {repo,err=openDatabase(ctx,a);if err!=nil{return err}} {{end}}
-    {{if .Has "redis"}}if a.helloEnabled() && a.cfg.Redis.Enabled {repo,err=openRedis(ctx,a,repo);if err!=nil{return err}} {{end}}
-    a.Hello=wireHello(repo,func()int{return int(a.limit.Load())})
-    {{if .Has "storage"}}if a.helloEnabled() && a.cfg.Storage.Enabled {if openErr:=openStorage(ctx,a);openErr!=nil{return openErr}} {{end}}
-    {{if .Has "mq"}}if a.cfg.Server.Event.Enabled {if openErr:=openMQ(ctx,a);openErr!=nil{return openErr}} {{end}}
-    {{if .Has "grpc-client"}}if a.helloEnabled(){{if .Has "mq"}} || a.cfg.Server.Event.Enabled{{end}} {
-    a.Clients,err=provider.NewGRPCClients(a.cfg,slices.Sorted(maps.Keys(a.cfg.GRPCClient.Targets)))
-    if err!=nil{return err}
-    a.onClose(func(context.Context) error{return a.Clients.Close()})
-    }
-    {{end}}
-    return nil
-}
-
-{{if or (.Has "gateway") (and (.Has "registry") (.Has "grpc-server"))}}
-func (a *App) register(ctx context.Context,backend *etcd.Backend,bound,host string,inst registry.Instance)error{
-    a.onClose(backend.Shutdown)
-    addr,err:=server.AdvertiseAddress(bound,host)
-    if err!=nil{return err}
-    inst.ID=uuid.NewString()
-    inst.Address=addr
-    inst.Status="up"
-    op,cancel:=context.WithTimeout(ctx,5*time.Second)
-    defer cancel()
-    handle,err:=backend.Register(op,inst)
-    if err!=nil{return err}
-    a.publications=append(a.publications,handle)
-    return nil
-}
-
-func (a *App) withdrawAll(ctx context.Context)error {
-    for _, h:=range a.publications {h.Stop()}
-    results:=make([]error,len(a.publications))
-    var group sync.WaitGroup
-    for i,h:=range a.publications {group.Go(func(){results[i]=h.Revoke(ctx)})}
-    group.Wait()
-    return errors.Join(results...)
-}
+{{if .Has "redis"}}
+	componentRedis component = "redis.enabled"
 {{end}}
+
+{{if .Has "storage"}}
+	componentStorage component = "storage.enabled"
+{{end}}
+
+{{if .Has "mq"}}
+	componentMQ component = "message_queue.enabled"
+{{end}}
+
+)
+{{end}}
+
+type entrySpec struct {
+	name  string
+	hello bool
+	needs []component
+	mount func(context.Context, *App) error
+{{if .Has "grpc-client"}}
+	targets []string
+{{end}}
+}
+type requirements struct {
+	hello     bool
+	resources map[component]bool
+{{if .Has "grpc-client"}}
+	targets []string
+{{end}}
+}
+
+func serviceEntries(cfg *config.Config) []entrySpec {
+	var entries []entrySpec
+{{- if or (.Has "http") (.Has "grpc-server") (.Has "websocket")}}
+	var needs []component
+{{- if .Has "database"}}
+	if cfg.Database.Enabled == nil || *cfg.Database.Enabled {
+		needs = append(needs, componentSQL)
+	}
+{{- end}}
+{{- if .Has "redis"}}
+	if cfg.Redis.Enabled == nil || *cfg.Redis.Enabled {
+		needs = append(needs, componentRedis)
+	}
+{{- end}}
+{{- if .Has "storage"}}
+	if cfg.Storage.Enabled == nil || *cfg.Storage.Enabled {
+		needs = append(needs, componentStorage)
+	}
+{{- end}}
+{{- end}}
+{{- if and (.Has "grpc-client") (or (.Has "http") (.Has "grpc-server") (.Has "websocket") (.Has "mq"))}}
+	targets := slices.Sorted(maps.Keys(cfg.GRPCClient.Targets))
+{{- end}}
+{{- if .Has "database"}}
+	if cfg.Database.Migration.Enabled {
+		entries = append(entries, entrySpec{name: "database.migration.enabled", needs: []component{componentSQL}, mount: mountMigration})
+	}
+{{- end}}
+{{- if .Has "http"}}
+	if cfg.Server.HTTP.Enabled {
+		entries = append(entries, entrySpec{name: "http.hello", hello: true, needs: needs, mount: mountHTTP,
+{{- if .Has "grpc-client"}}
+			targets: targets,
+{{- end}}
+		})
+	}
+{{- end}}
+{{- if .Has "grpc-server"}}
+	if cfg.Server.GRPC.Enabled {
+		entries = append(entries, entrySpec{name: "grpc.hello", hello: true, needs: needs, mount: mountGRPC,
+{{- if .Has "grpc-client"}}
+			targets: targets,
+{{- end}}
+		})
+	}
+{{- end}}
+{{- if .Has "websocket"}}
+	if cfg.Server.WebSocket.Enabled {
+		entries = append(entries, entrySpec{name: "websocket.hello", hello: true, needs: needs, mount: mountWebSocket,
+{{- if .Has "grpc-client"}}
+			targets: targets,
+{{- end}}
+		})
+	}
+{{- end}}
+{{- if .Has "mq"}}
+	if cfg.Server.Event.Enabled {
+		entries = append(entries, entrySpec{name: "event.hello", needs: []component{componentMQ}, mount: mountConsumer,
+{{- if .Has "grpc-client"}}
+			targets: targets,
+{{- end}}
+		})
+	}
+{{- end}}
+	return entries
+}
+
+func resolveComponents({{if or (.Has "database") (.Has "mq") (.Has "storage") (.Has "grpc-client")}}cfg *config.Config, {{end}}entries []entrySpec) (requirements, error) {
+	req := requirements{resources: map[component]bool{}}
+	var conflicts []error
+	for _, entry := range entries {
+		if entry.hello {
+			req.hello = true
+		}
+		for _, need := range entry.needs {
+			req.resources[need] = true
+{{- if .Has "database"}}
+			if need == componentSQL && cfg.Database.Enabled != nil && !*cfg.Database.Enabled {
+				conflicts = append(conflicts, fmt.Errorf("%s requires %s", entry.name, need))
+			}
+{{- end}}
+{{- if .Has "mq"}}
+			if need == componentMQ {
+				if !cfg.MessageQueue.Enabled {
+					conflicts = append(conflicts, fmt.Errorf("%s requires %s", entry.name, need))
+				} else if cfg.MessageQueue.Driver == "redis"{{if .Has "redis"}} && cfg.Redis.Enabled != nil && !*cfg.Redis.Enabled{{end}} {
+					conflicts = append(conflicts, fmt.Errorf("%s requires {{if .Has "redis"}}redis.enabled{{else}}the redis component{{end}} (message_queue.driver=redis)", entry.name))
+				}
+			}
+{{- end}}
+{{- if .Has "storage"}}
+			if need == componentStorage {
+				if err := validateStorage(cfg); err != nil {
+					conflicts = append(conflicts, fmt.Errorf("%s: %w", entry.name, err))
+				}
+			}
+{{- end}}
+		}
+{{- if .Has "grpc-client"}}
+		for _, target := range entry.targets {
+			if err := cfg.ValidateGRPCTarget(target); err != nil {
+				conflicts = append(conflicts, fmt.Errorf("%s: %w", entry.name, err))
+			}
+			if !slices.Contains(req.targets, target) {
+				req.targets = append(req.targets, target)
+			}
+		}
+{{- end}}
+	}
+	return req, errors.Join(conflicts...)
+}

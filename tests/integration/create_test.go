@@ -128,7 +128,7 @@ func TestComponentMatrix(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cases := []string{"http", "grpc-server", "http,grpc-client", "grpc-server,registry", "http,grpc-client,registry", "websocket", "mq", "mq,observability", "gateway", "gateway,observability", "http,database", "http,redis", "http,redis,database", "http,storage", "http,storage,redis", "http,config-center", "gateway,grpc,registry,websocket,mq,storage,database,redis,config-center,observability"}
+	cases := []string{"health", "http", "grpc-server", "http,grpc-client", "grpc-server,registry", "http,grpc-client,registry", "websocket", "mq", "mq,observability", "gateway", "gateway,observability", "http,database", "http,redis", "http,redis,database", "http,storage", "http,storage,redis", "http,config-center", "health,gateway,grpc,registry,websocket,mq,storage,database,redis,config-center,observability"}
 	for _, choices := range cases {
 		t.Run(choices, func(t *testing.T) {
 			p, e := scaffold.NewProject(pack, "api-test", "corp.example/api/v2", strings.Split(choices, ","))

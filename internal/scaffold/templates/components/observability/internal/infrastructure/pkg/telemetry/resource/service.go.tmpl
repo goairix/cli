@@ -1,0 +1,11 @@
+package resource
+
+import (
+	"cmp"
+
+	"{{.Module}}/internal/infrastructure/config"
+)
+
+func ServiceName(cfg *config.Config) string {
+	return cmp.Or(cfg.Monitor.ServiceName, cfg.App.Name)
+}

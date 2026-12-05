@@ -1,0 +1,25 @@
+package logger_test
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+	"go.uber.org/zap"
+
+	"{{.Module}}/internal/infrastructure/config"
+	"{{.Module}}/internal/infrastructure/pkg/logger"
+)
+
+func TestLocalLogFile(t *testing.T) {
+	t.Chdir(t.TempDir())
+	cfg:=&config.Config{App:config.AppConfig{Name:"local-service"}}
+	closeLog,err:=logger.InitLogger(cfg)
+	require.NoError(t,err)
+	logger.ZapLogger().Info("ready",zap.String("name",cfg.App.Name))
+	require.NoError(t,closeLog())
+	data,err:=os.ReadFile(filepath.Join(config.LogPath,"local-service.log"))
+	require.NoError(t,err)
+	require.Contains(t,string(data),`"msg":"ready"`)
+}

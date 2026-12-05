@@ -1,21 +1,39 @@
 export GOWORK := off
 export GOTOOLCHAIN := go1.26.11
 
-.PHONY: run test lint wire gen-di init install-hooks proto-gen proto-lint
+.PHONY: run test lint wire wire-show gen-di init install-hooks clean-ide clean
 run:
-	go run . -config configs/config.yaml
+	go run .
 test:
 	go test ./...
 lint:
 	$$(scripts/tools/resolve.sh golangci-lint) run ./...
 wire gen-di:
 	scripts/tools/generate.sh wire
+wire-show:
+	$$(scripts/tools/resolve.sh wire) show ./internal/di
 init: install-hooks
-	scripts/tools/generate.sh
+	@test -e .env || cp .env.example .env
+{{if .Has "grpc-server"}}	@test -e proto || ln -s api/proto proto
+	@if test -d .idea && ! test -e .idea/protobuf.xml; then cp scripts/setting/protobuf.xml .idea/protobuf.xml; fi
+{{end}}	scripts/tools/generate.sh
 install-hooks:
 	./scripts/install-hooks.sh
-{{if .Has "grpc-server"}}proto-gen:
+clean-ide:
+	@if test -L proto; then rm proto; fi
+	@rm -f .idea/protobuf.xml
+clean: clean-ide{{if .Has "grpc-server"}} proto-clean
+
+.PHONY: proto proto-gen proto-lint proto-format proto-breaking proto-clean
+proto: proto-lint proto-format proto-gen
+proto-gen:
 	scripts/tools/generate.sh proto
 proto-lint:
 	@buf=$$(scripts/tools/resolve.sh buf); cd api && "$$buf" lint
+proto-format:
+	@buf=$$(scripts/tools/resolve.sh buf); cd api && "$$buf" format -w
+proto-breaking:
+	@buf=$$(scripts/tools/resolve.sh buf); cd api && "$$buf" breaking --against '.git#branch=main,subdir=api'
+proto-clean:
+	rm -rf api/generated/go
 {{end}}

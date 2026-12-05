@@ -6,37 +6,147 @@
   host: 127.0.0.1
   port: 5432
   username: postgres
-  password: ""
-  database: "{{.Name}}"
+  password: postgres
+  database:
   max_open_conns: 100
   max_idle_conns: 10
   conn_max_lifetime: 3600s
-{{end}}{{if .Has "redis"}}redis:
+  tracer_enable: false
+{{end}}
+{{if .Has "redis"}}redis:
   enabled: true
   main:
+    # 模式选择: standalone, cluster, sentinel
+    mode: standalone
+    # 单机模式配置
+    host: 127.0.0.1
+    port: 6379
+    password:
+    db: 0
+    key_prefix:
+    # 集群模式配置
+    cluster:
+      addrs:
+        - "127.0.0.1:7000"
+        - "127.0.0.1:7001"
+        - "127.0.0.1:7002"
+      password:
+    # 哨兵模式配置
+    sentinel:
+      master_name: "mymaster"
+      sentinel_addrs:
+        - "127.0.0.1:26379"
+        - "127.0.0.1:26380"
+        - "127.0.0.1:26381"
+      password:
+      sentinel_password:
+      db: 0 # sentinel database index
+    # 连接池配置
+    pool:
+      min_idle_conns: 10
+      max_retries: 3
+      pool_size: 100
+
+  cache:
     mode: standalone
     host: 127.0.0.1
     port: 6379
-    password: ""
-    db: 0
-{{end}}{{if .Has "storage"}}storage:
+    password:
+    db: 1
+    key_prefix:
+    cluster:
+      addrs: []
+      password:
+    sentinel:
+      master_name:
+      sentinel_addrs: []
+      password:
+      sentinel_password:
+      db: 1
+    pool:
+      min_idle_conns: 10
+      max_retries: 3
+      pool_size: 100
+
+  mq:
+    mode: standalone
+    host: 127.0.0.1
+    port: 6379
+    password:
+    db: 2
+    key_prefix:
+    cluster:
+      addrs: []
+      password:
+    sentinel:
+      master_name:
+      sentinel_addrs: []
+      password:
+      sentinel_password:
+      db: 2
+    pool:
+      min_idle_conns: 10
+      max_retries: 3
+      pool_size: 100
+{{end}}
+{{if .Has "redis"}}cache:
+  driver: redis
+  serializer: json
+{{end}}
+{{if .Has "storage"}}storage:
   enabled: true
   driver: local
+  cdn_domain: ""
   local:
-    root_path: uploads
-    multipart_storage: file
+    root_path: "uploads"
+    multipart_storage: "file"
+    static_enabled: false # 是否开启本地静态资源代理
   minio:
-    endpoint: "127.0.0.1:9000"
-    access_key: ""
-    access_secret: ""
-    bucket: "{{.Name}}"
-    use_ssl: false
-{{end}}{{if .Has "mq"}}message_queue:
+    endpoint: ""
+    access_key_id: ""
+    access_key_secret: ""
+    bucket: ""
+    region: ""
+    use_ssl: true
+    access_mode: "private"
+  ali_oss:
+    access_key_id: ""
+    access_key_secret: ""
+    bucket: ""
+    endpoint: ""
+    endpoint_internal: ""
+    with_internal_endpoint: false
+    access_mode: "private"
+  hw_obs:
+    access_key_id: ""
+    access_key_secret: ""
+    bucket: ""
+    endpoint: ""
+    endpoint_internal: ""
+    with_internal_endpoint: false
+    access_mode: "private"
+  tx_cos:
+    access_key_id: ""
+    access_key_secret: ""
+    endpoint: ""
+    endpoint_internal: ""
+    with_internal_endpoint: false
+    access_mode: "private"
+  s3:
+    access_key_id: ""
+    access_key_secret: ""
+    bucket: ""
+    endpoint: ""
+    endpoint_internal: ""
+    with_internal_endpoint: false
+    access_mode: "private"
+{{end}}
+{{if .Has "mq"}}message_queue:
   enabled: true
-  driver: memory
+  driver: amqp
   prefix: "{{.Name}}"
   amqp:
-    host: 127.0.0.1
+    host: localhost
     port: 5672
     username: guest
     password: guest

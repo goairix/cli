@@ -1,0 +1,11 @@
+package hello
+
+type HelloResponse struct {
+	Greeting  string `json:"greeting"`
+	RequestID string `json:"request_id,omitempty"`
+	ServedBy  string `json:"served_by,omitempty"`
+}
+
+type ErrorResponse struct {
+	Error string `json:"error"`
+}

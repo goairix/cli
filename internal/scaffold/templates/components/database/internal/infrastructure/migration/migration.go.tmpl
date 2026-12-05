@@ -1,0 +1,38 @@
+package migration
+
+import (
+	"context"
+
+	"github.com/go-gormigrate/gormigrate/v2"
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
+
+	"{{.Module}}/internal/infrastructure/persistence/entity/hello"
+)
+
+// migrations returns fresh steps for every startup, including a retry after failure.
+func migrations() []*gormigrate.Migration {
+	return []*gormigrate.Migration{
+  {
+		ID: "0001_hello_greeting",
+		Migrate: func(db *gorm.DB) error { return db.AutoMigrate(&hello.HelloGreeting{}) },
+		Rollback: func(db *gorm.DB) error { return db.Migrator().DropTable(&hello.HelloGreeting{}) },
+	},
+ }
+}
+
+func Migrate(ctx context.Context, db *gorm.DB) error {
+	return gormigrate.New(db.WithContext(ctx), gormigrate.DefaultOptions, migrations()).Migrate()
+}
+
+func Rollback(ctx context.Context, db *gorm.DB, version ...string) error {
+	m := gormigrate.New(db.WithContext(ctx), gormigrate.DefaultOptions, migrations())
+	if len(version)>0 { return m.RollbackTo(version[0]) }
+	return m.RollbackLast()
+}
+
+// Seed leaves a project's existing greeting intact across restarts.
+func Seed(ctx context.Context, db *gorm.DB) error {
+	return db.WithContext(ctx).Clauses(clause.OnConflict{DoNothing:true}).
+		Create(&hello.HelloGreeting{ID:1,Text:"Hello, {name}!"}).Error
+}

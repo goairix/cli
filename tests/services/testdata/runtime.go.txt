@@ -1,4 +1,4 @@
-package di
+package app
 
 import (
 	"compress/gzip"
@@ -47,7 +47,7 @@ func start(t *testing.T, body string) func() {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- Run(ctx, path) }()
+	go func() { done <- run(ctx, path) }()
 	stop := sync.OnceFunc(func() {
 		cancel()
 		select {
@@ -96,7 +96,7 @@ func TestGRPCRolesAndHTTPPublication(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
 	key := prefix + "config"
-	configText := fmt.Sprintf("app: {name: greeter-test, version: v2}\nhello: {max_name_runes: 64}\n")
+	configText := "app: {name: greeter-test, version: v2}\nhello: {max_name_runes: 64}\ndatabase: {enabled: false}\nredis: {enabled: false}\nstorage: {enabled: false}\n"
 	httpPort, grpcPort := port(t), port(t)
 	configText += fmt.Sprintf("config_center: {type: etcd, etcd: {endpoints: [%q], key: %q, timeout: 2s}}\n", etcd, key)
 	configText += fmt.Sprintf("gateway: {enabled: true, type: etcd, etcd: {prefix: %q, endpoints: [%q]}}\netcd: {grpc: {enabled: true, key_prefix: %q, addr: %q}}\n", prefix+"http", etcd, prefix+"grpc", etcd)
@@ -247,7 +247,7 @@ func TestComponentInstrumentation(t *testing.T) {
 			stop := start(t, body)
 			until(t, func() bool { return httpStatus(p, "Go") == 200 })
 			stop()
-			local, err := os.ReadFile("var/logs/service.log")
+			local, err := os.ReadFile("var/logs/greeter-test.log")
 			if err != nil || !strings.Contains(string(local), `"msg":"hello"`) {
 				t.Fatalf("local log: %s %v", local, err)
 			}
@@ -282,7 +282,7 @@ func TestInvalidConfiguration(t *testing.T) {
 			t.Errorf("startup panic=%v", p)
 		}
 	}()
-	if err := Run(t.Context(), path); err != nil {
+	if err := run(t.Context(), path); err != nil {
 		t.Errorf("expected a dependency panic, received %v", err)
 	}
 }
@@ -290,13 +290,13 @@ func TestInvalidConfiguration(t *testing.T) {
 func TestOverlappingPublications(t *testing.T) {
 	etcd := os.Getenv("GOAIRIX_TEST_ETCD")
 	path := filepath.Join(t.TempDir(), "config.yaml")
-	yaml := fmt.Sprintf("app: {name: collision}\nserver: {http: {enabled: true,host: 127.0.0.1}, grpc: {enabled: true,host: 127.0.0.1}}\ngateway: {enabled: true, type: etcd, etcd: {endpoints: [%q], prefix: /collision}}\netcd: {grpc: {enabled: true, addr: %q, key_prefix: /collision/sub}}", etcd, etcd)
+	yaml := fmt.Sprintf("app: {name: collision}\ndatabase: {enabled: false}\nredis: {enabled: false}\nstorage: {enabled: false}\nserver: {http: {enabled: true,host: 127.0.0.1}, grpc: {enabled: true,host: 127.0.0.1}}\ngateway: {enabled: true, type: etcd, etcd: {endpoints: [%q], prefix: /collision}}\netcd: {grpc: {enabled: true, addr: %q, key_prefix: /collision/sub}}", etcd, etcd)
 	if err := os.WriteFile(path, []byte(yaml), 0600); err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
 	defer cancel()
-	if err := Run(ctx, path); err == nil || !strings.Contains(err.Error(), "overlaps") {
+	if err := run(ctx, path); err == nil || !strings.Contains(err.Error(), "overlaps") {
 		t.Fatalf("expected overlapping namespaces error, got %v", err)
 	}
 }
@@ -317,7 +317,7 @@ func TestUnusedResourcesAndMigration(t *testing.T) {
 				t.Fatalf("dependency panic=%s", msg)
 			}
 		}()
-		_ = Run(t.Context(), path)
+		_ = run(t.Context(), path)
 	}()
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -331,13 +331,13 @@ func TestUnusedResourcesAndMigration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !cfg.Config.Database.Enabled || !cfg.Config.Redis.Enabled || !cfg.Config.Storage.Enabled {
+	if (cfg.Config.Database.Enabled != nil && !*cfg.Config.Database.Enabled) || (cfg.Config.Redis.Enabled != nil && !*cfg.Config.Redis.Enabled) || (cfg.Config.Storage.Enabled != nil && !*cfg.Config.Storage.Enabled) {
 		t.Fatal("omitted flags disabled a configured backend")
 	}
 	_ = cfg.Close()
 	ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
 	defer cancel()
-	if err := Run(ctx, path); err != nil {
+	if err := run(ctx, path); err != nil {
 		t.Fatal(err)
 	}
 	_ = l.(*net.TCPListener).SetDeadline(time.Now().Add(30 * time.Millisecond))

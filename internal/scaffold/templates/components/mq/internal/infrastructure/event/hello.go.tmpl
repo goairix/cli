@@ -1,0 +1,37 @@
+package event
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+
+	"go.uber.org/zap"
+
+	"{{.Module}}/internal/application/hello/event/handler"
+	helloEvent "{{.Module}}/internal/domain/hello/event"
+)
+
+type helloHandler struct{ application *handler.GreetedHandler }
+
+func NewHelloHandler(log *zap.Logger) Handler {
+	return &helloHandler{application: handler.NewGreetedHandler(func(_ context.Context, e helloEvent.Greeted) {
+		log.Info("hello event consumed", zap.String("request_id", e.RequestID), zap.String("served_by", e.ServedBy))
+	})}
+}
+
+// AcceptRawPayload also accepts the public hello.greeted.v1 payload without an event envelope.
+func (*helloHandler) AcceptRawPayload() bool { return true }
+
+func (*helloHandler) InterestedEventTypes() []string { return []string{helloEvent.GreetedTopic} }
+
+func (h *helloHandler) Handle(ctx context.Context, input any) error {
+	e, ok := input.(Event[json.RawMessage])
+	if !ok {
+		return fmt.Errorf("expected a Hello event with a JSON payload, got %T", input)
+	}
+	var payload helloEvent.Greeted
+	if err := json.Unmarshal(e.Payload(), &payload); err != nil {
+		return err
+	}
+	return h.application.Handle(ctx, payload)
+}

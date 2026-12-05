@@ -1,0 +1,57 @@
+package event
+
+import (
+	"context"
+
+	diEvent "{{.Module}}/internal/di/event"
+	"{{.Module}}/internal/infrastructure/config"
+	"{{.Module}}/internal/infrastructure/event"
+)
+
+// Server 事件消费者服务
+type Server struct {
+	startup       context.Context
+	cfg           *config.Config
+	eventConsumer *event.ConsumerService
+	registry      *diEvent.HandlerRegistry
+}
+
+func NewEventServer(
+	startup context.Context,
+	cfg *config.Config,
+	eventConsumer *event.ConsumerService,
+	registry *diEvent.HandlerRegistry,
+) *Server {
+	return &Server{
+		startup:       startup,
+		cfg:           cfg,
+		eventConsumer: eventConsumer,
+		registry:      registry,
+	}
+}
+
+func (s *Server) IsEnabled() bool {
+	return s.cfg.Server.Event.Enabled
+}
+
+func (s *Server) Addr() string {
+	return ""
+}
+
+func (s *Server) Name() string {
+	return "Event"
+}
+
+func (s *Server) Start() error {
+	// 事件注册
+	for _, handler := range s.registry.Handlers() {
+		if err := s.eventConsumer.SubscribeHandler(handler); err != nil {
+			return err
+		}
+	}
+	return s.eventConsumer.Start(s.startup)
+}
+
+func (s *Server) Stop(ctx context.Context) error {
+	return s.eventConsumer.Stop(ctx)
+}

@@ -1,0 +1,34 @@
+package service_test
+
+import (
+	"context"
+	"errors"
+	"testing"
+
+	"{{.Module}}/internal/application/hello/dto/command"
+	"{{.Module}}/internal/application/hello/service"
+	helloErrors "{{.Module}}/internal/domain/hello/errors"
+	domain "{{.Module}}/internal/domain/hello/service"
+)
+
+type greetings struct{ reads int }
+
+func (g *greetings) Greeting(context.Context) (string, error) {
+	g.reads++
+	return "Welcome, {name}!", nil
+}
+
+func TestSayHelloUsesCurrentLimitAndGreeting(t *testing.T) {
+	limit := 2
+	repo := &greetings{}
+	svc := service.NewHelloApplicationService(domain.NewHelloDomainService(repo), func() int { return limit })
+	cmd := &command.SayHelloCommand{Name: "  你好 ", RequestID: "one"}
+	result, err := svc.SayHello(t.Context(), cmd)
+	if err != nil || result.Greeting != "Welcome, 你好!" || result.RequestID != "one" {
+		t.Fatalf("SayHello returned %+v, %v", result, err)
+	}
+	limit = 1
+	if _, err = svc.SayHello(t.Context(), cmd); !errors.Is(err, helloErrors.ErrInvalidName) || repo.reads != 1 {
+		t.Fatalf("invalid name reached storage: reads=%d, err=%v", repo.reads, err)
+	}
+}

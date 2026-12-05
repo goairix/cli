@@ -1,0 +1,97 @@
+package websocket
+
+import (
+	"context"
+	"sync"
+
+	{{if .Has "observability"}}"go.opentelemetry.io/otel/metric"
+ "go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/trace"
+ "go.opentelemetry.io/otel/trace/noop"
+
+	"{{.Module}}/internal/infrastructure/pkg/telemetry/metrics"{{end}}
+)
+
+// MessageHandler handles frames serially on each connection and releases its sessions.
+type MessageHandler interface {
+	Text(ctx context.Context, clientID, userID string, data []byte) error
+	Binary(ctx context.Context, clientID, userID string, data []byte) error
+	Disconnect(clientID string)
+}
+
+// Hub owns the connections of one listener. The wait group includes handshakes,
+// client readers, and their child writers and session cleanup.
+type Hub struct {
+	mu                    sync.Mutex
+	clients               map[string]*Client
+	stopped               bool
+	handlers              sync.WaitGroup
+	done                  chan struct{}
+	{{if .Has "observability"}}tracer                trace.Tracer
+	connectionsTotal      metric.Int64Counter
+	messagesReceivedTotal metric.Int64Counter
+	messagesSentTotal     metric.Int64Counter
+	errorsTotal           metric.Int64Counter
+	registration          metric.Registration{{end}}
+}
+
+// NewHub constructs a hub with no background tasks. Each HTTP handler owns a client.
+func NewHub() *Hub {
+	return &Hub{
+		clients: make(map[string]*Client),
+		done:    make(chan struct{}),
+		{{if .Has "observability"}}tracer: noop.NewTracerProvider().Tracer("websocket"),{{end}}
+	}
+}
+
+// Stop rejects new handshakes and cancels pending I/O. The channel closes after
+// every admitted handshake, connection and its recognition tasks have returned.
+func (h *Hub) Stop() <-chan struct{} {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.stopped {
+		return h.done
+	}
+	h.stopped = true
+	for _, c := range h.clients {
+		c.close()
+	}
+	go func() {
+		h.handlers.Wait()
+		{{if .Has "observability"}}if h.registration != nil {
+			_ = h.registration.Unregister()
+		}
+		{{end}}close(h.done)
+	}()
+	return h.done
+}
+
+{{if .Has "observability"}}
+// EnableTelemetry installs the listener instruments before the first connection is served.
+func (h *Hub) EnableTelemetry() {
+ h.tracer=otel.Tracer("websocket")
+	meter := metrics.Meter()
+	if meter == nil {
+		return
+	}
+	conns, _ := meter.Int64ObservableGauge("websocket.server.connections", metric.WithUnit("{connection}"))
+	pending, _ := meter.Int64ObservableGauge("websocket.server.pending_messages", metric.WithUnit("{message}"))
+	if conns != nil && pending != nil {
+		h.registration, _ = meter.RegisterCallback(func(_ context.Context, o metric.Observer) error {
+			h.mu.Lock()
+			defer h.mu.Unlock()
+			var queued int
+			for _, c := range h.clients {
+				queued += len(c.send)
+			}
+			o.ObserveInt64(conns, int64(len(h.clients)))
+			o.ObserveInt64(pending, int64(queued))
+			return nil
+		}, conns, pending)
+	}
+	h.connectionsTotal, _ = meter.Int64Counter("websocket.server.connections_total", metric.WithUnit("{connection}"))
+	h.messagesReceivedTotal, _ = meter.Int64Counter("websocket.server.messages.received_total", metric.WithUnit("{message}"))
+	h.messagesSentTotal, _ = meter.Int64Counter("websocket.server.messages.sent_total", metric.WithUnit("{message}"))
+	h.errorsTotal, _ = meter.Int64Counter("websocket.server.errors_total", metric.WithUnit("{error}"))
+}
+{{end}}

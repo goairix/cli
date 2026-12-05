@@ -1,0 +1,113 @@
+package websocket
+
+import (
+	"context"
+	"time"
+
+	"github.com/gorilla/websocket"
+{{- if .Has "observability"}}
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/metric"
+{{- end}}
+
+	"{{.Module}}/internal/infrastructure/pkg/logger"
+)
+
+const (
+	writeWait = 5 * time.Second
+	maxMessageSize = 8192
+)
+
+// Client belongs to a single Hub. Only the writer goroutine writes to the socket.
+type Client struct {
+	conn *websocket.Conn
+	hub *Hub
+	handler MessageHandler
+	ctx context.Context
+	cancel context.CancelFunc
+	send chan string
+	userID, clientID string
+}
+
+func (c *Client) close() {
+	c.cancel()
+	_ = c.conn.Close()
+}
+
+func (c *Client) readMessage() {
+	c.conn.SetReadLimit(maxMessageSize)
+	for {
+{{- if .Has "observability"}}
+		ctx, span := c.hub.tracer.Start(c.ctx, "websocket.ReadMessage")
+{{- else}}
+		ctx := c.ctx
+{{- end}}
+		typ, data, err := c.conn.ReadMessage()
+		if err != nil {
+{{- if .Has "observability"}}
+			c.recordError("read_message")
+			span.RecordError(err)
+			span.SetStatus(codes.Error, err.Error())
+			span.End()
+{{- end}}
+			return
+		}
+{{- if .Has "observability"}}
+		if c.hub.messagesReceivedTotal != nil {
+			c.hub.messagesReceivedTotal.Add(ctx, 1, metric.WithAttributes(attribute.Int("message_type", typ)))
+		}
+		span.SetAttributes(attribute.Int("ws.message.type", typ), attribute.Int("ws.message.size", len(data)))
+		label := "handler_text"
+{{- end}}
+		handle := c.handler.Text
+		if typ == websocket.BinaryMessage {
+			handle = c.handler.Binary
+{{- if .Has "observability"}}
+			label = "handler_binary"
+{{- end}}
+		}
+		if err := handle(ctx, c.clientID, c.userID, data); err != nil {
+{{- if .Has "observability"}}
+			c.recordError(label)
+			span.RecordError(err)
+			span.SetStatus(codes.Error, err.Error())
+{{- end}}
+			logger.Error(ctx, "websocket message handler", logger.ErrorField(err))
+		}
+{{- if .Has "observability"}}
+		span.End()
+{{- end}}
+	}
+}
+
+{{if .Has "observability"}}
+func (c *Client) recordError(label string) {
+	if c.hub.errorsTotal != nil {
+		c.hub.errorsTotal.Add(c.ctx, 1, metric.WithAttributes(attribute.String("type", label)))
+	}
+}
+{{end}}
+// writeMessage is the only goroutine that writes application frames.
+func (c *Client) writeMessage() {
+	for {
+		select {
+		case <-c.ctx.Done():
+			return
+		case msg := <-c.send:
+			_ = c.conn.SetWriteDeadline(time.Now().Add(writeWait))
+			if err := c.conn.WriteMessage(websocket.TextMessage, StringToBytes(msg)); err != nil {
+{{- if .Has "observability"}}
+				c.recordError("write_message")
+{{- end}}
+				logger.Debug(c.ctx, "websocket write", logger.ErrorField(err))
+				return
+			}
+{{- if .Has "observability"}}
+			if c.hub.messagesSentTotal != nil {
+				c.hub.messagesSentTotal.Add(c.ctx, 1)
+			}
+{{- end}}
+		}
+	}
+}

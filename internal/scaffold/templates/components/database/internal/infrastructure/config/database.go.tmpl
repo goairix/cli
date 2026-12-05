@@ -3,12 +3,13 @@ package config
 import (
 	"time"
 
+	"github.com/spf13/viper"
 )
 
 // DatabaseConfig 数据库配置
 type DatabaseConfig struct {
-	// Enabled allows this component when requested. Disabled components open no connections.
-	Enabled         bool         `mapstructure:"enabled"`
+	// Enabled allows this component when requested. Nil preserves legacy configurations.
+	Enabled         *bool         `mapstructure:"enabled"`
 	Migration       Migration     `mapstructure:"migration"`
 	Driver          string        `mapstructure:"driver"`
 	Host            string        `mapstructure:"host"`
@@ -23,4 +24,16 @@ type DatabaseConfig struct {
 
 type Migration struct {
 	Enabled bool `mapstructure:"enabled"`
+}
+
+func databaseBindEnv(v *viper.Viper) {
+	_ = v.BindEnv("enabled", "DATABASE_ENABLED")
+	_ = v.BindEnv("host", "MAIN_DB_HOST")
+	_ = v.BindEnv("port", "MAIN_DB_PORT")
+	_ = v.BindEnv("database", "MAIN_DB_DATABASE")
+	_ = v.BindEnv("username", "MAIN_DB_USERNAME")
+	_ = v.BindEnv("password", "MAIN_DB_PASSWORD")
+	_ = v.BindEnv("tracer_enable", "MAIN_DB_TRACER_ENABLE")
+	v.SetDefault("host", "127.0.0.1")
+	v.SetDefault("port", "3306")
 }

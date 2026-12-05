@@ -1,0 +1,31 @@
+package service
+
+import (
+	"context"
+
+	"{{.Module}}/internal/domain/hello/model"
+	"{{.Module}}/internal/domain/hello/repository"
+	"{{.Module}}/internal/domain/hello/valueobject"
+)
+
+type HelloDomainService interface {
+	Greet(context.Context, string, int) (model.Greeting, error)
+}
+
+type helloDomainService struct{ repository repository.HelloRepository }
+
+func NewHelloDomainService(repo repository.HelloRepository) HelloDomainService {
+	return &helloDomainService{repository: repo}
+}
+
+func (s *helloDomainService) Greet(ctx context.Context, raw string, limit int) (model.Greeting, error) {
+	name, err := valueobject.NewName(raw, limit)
+	if err != nil {
+		return model.Greeting{}, err
+	}
+	pattern, err := s.repository.Greeting(ctx)
+	if err != nil {
+		return model.Greeting{}, err
+	}
+	return model.NewGreeting(pattern, name), nil
+}

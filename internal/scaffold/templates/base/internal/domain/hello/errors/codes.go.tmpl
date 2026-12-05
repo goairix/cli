@@ -1,0 +1,7 @@
+package errors
+
+import shared "{{.Module}}/internal/domain/shared/errors"
+
+const CodeInvalidName = "HELLO_INVALID_NAME"
+
+var ErrInvalidName = shared.NewDomainError("hello", CodeInvalidName, "name must be nonblank and within hello.max_name_runes", nil)

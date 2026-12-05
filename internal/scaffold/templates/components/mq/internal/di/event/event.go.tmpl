@@ -1,0 +1,18 @@
+package event
+
+import (
+	"{{.Module}}/internal/infrastructure/event"
+)
+
+// HandlerRegistry lists the business handlers subscribed by the event server.
+type HandlerRegistry struct {
+	handlers []event.Handler
+}
+
+func NewHandlerRegistry(hello event.Handler) *HandlerRegistry {
+	return &HandlerRegistry{handlers: []event.Handler{hello}}
+}
+
+func (r *HandlerRegistry) Handlers() []event.Handler {
+	return r.handlers
+}

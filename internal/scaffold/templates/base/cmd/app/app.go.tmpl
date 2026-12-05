@@ -2,18 +2,143 @@ package app
 
 import (
 	"context"
+	"errors"
 	"flag"
-	"os"
+	"fmt"
+	"log"
 	"os/signal"
+	"slices"
 	"syscall"
+	"time"
 
 	"{{.Module}}/internal/di"
+
+{{if or (.Has "gateway") (and (.Has "registry") (.Has "grpc-server"))}}
+	"{{.Module}}/internal/di/provider"
+{{end}}
+
+	"{{.Module}}/internal/infrastructure/pkg/logger"
+	"{{.Module}}/internal/infrastructure/server"
 )
 
-func Run() error {
-	path := flag.String("config", "configs/config.yaml", "service configuration file")
+func run(ctx context.Context, configPath ...string) (err error) {
+	runCtx, stop := context.WithCancelCause(ctx)
+	// Start the cleanup clock on the first signal or listener failure, even while
+	// a Register call is still returning its handle.
+	stopping := make(chan time.Time, 1)
+	context.AfterFunc(runCtx, func() { stopping <- time.Now() })
+	defer stop(nil)
+	app, err := di.InitApp(runCtx, configPath...)
+	if err != nil {
+		return fmt.Errorf("应用初始化失败: %w", err)
+	}
+	var started []server.Server
+{{- if or (.Has "gateway") (and (.Has "registry") (.Has "grpc-server"))}}
+	var pubs *provider.Publications
+{{- end}}
+	defer func() {
+		stop(err)
+		total, cancel := context.WithDeadline(context.WithoutCancel(ctx), (<-stopping).Add(45*time.Second))
+		defer cancel()
+		if ctx.Err() != nil && errors.Is(err, context.Canceled) {
+			err = nil
+		}
+		err = errors.Join(err, shutdown(total, started, {{if or (.Has "gateway") (and (.Has "registry") (.Has "grpc-server"))}}pubs.Withdraw{{else}}func(context.Context)error{return nil}{{end}}, app.CloseResources, app.ShutdownMonitor))
+	}()
+{{- if or (.Has "gateway") (and (.Has "registry") (.Has "grpc-server"))}}
+	pubs, err = provider.NewPublications(runCtx, app.Config)
+	if err != nil {
+		return err
+	}
+{{- end}}
+	if err = app.StartConfigWatcher(runCtx); err != nil {
+		return fmt.Errorf("配置热更新启动失败: %w", err)
+	}
+	for _, svc := range app.Servers() {
+		if err = context.Cause(runCtx); err != nil {
+			return err
+		}
+		if err = svc.Start(); err != nil {
+			return fmt.Errorf("%s 服务启动失败: %w", svc.Name(), err)
+		}
+		started = append(started, svc)
+{{- if .Has "http"}}
+		if svc == app.HTTPServer {
+			err = publishWhenReady(runCtx, stop, svc.Name(), app.HTTPServer.Serving(), func(ctx context.Context) error {
+{{- if .Has "gateway"}}
+				return pubs.PublishHTTP(ctx, svc.Addr())
+{{- else}}
+				return nil
+{{- end}}
+			})
+		}
+{{- end}}
+{{- if .Has "grpc-server"}}
+		if svc == app.GRPCServer {
+			err = publishWhenReady(runCtx, stop, svc.Name(), app.GRPCServer.Serving(), func(ctx context.Context) error {
+{{- if .Has "registry"}}
+				return pubs.PublishGRPC(ctx, svc.Addr(), app.GRPCServer.Services(), nil)
+{{- else}}
+				return nil
+{{- end}}
+			})
+		}
+{{- end}}
+{{- if .Has "websocket"}}
+		if svc == app.WSServer {
+			err = publishWhenReady(runCtx, stop, svc.Name(), app.WSServer.Serving(), func(context.Context) error { return nil })
+		}
+{{- end}}
+		if err != nil {
+			return err
+		}
+		logger.Info(runCtx, svc.Name()+" 服务已启动", logger.AddField("addr", svc.Addr()))
+	}
+	<-runCtx.Done()
+	if ctx.Err() != nil {
+		logger.Info(ctx, "正在关闭服务...")
+		return nil
+	}
+	return context.Cause(runCtx)
+}
+
+// shutdown withdraws endpoints before draining requests, and gives telemetry the
+// remainder of the same deadline. Short budgets still leave time for each phase.
+func shutdown(total context.Context, started []server.Server, withdraw, closeResources, flush func(context.Context) error) error {
+	deadline, _ := total.Deadline()
+	withdrawCtx, cancel := context.WithTimeout(total, min(5*time.Second, time.Until(deadline)/4))
+	withdrawErr := withdraw(withdrawCtx)
+	cancel()
+	reserve := min(5*time.Second, time.Until(deadline)/8)
+	work, cancelWork := context.WithDeadline(total, deadline.Add(-reserve))
+	defer cancelWork()
+	done := make(chan error, 1)
+	go func() {
+		var closeErr error
+		for _, svc := range slices.Backward(started) {
+			if e := svc.Stop(work); e != nil {
+				closeErr = errors.Join(closeErr, fmt.Errorf("停止 %s: %w", svc.Name(), e))
+			}
+		}
+		done <- errors.Join(closeErr, closeResources(work))
+	}()
+	var err error
+	select {
+	case closeErr := <-done:
+		err = closeErr
+	case <-work.Done():
+		err = work.Err()
+	}
+	return errors.Join(withdrawErr, err, flush(total))
+}
+
+func Execute() {
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
+	configPath := flag.String("config", "configs/config.yaml", "service configuration file")
 	flag.Parse()
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-	return di.Run(ctx, *path)
+	err := run(ctx, *configPath)
+	stop()
+	if err != nil {
+		log.Fatal(err)
+	}
 }

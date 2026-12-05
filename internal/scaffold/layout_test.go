@@ -28,17 +28,46 @@ func TestAppLayout(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, name := range []string{"main.go", "cmd/app/app.go", "configs/config.yaml", "internal/di/app.go", "internal/di/components.go", "internal/di/entries.go", "internal/di/wire.go", "internal/infrastructure/config/config.go", "internal/infrastructure/server/listener.go", "scripts/hooks/pre-commit", "scripts/hooks/commit-msg", "scripts/install-hooks.sh", "AGENTS.md", "Makefile"} {
+		// The path inventory covers the framework. Exercise the replacement business paths
+		// separately so a flat Hello package cannot silently bypass app's layers.
+		for _, name := range []string{
+			"internal/di/modules/hello.go", "internal/di/wire.go",
+			"internal/interfaces/http/register.go", "internal/interfaces/http/router/router.go",
+			"internal/interfaces/http/handler/hello/hello.go", "internal/domain/hello/repository/hello.go",
+			"internal/domain/hello/service/hello.go", "internal/application/hello/service/hello.go",
+		} {
 			if _, ok := files[name]; !ok {
-				t.Errorf("missing shared entry point %s", name)
+				t.Errorf("missing Hello entry point %s", name)
+			}
+		}
+		// A downstream Go project depends on these same developer commands.
+		targets := map[string]bool{}
+		for _, line := range strings.Split(string(files["Makefile"].Data), "\n") {
+			if line == "" || line[0] == '\t' || line[0] == '.' {
+				continue
+			}
+			if names, _, ok := strings.Cut(line, ":"); ok {
+				for _, n := range strings.Fields(names) {
+					targets[n] = true
+				}
+			}
+		}
+		for _, cmd := range []string{"run", "init", "wire", "wire-show", "gen-di", "install-hooks", "test", "lint", "clean", "clean-ide"} {
+			if !targets[cmd] {
+				t.Errorf("missing make target %s", cmd)
+			}
+		}
+		for _, cmd := range []string{"proto", "proto-gen", "proto-lint", "proto-format", "proto-breaking", "proto-clean"} {
+			if targets[cmd] != p.Has("grpc-server") {
+				t.Errorf("incorrect component selection for make %s", cmd)
 			}
 		}
 		for name, file := range files {
 			inner := strings.HasPrefix(name, "internal/domain/") || strings.HasPrefix(name, "internal/application/")
-			if !inner || path.Ext(name) != ".go" {
+			if !inner || path.Ext(name) != ".go" || strings.HasSuffix(name, "_test.go") {
 				continue
 			}
-			if !strings.HasPrefix(name, "internal/domain/hello/") && !strings.HasPrefix(name, "internal/application/hello/") {
+			if !strings.HasPrefix(name, "internal/domain/hello/") && !strings.HasPrefix(name, "internal/application/hello/") && !strings.HasPrefix(name, "internal/domain/shared/") {
 				t.Errorf("unexpected business module %s", name)
 			}
 			f, err := parser.ParseFile(token.NewFileSet(), name, file.Data, parser.ImportsOnly)

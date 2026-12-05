@@ -1,0 +1,89 @@
+package di
+
+import (
+	"context"
+	"errors"
+	"slices"
+{{- if .Has "mq"}}
+	"strings"
+{{- end}}
+	"testing"
+
+	"{{.Module}}/internal/infrastructure/config"
+)
+
+func TestDisabledBusinessEntriesAcquireNoResources(t *testing.T) {
+	t.Chdir(t.TempDir())
+	cfg := &config.Config{}
+	cfg.App.Name = "disabled"
+{{- if .Has "observability"}}
+	disabled := false
+	cfg.Monitor.Enabled = &disabled
+{{- end}}
+{{- if .Has "health"}}
+	cfg.Server.Health.Enabled = true
+{{- end}}
+	app, err := assemble(t.Context(), cfg, serviceEntries(cfg), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if closeErr := app.CloseResources(context.Background()); closeErr != nil {
+			t.Error(closeErr)
+		}
+	})
+	if app.Hello != nil || app.repository != nil {
+		t.Fatal("disabled business entries constructed the Hello repository or service")
+	}
+	wantListeners := 0
+{{- if .Has "health"}}
+	wantListeners = 1
+	if app.HealthServer == nil {
+		t.Fatal("health listener is missing")
+	}
+{{- end}}
+	if got := len(app.Servers()); got != wantListeners {
+		t.Fatalf("registered %d listeners, want %d", got, wantListeners)
+	}
+}
+
+func TestStartupRollbackPreservesCauseAndReleasesInReverse(t *testing.T) {
+	t.Chdir(t.TempDir())
+	cfg := &config.Config{}
+	cfg.App.Name = "rollback"
+{{- if .Has "observability"}}
+	disabled := false
+	cfg.Monitor.Enabled = &disabled
+{{- end}}
+	startErr := errors.New("mount failure")
+	closeErr := errors.New("close failure")
+	var order []int
+	entry := entrySpec{name: "failing entry", mount: func(_ context.Context, app *App) error {
+		app.own(func() error { order = append(order, 1); return nil })
+		app.own(func() error { order = append(order, 2); return closeErr })
+		return startErr
+	}}
+	_, err := assemble(t.Context(), cfg, []entrySpec{entry}, nil)
+	if !errors.Is(err, startErr) || !errors.Is(err, closeErr) {
+		t.Fatalf("startup returned %v, want both mount and close failure", err)
+	}
+	if !slices.Equal(order, []int{2, 1}) {
+		t.Fatalf("cleanup order %v, want [2 1]", order)
+	}
+}
+
+{{if .Has "mq"}}
+// The Redis MQ driver needs its own broker connection. Reject unavailable Redis
+// during assembly validation, before opening other configured resources.
+func TestRedisBrokerRequiresRedis(t *testing.T) {
+	cfg := &config.Config{}
+	cfg.MessageQueue.Enabled, cfg.MessageQueue.Driver = true, "redis"
+{{- if .Has "redis"}}
+	cfg.Redis.Enabled = new(false)
+{{- end}}
+	_, err := resolveComponents(cfg, []entrySpec{ {name: "event.hello", needs: []component{componentMQ}} })
+	if err == nil || !strings.Contains(err.Error(), "message_queue.driver=redis") {
+		t.Fatalf("expected an entry dependency error for the Redis broker, got %v", err)
+	}
+}
+{{end}}

@@ -1,0 +1,15 @@
+package model
+
+import (
+	"strings"
+
+	"{{.Module}}/internal/domain/hello/valueobject"
+)
+
+type Greeting struct{ text string }
+
+func NewGreeting(pattern string, name valueobject.Name) Greeting {
+	return Greeting{text: strings.ReplaceAll(pattern, "{name}", name.Value())}
+}
+
+func (g Greeting) Text() string { return g.text }

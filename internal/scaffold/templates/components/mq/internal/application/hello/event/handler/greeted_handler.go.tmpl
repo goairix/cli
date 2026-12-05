@@ -1,0 +1,24 @@
+package handler
+
+import (
+	"context"
+	"errors"
+
+	"{{.Module}}/internal/domain/hello/event"
+)
+
+type GreetedHandler struct {
+	record func(context.Context, event.Greeted)
+}
+
+func NewGreetedHandler(record func(context.Context, event.Greeted)) *GreetedHandler {
+	return &GreetedHandler{record: record}
+}
+
+func (h *GreetedHandler) Handle(ctx context.Context, e event.Greeted) error {
+	if e.RequestID == "" || e.ServedBy == "" {
+		return errors.New("hello event requires request_id and served_by")
+	}
+	h.record(ctx, e)
+	return nil
+}

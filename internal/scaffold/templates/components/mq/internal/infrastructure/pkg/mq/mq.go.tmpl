@@ -4,16 +4,25 @@ import (
 	"context"
 	"errors"
 	"fmt"
+{{- if .Has "redis"}}
+	"time"
+{{- end}}
 
 	"github.com/goairix/mq/adapters/memory/v2"
 	rabbitadapter "github.com/goairix/mq/adapters/rabbitmq/v2"
-
-	{{if .Has "observability"}}otelmq "github.com/goairix/mq/observability/otel/v2"{{end}}
+{{- if .Has "redis"}}
+	redisadapter "github.com/goairix/mq/adapters/redis/v2"
+{{- end}}
+{{- if .Has "observability"}}
+	otelmq "github.com/goairix/mq/observability/otel/v2"
+{{- end}}
 	mqv2 "github.com/goairix/mq/v2"
 
 	"{{.Module}}/internal/infrastructure/config"
+{{- if .Has "redis"}}
+	appredis "{{.Module}}/internal/infrastructure/pkg/redis"
+{{- end}}
 )
-
 
 type backend interface {
 	mqv2.Publisher
@@ -28,7 +37,7 @@ type Client struct {
 	closeConnection func() error
 }
 
-func newClient(backend backend, closeConnection func() error, monitorEnabled bool) (*Client, error) {
+func newClient(backend backend, closeConnection func() error{{if .Has "observability"}}, monitorEnabled bool{{end}}) {{if .Has "observability"}}(*Client, error){{else}}*Client{{end}} {
 	client := &Client{backend: backend, publisher: backend, subscriber: backend, closeConnection: closeConnection}
 	{{if .Has "observability"}}if !monitorEnabled {
 		return client, nil
@@ -39,11 +48,16 @@ func newClient(backend backend, closeConnection func() error, monitorEnabled boo
 	}
 	client.publisher = instrumentation.Publisher(backend)
 	client.subscriber = instrumentation.Subscriber(backend){{end}}
-	return client, nil
+	return client{{if .Has "observability"}}, nil{{end}}
 }
 
 // Init creates the configured MQ v2 adapter, returning nil when the queue is disabled.
 func Init(cfg *config.Config, monitorEnabled bool) (*Client, error) {
+	return Open(context.Background(), cfg, monitorEnabled)
+}
+
+// Open creates the MQ transport and checks its dedicated broker connection during startup.
+func Open(ctx context.Context, cfg *config.Config, monitorEnabled bool) (*Client, error) {
 	if cfg == nil {
 		return nil, errors.New("MQ configuration is nil")
 	}
@@ -51,13 +65,35 @@ func Init(cfg *config.Config, monitorEnabled bool) (*Client, error) {
 		return nil, nil
 	}
 
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	switch cfg.MessageQueue.Driver {
 	case "memory":
 		broker, err := memory.New(10000)
 		if err != nil {
 			return nil, fmt.Errorf("create memory MQ: %w", err)
 		}
-		return newClient(broker, nil, monitorEnabled)
+		return newClient(broker, nil{{if .Has "observability"}}, monitorEnabled{{end}}){{if not (.Has "observability")}}, nil{{end}}
+	case "redis":
+{{- if .Has "redis"}}
+		if cfg.Redis.Enabled != nil && !*cfg.Redis.Enabled {
+			return nil, errors.New("message_queue.driver=redis requires redis.enabled")
+		}
+		connectCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		defer cancel()
+		broker, err := appredis.Open(connectCtx, cfg.Redis.MQ)
+		if err != nil {
+			return nil, fmt.Errorf("connect Redis MQ: %w", err)
+		}
+		adapter, err := redisadapter.New(broker, redisadapter.Options{Prefix: cfg.MessageQueue.Prefix})
+		if err != nil {
+			return nil, errors.Join(fmt.Errorf("create Redis MQ adapter: %w", err), broker.Close())
+		}
+		return newClient(adapter, broker.Close{{if .Has "observability"}}, monitorEnabled{{end}}){{if not (.Has "observability")}}, nil{{end}}
+{{- else}}
+		return nil, errors.New("message_queue.driver=redis requires the redis component")
+{{- end}}
 	case "amqp":
 		adapter, err := newReconnectingBackend(func() (*connectionState, error) {
 			conn, err := newRabbitConnection(cfg)
@@ -78,7 +114,7 @@ func Init(cfg *config.Config, monitorEnabled bool) (*Client, error) {
 		if err != nil {
 			return nil, err
 		}
-		return newClient(adapter, nil, monitorEnabled)
+		return newClient(adapter, nil{{if .Has "observability"}}, monitorEnabled{{end}}){{if not (.Has "observability")}}, nil{{end}}
 	default:
 		return nil, fmt.Errorf("unsupported MQ driver %q", cfg.MessageQueue.Driver)
 	}

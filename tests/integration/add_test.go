@@ -48,10 +48,10 @@ func TestAddOnEditedProject(t *testing.T) {
 	if err := os.Chmod(config, 0600); err != nil {
 		t.Fatal(err)
 	}
-	route := filepath.Join(root, "internal/interfaces/http/router.go")
-	replaceFile(t, route, "return r", "r.GET(\"/invoice\", func(c *gin.Context){c.String(200, localRoute())}); return r")
-	command(true, root, "git", "add", "internal/interfaces/http/router.go")
-	putBytes(t, filepath.Join(filepath.Dir(route), "local.go"), []byte("package http\nimport \"golang.org/x/text/language\"\nfunc localRoute()string{return language.English.String()}\n"))
+	route := filepath.Join(root, "internal/interfaces/http/router/router.go")
+	replaceFile(t, route, "for _, mount := range registry.Routes {", "engine.GET(\"/invoice\", func(c *gin.Context){c.String(200, localRoute())}); for _, mount := range registry.Routes {")
+	command(true, root, "git", "add", "internal/interfaces/http/router/router.go")
+	putBytes(t, filepath.Join(filepath.Dir(route), "local.go"), []byte("package router\nimport \"golang.org/x/text/language\"\nfunc localRoute()string{return language.English.String()}\n"))
 	command(true, root, "go", "mod", "edit", "-require=golang.org/x/text@v0.44.0")
 	putBytes(t, filepath.Join(root, ".env"), []byte("SECRET=deployed\n"))
 	original := readRecord(t, root)
@@ -64,7 +64,7 @@ func TestAddOnEditedProject(t *testing.T) {
 
 	wire := filepath.Join(root, "internal/di/wire.go")
 	old := fileBytes(t, wire)
-	putBytes(t, wire, bytes.ReplaceAll(old, []byte("wire.Build(hello.New)"), []byte("wire.Build(hello.New, missingBinding)")))
+	putBytes(t, wire, bytes.ReplaceAll(old, []byte("wire.Build(modules.HelloModuleSet)"), []byte("wire.Build(modules.HelloModuleSet, missingBinding)")))
 	if bytes.Equal(old, fileBytes(t, wire)) {
 		t.Fatal("Wire fixture did not change")
 	}
@@ -74,7 +74,7 @@ func TestAddOnEditedProject(t *testing.T) {
 	putBytes(t, wire, old)
 	command(true, root, bin, "add", "redis")
 	after := projectSnapshot(t, root)
-	for _, f := range []string{"internal/interfaces/http/router.go", "internal/interfaces/http/local.go", ".git/index", ".env"} {
+	for _, f := range []string{"internal/interfaces/http/router/router.go", "internal/interfaces/http/router/local.go", ".git/index", ".env"} {
 		if before[f] != after[f] {
 			t.Errorf("%s changed", f)
 		}
@@ -133,7 +133,7 @@ func TestAddOnEditedProject(t *testing.T) {
 		endpoint := "http://" + l.Addr().String() + "/hello?name=Goairix"
 		servicePort := l.Addr().(*net.TCPAddr).Port
 		_ = l.Close()
-		start(t, "SERVER_HTTP_PORT="+strconv.Itoa(servicePort), "REDIS_ENABLED=true", "REDIS_MAIN_HOST="+host, "REDIS_MAIN_PORT="+redisPort)
+		start(t, "SERVER_HTTP_PORT="+strconv.Itoa(servicePort), "REDIS_ENABLED=true", "MAIN_REDIS_HOST="+host, "MAIN_REDIS_PORT="+redisPort)
 		fetchAddedRoute(t, endpoint, "Hello, Goairix!")
 		key := "edited:hello:greeting"
 		if pat := runAt(t, root, "docker", "exec", id, "redis-cli", "get", key); !strings.Contains(pat, "{name}") {
@@ -179,7 +179,7 @@ func TestAddWithoutHello(t *testing.T) {
 	run("../..", "go", "build", "-o", bin, "./cmd/goairix")
 	run(dir, bin, "new", "custom", "--module", "corp.example/custom", "--components", "http")
 	root := filepath.Join(dir, "custom")
-	for _, d := range []string{"internal/application/hello", "internal/domain/hello", "internal/interfaces/http", "internal/di", "internal/infrastructure/persistence/hello"} {
+	for _, d := range []string{"internal/application/hello", "internal/domain/hello", "internal/interfaces/http", "internal/di", "internal/infrastructure/persistence/repository/hello", "internal/infrastructure/server/http", "cmd/app"} {
 		if err := os.RemoveAll(filepath.Join(root, d)); err != nil {
 			t.Fatal(err)
 		}
@@ -187,21 +187,24 @@ func TestAddWithoutHello(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(root, "internal/di"), 0755); err != nil {
 		t.Fatal(err)
 	}
+	putBytes(t, filepath.Join(root, "main.go"), []byte("package main\nimport (\"context\";\"corp.example/custom/internal/di\")\nfunc main(){_ = di.Run(context.Background(),\"\")}\n"))
 	custom := []byte("package di\nimport \"context\"\nfunc Run(context.Context, string) error { return nil }\n")
 	putBytes(t, filepath.Join(root, "internal/di/app.go"), custom)
 	before := projectSnapshot(t, root)
-	out := run(root, bin, "add", "redis", "--dry-run")
+	out := run(root, bin, "add", "redis", "database", "--dry-run")
 	if !strings.Contains(out, "Manual") || !strings.Contains(out, "internal/di/components.go") {
 		t.Fatalf("missing binding guidance: %s", out)
 	}
 	assertSameProject(t, before, projectSnapshot(t, root))
-	run(root, bin, "add", "redis")
+	run(root, bin, "add", "redis", "database")
 	if !bytes.Equal(custom, fileBytes(t, filepath.Join(root, "internal/di/app.go"))) {
 		t.Fatal("custom application changed")
 	}
 	tree := projectSnapshot(t, root)
-	if _, ok := tree["internal/infrastructure/pkg/redis/client.go"]; !ok {
-		t.Fatal("missing generic Redis client")
+	for _, client := range []string{"internal/infrastructure/pkg/redis/redis.go", "internal/infrastructure/pkg/db/db.go"} {
+		if _, ok := tree[client]; !ok {
+			t.Fatalf("missing generic client %s", client)
+		}
 	}
 	for p := range tree {
 		if strings.Contains(p, "/hello/") || strings.HasSuffix(p, "/hello.go") {
@@ -219,7 +222,7 @@ func TestAddCompositions(t *testing.T) {
 		add          []string
 		file, marker string
 	}{
-		{"gateway", "http", []string{"gateway"}, "internal/di/http.go", "a.publishHTTP"},
+		{"gateway", "http", []string{"gateway"}, "cmd/app/app.go", "pubs.PublishHTTP"},
 		{"mq-monitor", "mq", []string{"observability"}, "internal/infrastructure/pkg/mq/mq.go", "instrumentation.Subscriber"},
 		{"rpc-discovery", "http", []string{"grpc-client", "registry"}, "internal/di/provider/grpc_clients.go", "NewGRPCClients"},
 	} {
@@ -232,11 +235,11 @@ func TestAddCompositions(t *testing.T) {
 			}
 			switch tc.name {
 			case "gateway":
-				if bytes.Count(fileBytes(t, filepath.Join(project, "internal/di/entries.go")), []byte("a.startHTTP(ctx)")) != 1 {
+				if bytes.Count(fileBytes(t, filepath.Join(project, "internal/di/app.go")), []byte("http.NewServer(cfg, app.HandlerRegistry)")) != 1 {
 					t.Fatal("HTTP listener is not shared")
 				}
 			case "rpc-discovery":
-				if _, err := os.Stat(filepath.Join(project, "internal/di/grpc.go")); !os.IsNotExist(err) {
+				if _, err := os.Stat(filepath.Join(project, "internal/infrastructure/server/grpc/server.go")); !os.IsNotExist(err) {
 					t.Fatalf("unexpected gRPC server, %v", err)
 				}
 			}

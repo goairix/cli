@@ -1,15 +1,7 @@
 package main
 
-import (
-	"fmt"
-	"os"
-
-	"{{.Module}}/cmd/app"
-)
+import "{{.Module}}/cmd/app"
 
 func main() {
-	if err := app.Run(); err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
-	}
+	app.Execute()
 }

@@ -4,12 +4,33 @@ package di
 
 import (
 	"github.com/google/wire"
+{{- if or (.Has "http") (.Has "grpc-server")}}
+	"go.uber.org/zap"
+{{- end}}
 
-	"{{.Module}}/internal/application/hello"
-	domain "{{.Module}}/internal/domain/hello"
+	application "{{.Module}}/internal/application/hello/service"
+	"{{.Module}}/internal/di/modules"
+	domain "{{.Module}}/internal/domain/hello/repository"
+{{- if .Has "grpc-server"}}
+	"{{.Module}}/internal/infrastructure/config"
+	grpc "{{.Module}}/internal/interfaces/grpc"
+	grpcService "{{.Module}}/internal/interfaces/grpc/service"
+{{- end}}
+{{- if .Has "http"}}
+	handler "{{.Module}}/internal/interfaces/http/handler/hello"
+{{- end}}
 )
 
-func wireHello(repo domain.Repository, limit func() int) *hello.Service {
-	wire.Build(hello.New)
-	return nil
+func wireHello(repo domain.HelloRepository, limit func() int) application.HelloApplicationService {
+	panic(wire.Build(modules.HelloModuleSet))
 }
+{{if .Has "http"}}
+func wireHTTPHello(service application.HelloApplicationService, log *zap.Logger) *handler.Handler {
+	panic(wire.Build(handler.NewHandler))
+}
+{{end}}
+{{if .Has "grpc-server"}}
+func wireGRPCHello(service application.HelloApplicationService, cfg *config.Config, log *zap.Logger) *grpc.ServiceRegistry {
+	panic(wire.Build(grpcService.NewHelloService, grpc.NewServiceRegistry))
+}
+{{end}}

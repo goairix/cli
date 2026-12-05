@@ -174,3 +174,17 @@ func TestAddDatabaseRequiresMigrationOptIn(t *testing.T) {
 		t.Fatalf("existing database settings changed: %s, %v", merged, err)
 	}
 }
+
+func TestAddGRPCPublicationRequiresOptIn(t *testing.T) {
+	base := []byte("server: {}\n")
+	target := []byte("server: {}\netcd:\n  grpc:\n    addr: localhost:2379\n")
+	out, keys, err := mergeYAML("configs/config.yaml", base, base, target, true)
+	if err != nil || !slices.Contains(keys, "etcd.grpc.enabled") || !bytes.Contains(out, []byte("enabled: false")) {
+		t.Fatalf("got %s %v %v", out, keys, err)
+	}
+	custom := []byte("server: {}\netcd:\n  grpc:\n    enabled: true\n")
+	out, _, err = mergeYAML("configs/config.yaml", base, custom, target, true)
+	if err != nil || !bytes.Contains(out, []byte("enabled: true")) {
+		t.Fatalf("lost user's explicit choice: %s, %v", out, err)
+	}
+}

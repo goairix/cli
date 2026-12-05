@@ -1,0 +1,20 @@
+package valueobject
+
+import (
+	"strings"
+	"unicode/utf8"
+
+	"{{.Module}}/internal/domain/hello/errors"
+)
+
+type Name struct{ value string }
+
+func NewName(raw string, limit int) (Name, error) {
+	name := strings.TrimSpace(raw)
+	if name == "" || !utf8.ValidString(name) || utf8.RuneCountInString(name) > limit {
+		return Name{}, errors.ErrInvalidName
+	}
+	return Name{value: name}, nil
+}
+
+func (n Name) Value() string { return n.value }

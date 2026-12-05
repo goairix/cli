@@ -1,0 +1,73 @@
+package websocket
+
+import (
+	"context"
+	"errors"
+	"net"
+	"net/http"
+	"time"
+
+	"{{.Module}}/internal/infrastructure/config"
+	"{{.Module}}/internal/infrastructure/server"
+	entry "{{.Module}}/internal/interfaces/websocket"
+)
+
+// Server owns the listener, upgraded connections and lifetime of handshake contexts.
+type Server struct {
+	config   *config.Config
+	handler  *entry.Handler
+	cancel   context.CancelFunc
+	wsServer *http.Server
+	serving  *server.Serving
+	addr     string
+}
+
+func NewServer(cfg *config.Config, handler *entry.Handler) *Server {
+	ctx, cancel := context.WithCancel(context.Background())
+	return &Server{
+		config:  cfg,
+		handler: handler,
+		cancel:  cancel,
+		addr:    server.ListenAddress(cfg.Server.WebSocket.Host, cfg.Server.WebSocket.Port),
+		wsServer: &http.Server{
+			Handler:           handler,
+			ReadHeaderTimeout: 3 * time.Second,
+			BaseContext:       func(net.Listener) context.Context { return ctx },
+		},
+	}
+}
+func (s *Server) IsEnabled() bool          { return s.config.Server.WebSocket.Enabled }
+func (s *Server) Name() string             { return "WebSocket" }
+func (s *Server) Addr() string             { return s.addr }
+func (s *Server) Serving() *server.Serving { return s.serving }
+func (s *Server) Start() error {
+	listener, err := server.ListenTCP(s.addr)
+	if err != nil {
+		s.cancel()
+		return err
+	}
+	{{if .Has "observability" -}}
+	if s.config.Monitor.IsEnabled() {
+		s.handler.EnableTelemetry()
+	}
+	{{end -}}
+	s.addr = listener.Addr().String()
+	s.serving = server.Serve(listener, s.wsServer.Serve)
+	return nil
+}
+func (s *Server) Stop(ctx context.Context) error {
+	s.cancel()
+	err := s.handler.Shutdown(ctx)
+	if e := s.wsServer.Shutdown(ctx); e != nil {
+		err = errors.Join(err, e, s.wsServer.Close())
+	}
+	if s.serving == nil {
+		return err
+	}
+	select {
+	case <-s.serving.Done:
+		return err
+	case <-ctx.Done():
+		return errors.Join(err, ctx.Err())
+	}
+}

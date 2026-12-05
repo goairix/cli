@@ -1,0 +1,17 @@
+package hello
+
+import (
+	"context"
+
+	"gorm.io/gorm"
+
+	entity "{{.Module}}/internal/infrastructure/persistence/entity/hello"
+)
+
+type Greetings struct{ DB *gorm.DB }
+
+func (r Greetings) Greeting(ctx context.Context) (string, error) {
+	var row entity.HelloGreeting
+	err := r.DB.WithContext(ctx).First(&row, 1).Error
+	return row.Text, err
+}

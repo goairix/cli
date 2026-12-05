@@ -45,11 +45,15 @@ func (c *GRPCClients) Close() error {
 // NewGRPCClients opens only declared downstreams. The caller owns the result after success.
 func NewGRPCClients(cfg *config.Config, names []string) (*GRPCClients, error) {
 	return newGRPCClients(cfg, names, func(cfg *config.Config) (rpc.ServiceDiscovery, io.Closer, error) {
-{{if .Has "registry"}}		builder, backend, err := NewGRPCDiscovery(cfg)
+{{- if .Has "registry"}}
+		builder, backend, err := NewGRPCDiscovery(cfg)
 		if err != nil {
 			return nil, nil, err
 		}
-		return rpc.NewServiceDiscovery(builder), backend, nil{{else}}return nil,nil,errors.New("discovery requires registry"){{end}}
+		return rpc.NewServiceDiscovery(builder), backend, nil
+{{- else}}
+		return nil, nil, errors.New("discovery requires registry")
+{{- end}}
 	})
 }
 

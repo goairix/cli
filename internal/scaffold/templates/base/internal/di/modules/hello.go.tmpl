@@ -1,0 +1,10 @@
+package modules
+
+import (
+	"github.com/google/wire"
+
+	application "{{.Module}}/internal/application/hello/service"
+	domain "{{.Module}}/internal/domain/hello/service"
+)
+
+var HelloModuleSet = wire.NewSet(domain.NewHelloDomainService, application.NewHelloApplicationService)

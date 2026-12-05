@@ -1,15 +1,15 @@
 package di
 
 import (
-	"github.com/goairix/observability"
+	"corp.example/data/v2/internal/infrastructure/pkg/telemetry"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 
 	"context"
-	domain "corp.example/data/v2/internal/domain/hello"
+	domain "corp.example/data/v2/internal/domain/hello/repository"
 	"corp.example/data/v2/internal/infrastructure/config"
-	memory "corp.example/data/v2/internal/infrastructure/persistence/hello"
+	memory "corp.example/data/v2/internal/infrastructure/persistence/repository/hello"
 	"github.com/goairix/fs"
 	mq "github.com/goairix/mq/v2"
 	"go.uber.org/zap"
@@ -41,19 +41,15 @@ func TestRealAdapters(t *testing.T) {
 	cfg.Database.Database = "hello"
 	cfg.Database.Migration.Enabled = true
 	core, logs := observer.New(zap.InfoLevel)
-	a := &App{cfg: cfg, log: zap.New(core), failures: make(chan error, 1)}
-	var cleanups []func(context.Context) error
+	a := &App{Config: cfg, Logger: zap.New(core)}
 	defer func() {
-		cleanups = a.closes
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		for i := len(cleanups) - 1; i >= 0; i-- {
-			if err := cleanups[i](ctx); err != nil {
-				t.Error(err)
-			}
+		if err := a.CloseResources(ctx); err != nil {
+			t.Error(err)
 		}
 	}()
-	var base domain.Repository = memory.Memory{}
+	var base domain.HelloRepository = memory.Memory{}
 	for _, driver := range []string{"mysql", "postgres"} {
 		cfg.Database.Driver = driver
 		cfg.Database.Username = "root"
@@ -68,24 +64,31 @@ func TestRealAdapters(t *testing.T) {
 		if err != nil {
 			t.Fatal(driver, err)
 		}
+		if err := mountMigration(t.Context(), a); err != nil {
+			t.Fatal(driver, err)
+		}
+		// v0.1 projects use GORM's singular table naming. Existing greetings must remain visible.
+		if !a.TxManager.GetTx(t.Context()).Migrator().HasTable("hello_greeting") {
+			t.Fatalf("%s did not preserve the hello_greeting table", driver)
+		}
 		if v, e := base.Greeting(t.Context()); e != nil || v != "Hello, {name}!" {
 			t.Fatal(driver, v, e)
 		}
 	}
 	cfg.Redis.Main.Host, cfg.Redis.Main.Port = func() (string, string) { h, p := address(t, "FIXTURE_REDIS"); return h, strconv.Itoa(p) }()
-	for _, source := range []domain.Repository{memory.Memory{}, base} {
+	for _, source := range []domain.HelloRepository{memory.Memory{}, base} {
 		repo, err := openRedis(t.Context(), a, source)
 		if err != nil {
 			t.Fatal(err)
 		}
 		key := cfg.App.Name + ":hello:greeting"
-		if err = a.Redis.Del(t.Context(), key).Err(); err != nil {
+		if err = a.RedisMain.Del(t.Context(), key).Err(); err != nil {
 			t.Fatal(err)
 		}
 		if v, e := repo.Greeting(t.Context()); e != nil || v != "Hello, {name}!" {
 			t.Fatal(v, e)
 		}
-		if err = a.Redis.Set(t.Context(), key, "cached", time.Minute).Err(); err != nil {
+		if err = a.RedisMain.Set(t.Context(), key, "cached", time.Minute).Err(); err != nil {
 			t.Fatal(err)
 		}
 		if v, e := repo.Greeting(t.Context()); e != nil || v != "cached" {
@@ -93,7 +96,8 @@ func TestRealAdapters(t *testing.T) {
 		}
 	}
 	cfg.Storage.Driver = "local"
-	cfg.Storage.Enabled = true
+	cfg.Storage.Enabled = new(true)
+	cfg.Redis.Enabled = new(false)
 	for _, state := range []string{"file", "redis"} {
 		cfg.Storage.Local.RootPath = t.TempDir()
 		cfg.Storage.Local.MultipartStorage = state
@@ -101,7 +105,7 @@ func TestRealAdapters(t *testing.T) {
 			if err := validateStorage(cfg); err == nil {
 				t.Fatal("missing redis accepted")
 			}
-			cfg.Redis.Enabled = true
+			cfg.Redis.Enabled = new(true)
 		}
 		if err := validateStorage(cfg); err != nil {
 			t.Fatal(err)
@@ -116,7 +120,7 @@ func TestRealAdapters(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if state == "redis" && !a.Redis.HExists(t.Context(), cfg.App.Name+":fs:multipart", id).Val() {
+		if state == "redis" && !a.RedisMain.HExists(t.Context(), cfg.App.Name+":fs:multipart", id).Val() {
 			t.Fatal("missing Redis multipart state")
 		}
 		etag, err := up.UploadPart(t.Context(), path, id, 1, strings.NewReader("greeting"))
@@ -141,7 +145,7 @@ func TestRealAdapters(t *testing.T) {
 	recorder := tracetest.NewSpanRecorder()
 	tp := trace.NewTracerProvider(trace.WithSpanProcessor(recorder))
 	otel.SetTracerProvider(tp)
-	a.Monitor = &observability.Runtime{}
+	a.Monitor = &telemetry.Monitor{}
 	for _, driver := range []string{"memory", "amqp"} {
 		cfg.MessageQueue.Driver = driver
 		cfg.MessageQueue.Prefix = "fixture"
@@ -153,13 +157,19 @@ func TestRealAdapters(t *testing.T) {
 		if err := openMQ(t.Context(), a); err != nil {
 			t.Fatal(err)
 		}
+		if err := mountConsumer(t.Context(), a); err != nil {
+			t.Fatal(err)
+		}
+		if err := a.EventServer.Start(); err != nil {
+			t.Fatal(err)
+		}
 		m, err := mq.NewMessage("hello.greeted.v1", []byte(`{"request_id":"`+driver+`","served_by":"a"}`))
 		if err != nil {
 			t.Fatal(err)
 		}
 		deadline := time.Now().Add(10 * time.Second)
 		for {
-			if err = a.Queue.Publish(t.Context(), m); err != nil {
+			if err = a.MessageQueue.Publish(t.Context(), m); err != nil {
 				t.Fatal(driver, err)
 			}
 			time.Sleep(25 * time.Millisecond)
@@ -169,6 +179,9 @@ func TestRealAdapters(t *testing.T) {
 			if time.Now().After(deadline) {
 				t.Fatalf("no %s delivery", driver)
 			}
+		}
+		if err := a.EventServer.Stop(t.Context()); err != nil {
+			t.Fatal(err)
 		}
 	}
 	found := map[string]bool{}

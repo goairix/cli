@@ -27,14 +27,29 @@ goairix version
 | --- | --- |
 | `http`、`websocket` | Gin HTTP 或带握手鉴权的 WebSocket 入口 |
 | `grpc-server`、`grpc-client` | gRPC 监听或出站连接，`grpc` 同时选择两者 |
+| `health` | 独立健康监听，可单独启动 |
 | `gateway` | 自动带入 HTTP，监听就绪后可向网关发布实例 |
 | `registry` | 为已选的 gRPC 角色提供发布或服务发现 |
 | `database`、`redis` | SQL 问候语仓储、缓存与未命中回源 |
 | `storage` | 文件存储、分片上传与对象存储驱动 |
-| `mq` | 进程内消息或 RabbitMQ 收发 |
+| `mq` | 支持内存与 RabbitMQ，配合 `redis` 可使用 Redis 消息驱动 |
 | `config-center`、`observability` | 可选远程配置与 OpenTelemetry |
 
-每个服务至少选择一个 HTTP、WebSocket、gRPC 服务端或 MQ 入口。工具和依赖在首次使用时下载。日常运行只启动配置中启用的组件。
+每个服务至少选择一个 HTTP、WebSocket、gRPC 服务端、健康监听或 MQ 入口。工具和依赖在首次使用时下载。日常运行只启动配置中启用的组件。
+
+## 生成项目的结构
+
+进程从 `main.go` 进入 `cmd/app.Execute`。与 app 一样，`internal/di` 在监听前校验依赖、打开已启用的资源；协议监听、实例发布和停机排空由 `cmd/app` 管理。Hello 是唯一的示例业务，HTTP 请求经过以下路径。
+
+```text
+internal/interfaces/http/router
+  → internal/interfaces/http/handler/hello
+  → internal/application/hello/service
+  → internal/domain/hello/service
+  → internal/domain/hello/repository
+```
+
+仓储实现位于 `internal/infrastructure/persistence/repository`，通过 `internal/di/modules/hello.go` 和 Wire 装配。选中 gRPC 后会生成 `api/proto`、客户端 stub、`internal/interfaces/grpc/service` 和独立的 gRPC server。公共配置、日志、监听器和维护脚本沿用模板锁记录的 app 提交。
 
 ## 给已有项目追加组件
 
@@ -61,9 +76,13 @@ goairix add grpc-client registry
 ```sh
 GOWORK=off GOTOOLCHAIN=auto go test -timeout 30m ./...
 GOWORK=off GOTOOLCHAIN=auto go test -race -timeout 30m ./...
-GOWORK=off GOTOOLCHAIN=auto go run ./cmd/templatepack -tag v0.1.0 -o goairix-templates.zip
+GOWORK=off GOTOOLCHAIN=auto go run ./cmd/templatepack -tag v0.2.0 -o goairix-templates.zip
 ```
 
 集成测试在临时目录中实际构建服务，数据库、消息和发现用例使用 Docker。也可为已有的临时服务提供 `GOAIRIX_TEST_ETCD`、`GOAIRIX_TEST_MYSQL`、`GOAIRIX_TEST_POSTGRES`、`GOAIRIX_TEST_REDIS` 和 `GOAIRIX_TEST_RABBIT`。SQL 测试在名为 `hello` 的测试库建表。MySQL 使用 root 和 `FIXTURE_MYSQL_PASSWORD`，PostgreSQL 使用 postgres 和测试密码 `fixture`。
+
+骨架验收以 `internal/scaffold/testdata/app-layout.tsv` 为基准，逐项列出对应 app 提交的 Git 路径和 blob。直接移植的公共文件验内容，按组件裁剪的文件验归属，原业务和上游专用测试有单独标记。配置默认值与该提交的 `configs/config.yaml` 对照。变更 app 基线时一起审查并更新这两份快照，再运行组件矩阵和 hooks 测试。
+
+本地 v0.2.0 模板补齐了 app 的公共骨架。v0.1.0 生成的项目保留原模板锁，升级 CLI 后可以继续使用 `add`。如需迁移已有项目的目录结构，可在另一目录生成相同组件的新骨架，将原项目业务和运行配置移植过去并测试。
 
 发布时同步更新 CLI 版本与模板清单版本。Release 说明记录上一版和本版的 app 提交、受影响组件，以及老项目继续使用原包或显式迁移所需的操作。tag 工作流构建 Linux 和 macOS 的 amd64、arm64 二进制，归档与 SHA256SUMS 随同一 Release 保存。历史项目追加组件时需要对应的原始归档。

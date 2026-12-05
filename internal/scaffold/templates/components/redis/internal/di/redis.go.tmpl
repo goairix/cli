@@ -1,4 +1,19 @@
 package di
-import("context";"errors";"github.com/redis/go-redis/v9";domain "{{.Module}}/internal/domain/hello";"{{.Module}}/internal/infrastructure/persistence/cache";redisclient "{{.Module}}/internal/infrastructure/pkg/redis")
-type redisResources struct{ Redis redis.UniversalClient }
-func openRedis(ctx context.Context,a *App,base domain.Repository)(domain.Repository,error){client,err:=redisclient.Open(a.cfg.Redis.Main);if err!=nil{return nil,err};if err=client.Ping(ctx).Err();err!=nil{return nil,errors.Join(err,client.Close())};a.Redis=client;a.onClose(func(context.Context)error{return client.Close()});return cache.Greetings{Client:client,Source:base,Key:a.cfg.App.Name+":hello:greeting"},nil}
+
+import (
+	"context"
+
+	domain "{{.Module}}/internal/domain/hello/repository"
+	"{{.Module}}/internal/infrastructure/persistence/repository/cache"
+	"{{.Module}}/internal/infrastructure/pkg/redis"
+)
+
+func openRedis(ctx context.Context, a *App, base domain.HelloRepository) (domain.HelloRepository, error) {
+	client, err := redis.Open(ctx, a.Config.Redis.Main)
+	if err != nil {
+		return nil, err
+	}
+	a.RedisMain = client
+	a.own(client.Close)
+	return cache.Greetings{Client: client, Source: base, Key: a.Config.App.Name + ":hello:greeting"}, nil
+}

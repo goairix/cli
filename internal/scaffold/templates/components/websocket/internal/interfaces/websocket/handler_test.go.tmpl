@@ -11,15 +11,16 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/gorilla/websocket"
 
-	"{{.Module}}/internal/application/hello"
+	hello "{{.Module}}/internal/application/hello/service"
+	domain "{{.Module}}/internal/domain/hello/service"
 	"{{.Module}}/internal/infrastructure/auth"
-	memory "{{.Module}}/internal/infrastructure/persistence/hello"
+	memory "{{.Module}}/internal/infrastructure/persistence/repository/hello"
 	entry "{{.Module}}/internal/interfaces/websocket"
 )
 
 func TestWebSocketIdentity(t *testing.T) {
 	v := auth.Verifier{Issuer: "test", Audience: "greeter", Secret: "unit-test-secret"}
-	h := entry.New(v, hello.New(memory.Memory{}, func() int { return 64 }))
+	h := entry.New(v, hello.NewHelloApplicationService(domain.NewHelloDomainService(memory.Memory{}), func() int { return 64 }))
 	s := httptest.NewServer(h)
 	defer s.Close()
 	url := "ws" + strings.TrimPrefix(s.URL, "http") + "/ws"
@@ -36,6 +37,9 @@ func TestWebSocketIdentity(t *testing.T) {
 	}
 	for _, bad := range []string{"", token(nil, "different"), token(func(c jwt.MapClaims) { c["iss"] = "other" }, v.Secret), token(func(c jwt.MapClaims) { c["aud"] = "other" }, v.Secret), token(func(c jwt.MapClaims) { c["token_use"] = "refresh" }, v.Secret), token(func(c jwt.MapClaims) { c["exp"] = int64(1) }, v.Secret), token(func(c jwt.MapClaims) { delete(c, "exp") }, v.Secret)} {
 		conn, resp, err := websocket.DefaultDialer.Dial(url, http.Header{"Authorization": {"Bearer " + bad}})
+		if resp != nil {
+			_ = resp.Body.Close()
+		}
 		if err == nil {
 			_ = conn.Close()
 			t.Fatal("unauthenticated connection upgraded")
@@ -43,9 +47,31 @@ func TestWebSocketIdentity(t *testing.T) {
 		if resp == nil || resp.StatusCode != 401 {
 			t.Fatalf("handshake error: %v", err)
 		}
+	}
+	valid := token(nil, v.Secret)
+	authCases := []struct {
+		header string
+		want   bool
+	}{
+		{header: "", want: true},
+		{header: "Bearer " + valid, want: true},
+		{header: "Bearer invalid", want: false},
+		{header: "Basic credential", want: false},
+	}
+	for _, tc := range authCases {
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/ws?token="+valid, nil)
+		if tc.header != "" {
+			req.Header.Set("Authorization", tc.header)
+		}
+		id, err := h.Authenticate(req)
+		if tc.want != (err == nil && id == "123") {
+			t.Fatalf("header authentication did not match expected precedence: success=%t, id=%q", tc.want, id)
+		}
+	}
+	conn, resp, err := websocket.DefaultDialer.Dial(url, http.Header{"Authorization": {"Bearer " + token(nil, v.Secret)}})
+	if resp != nil {
 		_ = resp.Body.Close()
 	}
-	conn, _, err := websocket.DefaultDialer.Dial(url, http.Header{"Authorization": {"Bearer " + token(nil, v.Secret)}})
 	if err != nil {
 		t.Fatal(err)
 	}

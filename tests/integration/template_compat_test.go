@@ -140,43 +140,44 @@ func makeCompatFixture(t *testing.T) *compatFixture {
 	replaceFile(t, filepath.Join(base, "resolve_pack.go"), "https://github.com/goairix/cli/releases/download/", srv.URL+"/goairix/cli/releases/download/")
 	f.a = filepath.Join(f.root, "cli-A")
 	f.b = filepath.Join(f.root, "cli-B")
-	f.exec(t, true, src, tool, "build", "-o", f.a, "./cmd/goairix")
-	asset := filepath.Join(f.root, "a.zip")
-	f.exec(t, true, src, tool, "run", "./cmd/templatepack", "-o", asset)
-	f.asset = fileBytes(t, asset)
-	f.payload = f.asset
-	manifest := filepath.Join(base, "templates", "manifest.json")
-	var m scaffold.Manifest
-	if err := json.Unmarshal(fileBytes(t, manifest), &m); err != nil {
+	// Build A with the exact historical asset. B has the current layout, catalog and engine.
+	templates := filepath.Join(base, "templates")
+	current := filepath.Join(f.root, "current-templates")
+	if err := os.Rename(templates, current); err != nil {
 		t.Fatal(err)
 	}
-	f.lock = scaffold.TemplateLock{Version: m.Version, AppCommit: m.AppCommit, SHA256: fmt.Sprintf("%x", sha256.Sum256(f.asset))}
-	const newer = "v64.0.1"
-	replaceFile(t, filepath.Join(base, "project.go"), "const Version = \""+m.Version+"\"", "const Version = \""+newer+"\"")
-	m.Version = newer
-	m.Catalog.Components["newer-only"] = scaffold.Component{Since: newer}
-	redisSource := ""
-	for _, file := range m.Files {
-		if file.Component == "redis" && strings.HasSuffix(file.Source, ".go.tmpl") {
-			redisSource = file.Source
-			break
-		}
+	f.asset = fileBytes(t, filepath.Join(repo, "tests/integration/testdata/templates-v0.1.0.zip"))
+	const historicalDigest = "813ab094e62b4fc51fbb52c898e26e5a2c02909749f882af8d074d5608498d99"
+	if fmt.Sprintf("%x", sha256.Sum256(f.asset)) != historicalDigest {
+		t.Fatal("historical release asset changed")
 	}
-	if redisSource == "" {
-		t.Fatal("expected at least one Redis source template")
-	}
-	redisPath := filepath.Join(base, "templates", redisSource)
-	putBytes(t, redisPath, append(fileBytes(t, redisPath), []byte("\n// Redis binding from newer release.\n")...))
-	config := filepath.Join(base, "templates", "base", "_partials", "data-config.tmpl")
-	replaceFile(t, config, "db: 0", "db: 7")
-	b, err = json.MarshalIndent(m, "", "  ")
+	archive, err := zip.NewReader(bytes.NewReader(f.asset), int64(len(f.asset)))
 	if err != nil {
 		t.Fatal(err)
 	}
-	putBytes(t, manifest, b)
+	if err := os.CopyFS(templates, archive); err != nil {
+		t.Fatal(err)
+	}
+	f.payload = f.asset
+	var old scaffold.Manifest
+	if err := json.Unmarshal(fileBytes(t, filepath.Join(templates, "manifest.json")), &old); err != nil {
+		t.Fatal(err)
+	}
+	f.lock = scaffold.TemplateLock{Version: old.Version, AppCommit: old.AppCommit, SHA256: historicalDigest}
+	versionFile := filepath.Join(base, "project.go")
+	versionLine := func(v string) string { return fmt.Sprintf("const Version = %q", v) }
+	replaceFile(t, versionFile, versionLine(scaffold.Version), versionLine(old.Version))
+	f.exec(t, true, src, tool, "build", "-o", f.a, "./cmd/goairix")
+	if err := os.RemoveAll(templates); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(current, templates); err != nil {
+		t.Fatal(err)
+	}
+	replaceFile(t, versionFile, versionLine(old.Version), versionLine(scaffold.Version))
 	f.exec(t, true, src, tool, "build", "-o", f.b, "./cmd/goairix")
 	newZip := filepath.Join(f.root, "b.zip")
-	f.exec(t, true, src, tool, "run", "./cmd/templatepack", "-tag", newer, "-o", newZip)
+	f.exec(t, true, src, tool, "run", "./cmd/templatepack", "-tag", scaffold.Version, "-o", newZip)
 	if bytes.Equal(fileBytes(t, newZip), f.asset) {
 		t.Fatal("the fixture releases must differ")
 	}
@@ -403,7 +404,7 @@ func wrongPackFormat(t *testing.T, asset []byte) []byte {
 func TestLockedPackFailurePreservesProject(t *testing.T) {
 	f := makeCompatFixture(t)
 	for _, tc := range []struct{ name, expects string }{
-		{"unreachable", "HTTP 503"}, {"missing asset", "HTTP 404"}, {"interrupted", "EOF"}, {"wrong digest", "SHA-256"}, {"corrupt cache", "remove invalid template cache"}, {"wrong tag", "does not match lock"}, {"wrong commit", "does not match lock"}, {"unknown format", "unsupported template pack format"}, {"newer-only component", "v64.0.1"},
+		{"unreachable", "HTTP 503"}, {"missing asset", "HTTP 404"}, {"interrupted", "EOF"}, {"wrong digest", "SHA-256"}, {"corrupt cache", "remove invalid template cache"}, {"wrong tag", "does not match lock"}, {"wrong commit", "does not match lock"}, {"unknown format", "unsupported template pack format"}, {"newer-only component", "v0.2.0"},
 	} {
 		for _, dry := range []bool{true, false} {
 			t.Run(fmt.Sprintf("%s/preview=%v", tc.name, dry), func(t *testing.T) {
@@ -440,7 +441,7 @@ func TestLockedPackFailurePreservesProject(t *testing.T) {
 					payload = wrongPackFormat(t, payload)
 					record.Template.SHA256 = fmt.Sprintf("%x", sha256.Sum256(payload))
 				case "newer-only component":
-					component = "newer-only"
+					component = "health"
 				}
 				b, err := yaml.Marshal(record)
 				if err != nil {

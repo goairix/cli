@@ -1,0 +1,206 @@
+package event
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	mqv2 "github.com/goairix/mq/v2"
+	"go.uber.org/zap"
+	"{{.Module}}/internal/infrastructure/config"
+	appmq "{{.Module}}/internal/infrastructure/pkg/mq"
+)
+
+type testEventHandler struct {
+	received chan BaseDomainEvent[json.RawMessage]
+}
+
+func (h *testEventHandler) InterestedEventTypes() []string { return []string{"catalog.changed"} }
+
+func (h *testEventHandler) Handle(_ context.Context, event any) error {
+	h.received <- event.(BaseDomainEvent[json.RawMessage])
+	return nil
+}
+
+func TestMQV2PublishesAndConsumesDomainEvent(t *testing.T) {
+	client, err := appmq.Init(&config.Config{MessageQueue: config.MessageQueue{Enabled: true, Driver: "memory"}}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = client.Close(context.Background()) })
+	bus := NewMQEventBus(client)
+	consumer := NewEventConsumerService(client, zap.NewNop())
+	handler := &testEventHandler{received: make(chan BaseDomainEvent[json.RawMessage], 1)}
+	if err := consumer.SubscribeHandler(handler); err != nil {
+		t.Fatal(err)
+	}
+	if err := consumer.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = consumer.Stop(context.Background()) })
+	if err := bus.PublishEvent(context.Background(), NewDomainEvent("catalog.changed", "item-1", "item", map[string]string{"name": "a.txt"})); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case got := <-handler.received:
+		if got.Type != "catalog.changed" || got.AggID != "item-1" || got.AggName != "item" || string(got.Data) != `{"name":"a.txt"}` {
+			t.Fatalf("unexpected event: %+v", got)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for domain event")
+	}
+	if err := consumer.Stop(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+type flakySubscriber struct {
+	message mqv2.Message
+	calls   atomic.Int32
+}
+
+func (s *flakySubscriber) Prepare(context.Context, mqv2.Subscription) error { return nil }
+
+func (s *flakySubscriber) Run(ctx context.Context, _ mqv2.Subscription, handler mqv2.Handler) error {
+	if s.calls.Add(1) == 1 {
+		return errors.New("temporary broker failure")
+	}
+	if err := handler(ctx, s.message); err != nil {
+		return err
+	}
+	<-ctx.Done()
+	return ctx.Err()
+}
+
+func TestConsumerRestartsAfterTransportFailure(t *testing.T) {
+	payload, err := json.Marshal(NewDomainEvent("catalog.changed", "item-2", "item", map[string]string{"name": "b.txt"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	msg, err := mqv2.NewMessage("catalog.changed", payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	transport := &flakySubscriber{message: msg}
+	consumer := NewEventConsumerService(transport, zap.NewNop())
+	handler := &testEventHandler{received: make(chan BaseDomainEvent[json.RawMessage], 1)}
+	if err := consumer.SubscribeHandler(handler); err != nil {
+		t.Fatal(err)
+	}
+	if err := consumer.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = consumer.Stop(context.Background()) })
+	select {
+	case got := <-handler.received:
+		if got.AggID != "item-2" || transport.calls.Load() < 2 {
+			t.Fatalf("message was not delivered after reconnect: %+v", got)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("consumer did not retry after transport failure")
+	}
+}
+
+type lifetimeSubscriber struct{ running chan context.Context }
+
+func (*lifetimeSubscriber) Prepare(ctx context.Context, _ mqv2.Subscription) error { return ctx.Err() }
+func (s *lifetimeSubscriber) Run(ctx context.Context, _ mqv2.Subscription, _ mqv2.Handler) error {
+	s.running <- ctx
+	<-ctx.Done()
+	return ctx.Err()
+}
+
+func TestConsumerCancellationBelongsToStop(t *testing.T) {
+	q := &lifetimeSubscriber{running: make(chan context.Context, 1)}
+	consumer := NewEventConsumerService(q, zap.NewNop())
+	if err := consumer.SubscribeHandler(NewHelloHandler(zap.NewNop())); err != nil {
+		t.Fatal(err)
+	}
+	expired, expire := context.WithCancel(t.Context())
+	expire()
+	if err := consumer.Start(expired); !errors.Is(err, context.Canceled) {
+		t.Fatalf("prepare cancellation: %v", err)
+	}
+
+	startup, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	if err := consumer.Start(startup); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = consumer.Stop(context.Background()) }()
+	var worker context.Context
+	select {
+	case worker = <-q.running:
+	case <-time.After(3 * time.Second):
+		t.Fatal("worker did not start")
+	}
+	cancel()
+	if err := worker.Err(); err != nil {
+		t.Fatalf("startup cancellation stopped worker: %v", err)
+	}
+	if err := consumer.Stop(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if !errors.Is(worker.Err(), context.Canceled) {
+		t.Fatal("Stop did not cancel worker")
+	}
+}
+
+func TestConsumeHelloJSON(t *testing.T) {
+	consumer := NewEventConsumerService(nil, zap.NewNop())
+	if err := consumer.SubscribeHandler(NewHelloHandler(zap.NewNop())); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name    string
+		payload string
+		valid   bool
+	}{
+		{"raw", `{"request_id":"r1","served_by":"greeter"}`, true},
+		{"wrapped", `{"type":"hello.greeted.v1","data":{"request_id":"r1","served_by":"greeter"}}`, true},
+		{"incomplete", `{"request_id":"r1"}`, false},
+		{"bad json", `{"request_id":`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			msg, err := mqv2.NewMessage("hello.greeted.v1", []byte(tc.payload))
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = consumer.handleMessage(t.Context(), msg)
+			if (err == nil) != tc.valid {
+				t.Fatalf("handleMessage returned %v, valid payload=%v", err, tc.valid)
+			}
+		})
+	}
+}
+
+type envelopeHandler struct{ payload json.RawMessage }
+
+func (*envelopeHandler) InterestedEventTypes() []string { return []string{"hello.greeted.v1"} }
+func (h *envelopeHandler) Handle(_ context.Context, input any) error {
+	h.payload = input.(Event[json.RawMessage]).Payload()
+	return nil
+}
+
+func TestRawPayloadRequiresHandlerOptIn(t *testing.T) {
+	consumer := NewEventConsumerService(nil, zap.NewNop())
+	regular := &envelopeHandler{}
+	for _, h := range []Handler{NewHelloHandler(zap.NewNop()), regular} {
+		if err := consumer.SubscribeHandler(h); err != nil {
+			t.Fatal(err)
+		}
+	}
+	msg, err := mqv2.NewMessage("hello.greeted.v1", []byte(`{"request_id":"r2","served_by":"greeter"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := consumer.handleMessage(t.Context(), msg); err != nil {
+		t.Fatal(err)
+	}
+	if regular.payload != nil {
+		t.Fatalf("raw payload reached envelope-only handler: %s", regular.payload)
+	}
+}

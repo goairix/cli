@@ -1,0 +1,61 @@
+package websocket
+
+import (
+	"context"
+	"net/http"
+	"strings"
+
+	"{{.Module}}/internal/application/hello/service"
+	sharedErrors "{{.Module}}/internal/domain/shared/errors"
+	ws "{{.Module}}/internal/infrastructure/pkg/websocket"
+)
+
+type Handler struct {
+	auth     service.IdentityVerifier
+	hub      *ws.Hub
+	handlers Handlers
+}
+
+func New(auth service.IdentityVerifier, hello service.HelloApplicationService) *Handler {
+	hub := ws.NewHub()
+	return &Handler{auth: auth, hub: hub, handlers: Handlers{hello: hello, send: hub.SendJSON}}
+}
+
+// Authenticate accepts the browser query credential only when no Authorization header is present.
+func (h *Handler) Authenticate(r *http.Request) (string, error) {
+	var token string
+	if headers := r.Header.Values("Authorization"); len(headers) > 0 {
+		scheme, value, ok := strings.Cut(headers[0], " ")
+		if len(headers) != 1 || !ok || !strings.EqualFold(scheme, "Bearer") {
+			return "", sharedErrors.ErrCommonUnauthorized
+		}
+		token = strings.TrimSpace(value)
+	} else {
+		token = r.URL.Query().Get("token")
+	}
+	if token == "" {
+		return "", sharedErrors.ErrCommonUnauthorized
+	}
+	return h.auth.Verify(r.Context(), token)
+}
+
+func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path != "/ws" {
+		http.NotFound(w, r)
+		return
+	}
+	h.hub.Serve(w, r, h.Authenticate, h.handlers)
+}
+
+func (h *Handler) Shutdown(ctx context.Context) error {
+	select {
+	case <-h.hub.Stop():
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+{{if .Has "observability"}}
+func (h *Handler) EnableTelemetry() { h.hub.EnableTelemetry() }
+{{end}}

@@ -1,64 +1,323 @@
 package di
 
 import (
-    "context"
-    "errors"
-    "os"
-    "time"
-    "sync/atomic"
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"slices"
+	"sync"
+	"sync/atomic"
+	"time"
 
-    {{if or (.Has "gateway") (and (.Has "registry") (.Has "grpc-server"))}}"github.com/goairix/registry"{{end}}
-    "go.uber.org/zap"
-    "go.uber.org/zap/zapcore"
-    {{if .Has "observability"}}"github.com/goairix/observability"{{end}}
-    {{if .Has "grpc-client"}}"{{.Module}}/internal/di/provider"{{end}}
-    "{{.Module}}/internal/application/hello"
-    "{{.Module}}/internal/infrastructure/config"
+	"go.uber.org/zap"
+
+{{if .Has "database"}}
+	"{{.Module}}/internal/infrastructure/persistence/transactions"
+{{end}}
+
+	application "{{.Module}}/internal/application/hello/service"
+	"{{.Module}}/internal/di/provider"
+	domain "{{.Module}}/internal/domain/hello/repository"
+	"{{.Module}}/internal/infrastructure/config"
+	"{{.Module}}/internal/infrastructure/server"
+
+{{if .Has "redis"}}
+	"{{.Module}}/internal/infrastructure/pkg/redis"
+{{end}}
+
+{{if .Has "storage"}}
+	"{{.Module}}/internal/infrastructure/pkg/storage"
+{{end}}
+
+{{if .Has "observability"}}
+	"{{.Module}}/internal/infrastructure/pkg/telemetry"
+{{end}}
+
+{{if .Has "http"}}
+	"{{.Module}}/internal/infrastructure/server/http"
+	HTTP "{{.Module}}/internal/interfaces/http"
+{{end}}
+
+{{if .Has "health"}}
+	"{{.Module}}/internal/infrastructure/server/health"
+{{end}}
+
+{{if .Has "grpc-server"}}
+	"{{.Module}}/internal/infrastructure/server/grpc"
+{{end}}
+
+{{if .Has "websocket"}}
+	"{{.Module}}/internal/infrastructure/server/websocket"
+{{end}}
+
+{{if .Has "mq"}}
+	shared "{{.Module}}/internal/domain/shared/port"
+	"{{.Module}}/internal/infrastructure/event"
+	"{{.Module}}/internal/infrastructure/pkg/mq"
+	eventServer "{{.Module}}/internal/infrastructure/server/event"
+{{end}}
 )
 
+// App owns the startup snapshot, selected resource handles and enabled listeners.
 type App struct {
-    cfg *config.Config
-    log *zap.Logger
-    Hello *hello.Service
-    failures chan error
-    closes []func(context.Context) error
-    {{if or (.Has "gateway") (and (.Has "registry") (.Has "grpc-server"))}}publications []registry.Registration{{end}}
-    limit atomic.Int64
-    {{if .Has "redis"}}redisResources{{end}}
-    {{if .Has "mq"}}mqResources{{end}}
-    {{if .Has "storage"}}storageResources{{end}}
-    {{if .Has "observability"}}Monitor *observability.Runtime{{end}}
-    {{if .Has "grpc-client"}}Clients *provider.GRPCClients{{end}}
+	Config     *config.Config
+	Logger     *zap.Logger
+	Hello      application.HelloApplicationService
+	repository domain.HelloRepository
+	limit      atomic.Int64
+
+{{if .Has "observability"}}
+	Monitor *telemetry.Monitor
+{{end}}
+
+{{if .Has "database"}}
+	TxManager transactions.TransactionManager
+{{end}}
+
+{{if .Has "redis"}}
+	RedisMain redis.Client
+{{end}}
+
+{{if .Has "mq"}}
+	MessageQueue   *mq.Client
+	EventPublisher shared.EventPublisher
+	EventServer    *eventServer.Server
+	EventConsumer  *event.ConsumerService
+{{end}}
+
+{{if .Has "storage"}}
+	Storage *storage.Storage
+{{end}}
+
+{{if .Has "grpc-client"}}
+	GRPCClients *provider.GRPCClients
+{{end}}
+
+{{if .Has "http"}}
+	HandlerRegistry *HTTP.HandlerRegistry
+	HTTPServer      *http.Server
+{{end}}
+
+{{if .Has "grpc-server"}}
+	GRPCServer *grpc.Server
+{{end}}
+
+{{if .Has "websocket"}}
+	WSServer *websocket.Server
+{{end}}
+
+{{if .Has "health"}}
+	HealthServer *health.Server
+{{end}}
+
+	configResult *config.LoadResult
+	closers      []func(context.Context) error
+	closeOnce    sync.Once
+	closeErr     error
 }
 
-func (a *App) onClose(f func(context.Context) error) { a.closes=append(a.closes,f) }
+// InitApp validates all selected entries before acquiring shared resources.
+func InitApp(ctx context.Context, path ...string) (*App, error) {
+	loaded, err := provider.ProvideConfig(path...)
+	if err != nil {
+		return nil, err
+	}
+	return assemble(ctx, loaded.Config, serviceEntries(loaded.Config), loaded)
+}
 
-func Run(ctx context.Context,path string)(err error) {
-    loaded,err:=config.Load(path)
-    if err!=nil{return err}
-    a:=&App{cfg:loaded.Config, failures:make(chan error,1)}
-    defer func(){
-        cleanup,cancel:=context.WithTimeout(context.Background(),10*time.Second)
-        defer cancel()
-        {{if or (.Has "gateway") (and (.Has "registry") (.Has "grpc-server"))}}err=errors.Join(err,a.withdrawAll(cleanup)){{end}}
-        for i:=len(a.closes)-1;i>=0;i-- {err=errors.Join(err,a.closes[i](cleanup))}
-    }()
-    defer func(){err=errors.Join(err,loaded.Close())}()
-    if err=a.validate();err!=nil {panic(err)}
-    {{if and (.Has "registry") (.Has "gateway") (.Has "grpc-server")}}if err=a.validateNamespaces(ctx);err!=nil{return err}{{end}}
-    if err=os.MkdirAll("var/logs",0750);err!=nil{return err}
-    writer,closeLog,err:=zap.Open("var/logs/service.log")
-    if err!=nil{return err}
-    fileWriter:=writer
-    a.onClose(func(context.Context) error{syncErr:=fileWriter.Sync();closeLog();return syncErr})
-    if a.cfg.App.Debug {writer=zapcore.NewMultiWriteSyncer(writer,zapcore.AddSync(os.Stdout))}
-    core:=zapcore.NewCore(zapcore.NewJSONEncoder(zap.NewProductionEncoderConfig()),writer,zap.InfoLevel)
-    a.log=zap.New(core)
-    {{if .Has "observability"}}if err=a.openMonitor(ctx,core);err!=nil{return err}{{end}}
-    a.limit.Store(int64(a.cfg.Hello.MaxNameRunes))
-    if err=a.openComponents(ctx);err!=nil{return err}
-    if err=a.startEntries(ctx);err!=nil{return err}
-    {{if .Has "config-center"}}if err=loaded.Watch(ctx,a.update);err!=nil{return err}{{end}}
-    a.log.Info("service ready",zap.String("service",a.cfg.App.Name))
-    select {case <-ctx.Done():return nil;case err=<-a.failures:return err}
+func assemble(ctx context.Context, cfg *config.Config, entries []entrySpec, loaded *config.LoadResult) (result *App, err error) {
+	app := &App{Config: cfg, configResult: loaded}
+	defer func() {
+		if result != nil {
+			return
+		}
+		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		closeErr := errors.Join(app.closeOwned(cleanup), app.ShutdownMonitor(cleanup), app.closeConfig())
+		if closeErr != nil {
+			slog.Error("application startup cleanup", "error", closeErr)
+			err = errors.Join(err, closeErr)
+		}
+	}()
+	req, err := resolveComponents({{if or (.Has "database") (.Has "mq") (.Has "storage") (.Has "grpc-client")}}cfg, {{end}}entries)
+	if err != nil {
+		panic(err)
+	}
+	if err = app.openResources(ctx, req); err != nil {
+		return nil, err
+	}
+	app.limit.Store(int64(cfg.Hello.MaxNameRunes))
+	if req.hello {
+		app.Hello = wireHello(app.repository, func() int { return int(app.limit.Load()) })
+	}
+
+{{if .Has "http"}}
+	if cfg.Server.HTTP.Enabled {
+		app.HandlerRegistry = &HTTP.HandlerRegistry{}
+	}
+{{end}}
+
+	for _, entry := range entries {
+		if err = entry.mount(ctx, app); err != nil {
+			return nil, fmt.Errorf("%s: %w", entry.name, err)
+		}
+	}
+
+{{if .Has "http"}}
+	if app.HandlerRegistry != nil {
+		app.HTTPServer = http.NewServer(cfg, app.HandlerRegistry)
+	}
+{{end}}
+
+{{if .Has "health"}}
+	if cfg.Server.Health.Enabled {
+		app.HealthServer = health.NewServer(cfg)
+	}
+{{end}}
+
+	return app, nil
+}
+
+func (app *App) openResources(ctx context.Context, req requirements) error {
+	cfg := app.Config
+	if req.hello {
+		app.repository = provider.ProvideHelloRepository()
+	}
+	var err error
+
+{{if .Has "observability"}}
+	if cfg.Monitor.IsEnabled() {
+		app.Monitor, err = telemetry.InitMonitor(ctx, cfg)
+		if err != nil {
+			return fmt.Errorf("monitor: %w", err)
+		}
+	}
+{{end}}
+
+	var closeLog func() error
+	app.Logger, closeLog, err = provider.ProvideLogger(ctx, cfg)
+	if err != nil {
+		return fmt.Errorf("log: %w", err)
+	}
+	app.own(closeLog)
+
+{{if .Has "database"}}
+	if req.resources[componentSQL] {
+		app.repository, err = openDatabase(ctx, app)
+		if err != nil {
+			return fmt.Errorf("database: %w", err)
+		}
+	}
+{{end}}
+
+{{if .Has "redis"}}
+	if req.resources[componentRedis] {
+		app.repository, err = openRedis(ctx, app, app.repository)
+		if err != nil {
+			return fmt.Errorf("redis.main: %w", err)
+		}
+	}
+{{end}}
+
+{{if .Has "mq"}}
+	if req.resources[componentMQ] {
+		if err = openMQ(ctx, app); err != nil {
+			return fmt.Errorf("message_queue: %w", err)
+		}
+	}
+{{end}}
+
+{{if .Has "storage"}}
+	if req.resources[componentStorage] {
+		if err = openStorage(ctx, app); err != nil {
+			return fmt.Errorf("storage: %w", err)
+		}
+	}
+{{end}}
+
+{{if .Has "grpc-client"}}
+	if len(req.targets) > 0 {
+		app.GRPCClients, err = provider.NewGRPCClients(cfg, req.targets)
+		if err != nil {
+			return err
+		}
+		app.own(app.GRPCClients.Close)
+	}
+{{end}}
+
+	return nil
+}
+
+func (app *App) Servers() []server.Server {
+	var result []server.Server
+
+{{if .Has "mq"}}
+	if app.EventServer != nil {
+		result = append(result, app.EventServer)
+	}
+{{end}}
+
+{{if .Has "grpc-server"}}
+	if app.GRPCServer != nil {
+		result = append(result, app.GRPCServer)
+	}
+{{end}}
+
+{{if .Has "http"}}
+	if app.HTTPServer != nil {
+		result = append(result, app.HTTPServer)
+	}
+{{end}}
+
+{{if .Has "websocket"}}
+	if app.WSServer != nil {
+		result = append(result, app.WSServer)
+	}
+{{end}}
+
+{{if .Has "health"}}
+	if app.HealthServer != nil {
+		result = append(result, app.HealthServer)
+	}
+{{end}}
+
+	return result
+}
+
+func (app *App) StartConfigWatcher(ctx context.Context) error {
+{{- if .Has "config-center"}}
+	if app.configResult != nil {
+		return app.configResult.Watch(ctx, app.update)
+	}
+{{- end}}
+	return nil
+}
+func (app *App) own(closeResource func() error) {
+	app.closers = append(app.closers, func(context.Context) error { return closeResource() })
+}
+func (app *App) CloseResources(ctx context.Context) error {
+	return errors.Join(app.closeConfig(), app.closeOwned(ctx))
+}
+func (app *App) closeConfig() error {
+	if app.configResult == nil {
+		return nil
+	}
+	return app.configResult.Close()
+}
+func (app *App) closeOwned(ctx context.Context) error {
+	app.closeOnce.Do(func() {
+		for _, f := range slices.Backward(app.closers) {
+			app.closeErr = errors.Join(app.closeErr, f(ctx))
+		}
+	})
+	return app.closeErr
+}
+func (app *App) ShutdownMonitor(ctx context.Context) error {
+{{- if .Has "observability"}}
+	if app.Monitor != nil {
+		return app.Monitor.Shutdown(ctx)
+	}
+{{- end}}
+	return nil
 }

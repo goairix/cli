@@ -1,0 +1,33 @@
+package websocket
+
+import (
+	"encoding/json"
+	"fmt"
+
+	"{{.Module}}/internal/infrastructure/pkg/websocket/message"
+)
+
+// SendMessage sends the shared WebSocket message envelope.
+func (h *Hub) SendMessage(clientID string, typ message.Type, data string) error {
+	return h.SendJSON(clientID, message.Message{Type: typ, Data: data})
+}
+
+// SendJSON encodes an application response once before handing it to the writer.
+func (h *Hub) SendJSON(clientID string, data any) error {
+	payload, err := json.Marshal(data)
+	if err != nil {
+		return err
+	}
+	h.mu.Lock()
+	c := h.clients[clientID]
+	h.mu.Unlock()
+	if c == nil {
+		return fmt.Errorf("client not found: %s", clientID)
+	}
+	select {
+	case <-c.ctx.Done():
+		return c.ctx.Err()
+	case c.send <- BytesToString(payload):
+		return nil
+	}
+}

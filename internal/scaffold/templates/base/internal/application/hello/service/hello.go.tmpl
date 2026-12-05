@@ -1,0 +1,34 @@
+package service
+
+import (
+	"context"
+
+	"{{.Module}}/internal/application/hello/dto/command"
+	"{{.Module}}/internal/application/hello/dto/response"
+	helloErrors "{{.Module}}/internal/domain/hello/errors"
+	domain "{{.Module}}/internal/domain/hello/service"
+)
+
+type HelloApplicationService interface {
+	SayHello(context.Context, *command.SayHelloCommand) (*response.HelloResponse, error)
+}
+
+type helloApplicationService struct {
+	domain domain.HelloDomainService
+	limit  func() int
+}
+
+func NewHelloApplicationService(domain domain.HelloDomainService, limit func() int) HelloApplicationService {
+	return &helloApplicationService{domain: domain, limit: limit}
+}
+
+func (s *helloApplicationService) SayHello(ctx context.Context, cmd *command.SayHelloCommand) (*response.HelloResponse, error) {
+	if cmd == nil {
+		return nil, helloErrors.ErrInvalidName
+	}
+	greeting, err := s.domain.Greet(ctx, cmd.Name, s.limit())
+	if err != nil {
+		return nil, err
+	}
+	return &response.HelloResponse{Greeting: greeting.Text(), RequestID: cmd.RequestID}, nil
+}

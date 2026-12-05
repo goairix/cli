@@ -1,56 +1,64 @@
 package config
 
 import (
-    "errors"
-    "fmt"
-    "strconv"
-    "strings"
+	"sync/atomic"
 
-    client "github.com/goairix/config"
-    "github.com/spf13/viper"
+	{{if .Has "config-center"}}etcdsource "github.com/goairix/config/source/etcd"{{end}}
 )
 
-type Listener struct {
-    Enabled bool
-    Host string
-    Port int
+const (
+	VarPath  string = "var"
+	LogPath         = VarPath + "/logs"
+	TempPath        = VarPath + "/tmp"
+)
+
+var currentConfig atomic.Pointer[Config]
+
+// Current 返回最近一次发布的完整配置。调用方应在一次操作中复用同一个快照。
+func Current() *Config {
+	return currentConfig.Load()
 }
 
+// Publish 原子发布完整配置。发布后不得再修改 cfg 及其内部数据。
+func Publish(cfg *Config) {
+	currentConfig.Store(cfg)
+}
+
+{{if .Has "config-center"}}type ConfigCenterConfig struct {
+	Type string             `mapstructure:"type"`
+	Etcd *etcdsource.Config `mapstructure:"etcd,omitempty"`
+}
+
+{{end}}
+// Config 应用配置
 type Config struct {
-    App struct { Name,Version,Environment string; Debug bool }
-    Hello struct { MaxNameRunes int `mapstructure:"max_name_runes"` }
-    Server struct {
-        {{if .Has "http"}}HTTP Listener{{end}}
-        {{if .Has "grpc-server"}}GRPC Listener{{end}}
-        {{if .Has "websocket"}}WebSocket Listener{{end}}
-        {{if .Has "mq"}}Event struct {Enabled bool}{{end}}
-    }
-    {{if .Has "config-center"}}ConfigCenter Center `mapstructure:"config_center"`{{end}}
-    {{if .Has "database"}}Database DatabaseConfig{{end}}
-    {{if .Has "redis"}}Redis RedisConfig{{end}}
-    {{if .Has "storage"}}Storage StorageConfig{{end}}
-    {{if .Has "mq"}}MessageQueue MQConfig `mapstructure:"message_queue"`{{end}}
-    {{if .Has "registry"}}Etcd Etcd{{end}}
-    {{if .Has "grpc-client"}}GRPCClient GRPCClient `mapstructure:"grpc_client"`{{end}}
-    {{if .Has "gateway"}}Gateway Gateway{{end}}
-    {{if .Has "observability"}}Monitor Monitor{{end}}
-    {{if .Has "websocket"}}Security Security{{end}}
+{{if .Has "config-center"}}	ConfigCenter *ConfigCenterConfig `mapstructure:"config_center,omitempty"`{{end}}
+	App          AppConfig           `mapstructure:"app"`
+{{if .Has "grpc-client"}}	GRPCClient   GRPCClient          `mapstructure:"grpc_client"`{{end}}
+{{if .Has "gateway"}}	Gateway      Gateway             `mapstructure:"gateway"`{{end}}
+	Server       Server              `mapstructure:"server"`
+{{if .Has "websocket"}}	Security     Security            `mapstructure:"security"`{{end}}
+{{if .Has "database"}}	Database     DatabaseConfig      `mapstructure:"database"`{{end}}
+{{if .Has "redis"}}	Redis        Redis               `mapstructure:"redis"`{{end}}
+{{if .Has "redis"}}	Cache        Cache               `mapstructure:"cache"`{{end}}
+{{if .Has "mq"}}	MessageQueue MessageQueue        `mapstructure:"message_queue"`{{end}}
+{{if .Has "registry"}}	Etcd         Etcd                `mapstructure:"etcd"`{{end}}
+{{if .Has "storage"}}	Storage      Storage             `mapstructure:"storage"`{{end}}
+{{if .Has "observability"}}	Monitor      Monitor             `mapstructure:"monitor"`{{end}}
+
+ Hello HelloConfig `mapstructure:"hello"`
 }
 
-func Load(path string)(*client.Result[Config],error) {return client.Load(path,decode)}
+// HelloConfig holds the only service setting applied on hot reload.
+type HelloConfig struct {
+	MaxNameRunes int `mapstructure:"max_name_runes"`
+}
 
-func decode(v *viper.Viper)(*Config,error) {
-    v.SetDefault("hello.max_name_runes",64)
-    v.SetEnvKeyReplacer(strings.NewReplacer(".","_"))
-    v.AutomaticEnv()
-    limit,err:=strconv.Atoi(fmt.Sprint(v.Get("hello.max_name_runes")))
-    if err!=nil || limit<1{return nil,errors.New("hello.max_name_runes must be a positive integer")}
-    // Older configuration files infer selected backends from their existing sections.
-    {{if .Has "database"}}if v.IsSet("database") {v.SetDefault("database.enabled",true)}{{end}}
-    {{if .Has "redis"}}if v.IsSet("redis") {v.SetDefault("redis.enabled",true)}{{end}}
-    {{if .Has "storage"}}if v.IsSet("storage") {v.SetDefault("storage.enabled",true)}{{end}}
-    var c Config
-    if err:=v.Unmarshal(&c);err!=nil {return nil,err}
-    c.Hello.MaxNameRunes=limit
-    return &c,nil
+// LoadConfig 加载配置（向后兼容）
+func LoadConfig(configPath string) (*Config, error) {
+	result, err := Load(configPath)
+	if err != nil {
+		return nil, err
+	}
+	return result.Config, result.Close()
 }

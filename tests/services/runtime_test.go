@@ -44,9 +44,9 @@ func TestLiveRuntime(t *testing.T) {
 		t.Fatal(err)
 	}
 	project := filepath.Join(root, "greeter-test")
-	if err = os.WriteFile(filepath.Join(project, "internal/di/acceptance_test.go"), fixture, 0644); err != nil {
+	if err = os.WriteFile(filepath.Join(project, "cmd/app/acceptance_test.go"), fixture, 0644); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("GOAIRIX_TEST_ETCD", endpoint)
-	command(t, project, "go", "test", "-race", "-mod=mod", "-count=1", "-v", "./internal/di")
+	command(t, project, "go", "test", "-race", "-mod=mod", "-count=1", "-v", "./cmd/app")
 }

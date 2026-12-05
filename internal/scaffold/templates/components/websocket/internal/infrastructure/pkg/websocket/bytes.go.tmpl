@@ -1,0 +1,14 @@
+package websocket
+
+import "unsafe"
+
+// StringToBytes returns a read-only view for writing an immutable queued text frame.
+func StringToBytes(s string) []byte {
+    return unsafe.Slice(unsafe.StringData(s),len(s))
+}
+
+// BytesToString transfers a freshly encoded frame to the writer queue.
+// The caller must leave the backing bytes unchanged.
+func BytesToString(b []byte) string {
+    return unsafe.String(unsafe.SliceData(b),len(b))
+}

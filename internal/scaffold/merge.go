@@ -19,7 +19,7 @@ import (
 func mergeContent(path string, base, local, target []byte) ([]byte, []string, error) {
 	switch {
 	case strings.HasSuffix(path, ".yaml") || strings.HasSuffix(path, ".yml"):
-		return mergeYAML(path, base, local, target)
+		return mergeYAML(path, base, local, target, false)
 	case path == "go.mod":
 		out, err := mergeModule(base, local, target)
 		return out, nil, err
@@ -191,8 +191,9 @@ func yamlKeys(path string, n *yaml.Node) []string {
 	return keys
 }
 
-func mergeYAML(path string, base, local, target []byte) ([]byte, []string, error) {
+func mergeYAML(path string, base, local, target []byte, disableNewPublication bool) ([]byte, []string, error) {
 	nodes := make([]*yaml.Node, 3)
+	var localDocument *yaml.Node
 	for i, input := range [][]byte{base, local, target} {
 		if len(input) == 0 {
 			continue
@@ -207,6 +208,24 @@ func mergeYAML(path string, base, local, target []byte) ([]byte, []string, error
 			return nil, nil, fmt.Errorf("%s: add requires a single YAML document", path)
 		}
 		nodes[i] = doc.Content[0]
+		if i == 1 {
+			localDocument = &doc
+		}
+	}
+	if disableNewPublication {
+		// In v2 an omitted flag inherits server.grpc.enabled. A component addition
+		// must opt out explicitly unless the project already chose a value.
+		grpcNode := func(n *yaml.Node) *yaml.Node {
+			_, etcd := yamlEntry(n, "etcd")
+			_, grpc := yamlEntry(etcd, "grpc")
+			return grpc
+		}
+		after := grpcNode(nodes[2])
+		_, localFlag := yamlEntry(grpcNode(nodes[1]), "enabled")
+		_, targetFlag := yamlEntry(after, "enabled")
+		if mapping(after) && localFlag == nil && targetFlag == nil {
+			after.Content = append(after.Content, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: "enabled"}, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!bool", Value: "false"})
+		}
 	}
 	var keys []string
 	var merge func(string, *yaml.Node, *yaml.Node, *yaml.Node) (*yaml.Node, error)
@@ -273,6 +292,10 @@ func mergeYAML(path string, base, local, target []byte) ([]byte, []string, error
 	var out bytes.Buffer
 	enc := yaml.NewEncoder(&out)
 	enc.SetIndent(2)
+	if localDocument != nil {
+		localDocument.Content = []*yaml.Node{result}
+		result = localDocument
+	}
 	if err := enc.Encode(result); err != nil {
 		return nil, nil, err
 	}

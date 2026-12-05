@@ -1,0 +1,49 @@
+package config
+
+import "github.com/spf13/viper"
+
+// Server 服务配置
+type Server struct {
+{{if .Has "http"}}	HTTP      HTTPConfig      `mapstructure:"http"`
+{{end}}{{if .Has "grpc-server"}}	GRPC      GRPCConfig      `mapstructure:"grpc"`
+{{end}}{{if .Has "websocket"}}	WebSocket WebSocketConfig `mapstructure:"websocket"`
+{{end}}{{if .Has "mq"}}	Event     EventConfig     `mapstructure:"event"`
+{{end}}{{if .Has "health"}}	Health    HealthConfig    `mapstructure:"health"`
+{{end}}}
+
+// Listener is the shared bind address of a generated network entry.
+type Listener struct {
+	Enabled bool   `mapstructure:"enabled"`
+	Host    string `mapstructure:"host"`
+	Port    int    `mapstructure:"port"`
+}
+
+{{if .Has "http"}}type HTTPConfig = Listener
+{{end}}
+{{if .Has "grpc-server"}}type GRPCConfig = Listener
+{{end}}
+{{if .Has "websocket"}}type WebSocketConfig = Listener
+{{end}}
+{{if .Has "mq"}}// EventConfig 事件消费者服务配置
+type EventConfig struct {
+	Enabled bool   `mapstructure:"enabled"`
+	Driver  string `mapstructure:"driver"`
+}
+
+{{end}}{{if .Has "health"}}type HealthConfig struct {
+	Enabled bool `mapstructure:"enabled"`
+	Port    int  `mapstructure:"port"`
+}
+
+{{end}}
+func serverBindEnv(v *viper.Viper) {
+{{if .Has "http"}}	_ = v.BindEnv("http.enabled", "SERVER_HTTP_ENABLED")
+{{end}}{{if .Has "grpc-server"}}	_ = v.BindEnv("grpc.enabled", "SERVER_GRPC_ENABLED")
+{{end}}{{if .Has "websocket"}}	_ = v.BindEnv("websocket.enabled", "SERVER_WEBSOCKET_ENABLED")
+{{end}}{{if .Has "mq"}}	_ = v.BindEnv("event.enabled", "SERVER_EVENT_ENABLED")
+{{end}}{{if .Has "health"}}	_ = v.BindEnv("health.enabled", "SERVER_HEALTH_ENABLED")
+{{end}}{{if .Has "http"}}	_ = v.BindEnv("http.port", "SERVER_HTTP_PORT")
+{{end}}{{if .Has "grpc-server"}}	_ = v.BindEnv("grpc.port", "SERVER_GRPC_PORT")
+{{end}}{{if .Has "websocket"}}	_ = v.BindEnv("websocket.port", "SERVER_WEBSOCKET_PORT")
+{{end}}{{if .Has "health"}}	_ = v.BindEnv("health.port", "SERVER_HEALTH_PORT")
+{{end}}}

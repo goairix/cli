@@ -1,45 +1,126 @@
 package provider
 
 import (
-	"strings"
-"time"
-	"crypto/tls"
-	{{if .Has "grpc-client"}}"io"{{end}}
 
+{{if .Has "grpc-server"}}
+	"context"
+{{end}}
+
+	"crypto/tls"
+{{if not (.Has "grpc-server")}}
+{{if not (.Has "gateway")}}
+	"strings"
+	"time"
+{{end}}
+{{end}}
+
+{{if .Has "grpc-client"}}
+	"io"
+{{end}}
+
+{{if .Has "grpc-server"}}
+	"github.com/goairix/registry"
+{{end}}
 
 	registryetcd "github.com/goairix/registry/backend/etcd"
-	{{if .Has "grpc-client"}}registrygrpc "github.com/goairix/registry/grpc"{{end}}
-	{{if .Has "grpc-client"}}"github.com/goairix/rpc/endpoint"{{end}}
+
+{{if .Has "grpc-client"}}
+	registrygrpc "github.com/goairix/registry/grpc"
+{{end}}
+
+{{if .Has "grpc-client"}}
+	"github.com/goairix/rpc/endpoint"
+{{end}}
+
+{{if .Has "grpc-server"}}
+	"github.com/goairix/rpc/metadata"
+{{end}}
 
 	clientv3 "go.etcd.io/etcd/client/v3"
-	{{if .Has "grpc-client"}}"google.golang.org/grpc/resolver"{{end}}
+
+{{if .Has "grpc-client"}}
+	"google.golang.org/grpc/resolver"
+{{end}}
 
 	"{{.Module}}/internal/infrastructure/config"
 
+{{if .Has "grpc-server"}}
+	"{{.Module}}/internal/infrastructure/server"
+{{end}}
 )
 
-func GRPCBackend(cfg *config.Config) (*registryetcd.Backend, error) {
+func grpcBackend(cfg *config.Config) (*registryetcd.Backend, error) {
 	settings := cfg.Etcd.GRPC
 	c := clientv3.Config{
-		Endpoints: strings.FieldsFunc(settings.Addr,func(r rune)bool{return r==',' || r==' '}),
+		Endpoints: endpoints([]string{settings.Addr}),
 		Username:  settings.Username, Password: settings.Password,
-		DialTimeout: 5*time.Second,
+		DialTimeout: registryTimeout,
 	}
 	if settings.TLS {
 		c.TLS = &tls.Config{MinVersion: tls.VersionTLS12}
 	}
-	return registryetcd.New(c, 10*time.Second)
+	return registryetcd.New(c, registryTTL)
 }
 
 {{if .Has "grpc-client"}}
 // NewGRPCDiscovery creates the outbound resolver on explicit request, independently
 // of local listeners. Close its backend after closing the caller's ClientConns.
 func NewGRPCDiscovery(cfg *config.Config) (resolver.Builder, io.Closer, error) {
-	b, err := GRPCBackend(cfg)
+	b, err := grpcBackend(cfg)
 	if err != nil {
 		return nil, nil, err
 	}
 	return registrygrpc.NewBuilder(b, cfg.Etcd.GRPC.KeyPrefix, endpoint.WithEndpointWeight), b, nil
 }
+{{end}}
 
+{{if .Has "grpc-server"}}
+// PublishGRPC publishes one key per logical name bound to the same gRPC socket.
+// onChange receives the metadata expected by existing service callbacks.
+func (p *Publications) PublishGRPC(ctx context.Context, bound string, services []metadata.ServiceRegisterMetadata, onChange func(metadata.ServiceMetadata)) error {
+	if p.grpc == nil {
+		return nil
+	}
+	addr, err := server.AdvertiseAddress(bound, p.cfg.Server.GRPC.Host)
+	if err != nil {
+		return err
+	}
+	var opts []registry.RegisterOption
+	if onChange != nil {
+		opts = append(opts, registry.WithOnChange(func(v registry.Instance) {
+			onChange(metadata.ServiceMetadata{
+				ServiceName: v.Name, InstanceID: v.ID, Address: v.Address,
+				Version: v.Version, Env: v.Env, Tags: v.Tags, Properties: v.Properties,
+				Weight: v.Weight, Status: metadata.ServiceStatus(v.Status), RegisterTime: v.RegisteredAt.Unix(),
+			})
+		}))
+	}
+	for _, m := range services {
+		inst := registry.Instance{
+			Scope:   registry.Scope{Protocol: registry.GRPC, Namespace: p.cfg.Etcd.GRPC.KeyPrefix, Name: m.ServiceName},
+			Address: addr, Status: "up", Weight: 100,
+			Version: m.Version, Env: m.Env, Tags: m.Tags, Properties: map[string]string{},
+		}
+		if err := p.register(ctx, p.grpc, inst, opts...); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+{{end}}
+{{if and (not (.Has "grpc-server")) (not (.Has "gateway"))}}
+const registryTimeout = 5 * time.Second
+const registryTTL = 10 * time.Second
+
+func endpoints(values []string) []string {
+	var result []string
+	for _, v := range values {
+		for p := range strings.SplitSeq(v, ",") {
+			if ep := strings.TrimSpace(p); ep != "" {
+				result = append(result, ep)
+			}
+		}
+	}
+	return result
+}
 {{end}}

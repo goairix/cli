@@ -1,0 +1,17 @@
+package errors
+
+// 领域名称常量
+const (
+	DomainCommon     = "common"
+	DomainShared     = "shared"
+)
+
+// NewCommonError 创建通用领域错误
+func NewCommonError(code, message string, err error) *DomainError {
+	return NewDomainError(DomainCommon, code, message, err)
+}
+
+// NewShardError 创建共享领域错误
+func NewShardError(code, message string, err error) *DomainError {
+	return NewDomainError(DomainShared, code, message, err)
+}

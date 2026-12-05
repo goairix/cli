@@ -1,0 +1,179 @@
+package config
+
+import (
+	"fmt"
+	"strconv"
+	"strings"
+
+	configclient "github.com/goairix/config"
+{{if .Has "config-center"}}	etcdsource "github.com/goairix/config/source/etcd"
+{{end}}	"github.com/spf13/viper"
+)
+
+type LoadResult = configclient.Result[Config]
+
+// Load publishes the initial snapshot and returns the handle used for hot updates.
+func Load(path string) (*LoadResult, error) {
+	result, err := configclient.Load(path, decodeConfig)
+	if err != nil {
+		return nil, err
+	}
+	Publish(result.Config)
+	return result, nil
+}
+
+// decodeConfig 在合并本地和配置中心后应用环境变量。
+func decodeConfig(v *viper.Viper) (*Config, error) {
+	var appConfig AppConfig
+	app := section(v, "app")
+	appBindEnv(app)
+	if err := app.Unmarshal(&appConfig); err != nil {
+		return nil, err
+	}
+
+	var serverConfig Server
+	server := section(v, "server")
+	serverBindEnv(server)
+	if err := server.Unmarshal(&serverConfig); err != nil {
+		return nil, err
+	}
+
+{{if .Has "grpc-client"}}	var grpcClientConfig GRPCClient
+	if err := section(v, "grpc_client").Unmarshal(&grpcClientConfig); err != nil {
+		return nil, err
+	}
+{{end}}
+
+{{if .Has "gateway"}}	var gatewayConfig Gateway
+	gateway := section(v, "gateway")
+	gatewayBindEnv(gateway)
+	if err := gateway.Unmarshal(&gatewayConfig); err != nil {
+		return nil, err
+	}
+{{end}}
+
+{{if .Has "websocket"}}	var securityConfig Security
+	security := section(v, "security")
+	securityBindEnv(security)
+	if err := security.Unmarshal(&securityConfig); err != nil {
+		return nil, err
+	}
+{{end}}
+
+{{if .Has "database"}}	var databaseConfig DatabaseConfig
+	database := section(v, "database")
+	databaseBindEnv(database)
+	if err := database.Unmarshal(&databaseConfig); err != nil {
+		return nil, err
+	}
+{{end}}
+
+{{if .Has "redis"}}	var redisConfig Redis
+	redis := section(v, "redis")
+	redisBindEnv(redis)
+	if err := redis.Unmarshal(&redisConfig); err != nil {
+		return nil, err
+	}
+{{end}}
+
+{{if .Has "redis"}}	var cacheConfig Cache
+	cache := section(v, "cache")
+	cacheBindEnv(cache)
+	if err := cache.Unmarshal(&cacheConfig); err != nil {
+		return nil, err
+	}
+{{end}}
+
+{{if .Has "mq"}}	var messageQueueConfig MessageQueue
+	messageQueue := section(v, "message_queue")
+	messageQueueBindEnv(messageQueue)
+	if err := messageQueue.Unmarshal(&messageQueueConfig); err != nil {
+		return nil, err
+	}
+{{end}}
+
+{{if .Has "registry"}}	var etcdConfig Etcd
+	etcd := section(v, "etcd")
+	etcdBindEnv(etcd)
+	if err := etcd.Unmarshal(&etcdConfig); err != nil {
+		return nil, err
+	}
+{{end}}
+
+{{if .Has "storage"}}	var storageConfig Storage
+	storage := section(v, "storage")
+	storageBindEnv(storage)
+	if err := storage.Unmarshal(&storageConfig); err != nil {
+		return nil, err
+	}
+{{end}}
+
+{{if .Has "observability"}}	var monitorConfig Monitor
+	monitor := section(v, "monitor")
+	monitorBindEnv(monitor)
+	if err := monitor.Unmarshal(&monitorConfig); err != nil {
+		return nil, err
+	}
+{{end}}
+
+
+	{{if .Has "config-center"}}configCenter, err := decodeConfigCenter(v)
+	if err != nil {
+		return nil, err
+	}{{end}}
+	hello := section(v,"hello")
+	hello.SetDefault("max_name_runes",64)
+	limit, err := strconv.Atoi(fmt.Sprint(hello.Get("max_name_runes")))
+	if err != nil || limit < 1 { return nil, fmt.Errorf("hello.max_name_runes must be a positive integer") }
+	cfg := &Config{
+        Hello: HelloConfig{MaxNameRunes: limit},
+{{if .Has "config-center"}}		ConfigCenter: configCenter,{{end}}
+		App:          appConfig,
+		Server:       serverConfig,
+{{if .Has "grpc-client"}}		GRPCClient:   grpcClientConfig,{{end}}
+{{if .Has "gateway"}}		Gateway:      gatewayConfig,{{end}}
+{{if .Has "websocket"}}		Security:     securityConfig,{{end}}
+{{if .Has "database"}}		Database:     databaseConfig,{{end}}
+{{if .Has "redis"}}		Redis:        redisConfig,{{end}}
+{{if .Has "redis"}}		Cache:        cacheConfig,{{end}}
+{{if .Has "mq"}}		MessageQueue: messageQueueConfig,{{end}}
+{{if .Has "registry"}}		Etcd:         etcdConfig,{{end}}
+{{if .Has "storage"}}		Storage:      storageConfig,{{end}}
+{{if .Has "observability"}}		Monitor:      monitorConfig,{{end}}
+
+	}
+
+	return cfg, nil
+}
+
+func section(v *viper.Viper, name string) *viper.Viper {
+	sub := v.Sub(name)
+	if sub == nil {
+		sub = viper.New()
+	}
+	sub.SetEnvPrefix(name)
+ sub.SetEnvKeyReplacer(strings.NewReplacer(".", "_"))
+ sub.AutomaticEnv()
+ sub.AllowEmptyEnv(true)
+	return sub
+}
+
+{{if .Has "config-center"}}func decodeConfigCenter(v *viper.Viper) (*ConfigCenterConfig, error) {
+	center, err := configclient.DecodeCenter(v)
+	if err != nil {
+		return nil, err
+	}
+	settings, err := etcdsource.Decode(v.Sub("config_center.etcd"))
+	if err != nil {
+		return nil, err
+	}
+	if center == nil && settings == nil {
+		return nil, nil
+	}
+	cfg := &ConfigCenterConfig{Etcd: settings}
+	if center != nil {
+		cfg.Type = center.Type
+	}
+	return cfg, nil
+}
+{{end}}

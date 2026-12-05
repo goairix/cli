@@ -1,3 +1,26 @@
 package di
-import("context";domain "{{.Module}}/internal/domain/hello";"{{.Module}}/internal/infrastructure/pkg/db";"{{.Module}}/internal/infrastructure/persistence/repository")
-func openDatabase(ctx context.Context,a *App)(domain.Repository,error){conn,err:=db.Open(ctx,a.cfg);if err!=nil{return nil,err};pool,err:=conn.DB();if err!=nil{return nil,err};a.onClose(func(context.Context)error{return pool.Close()});repo:=repository.Greetings{DB:conn};if a.cfg.Database.Migration.Enabled {if err=repo.Initialize(ctx);err!=nil{return nil,err}};return repo,nil}
+
+import (
+	"context"
+
+	"{{.Module}}/internal/di/provider"
+	domain "{{.Module}}/internal/domain/hello/repository"
+	"{{.Module}}/internal/infrastructure/migration"
+	repository "{{.Module}}/internal/infrastructure/persistence/repository/hello"
+)
+
+func openDatabase(ctx context.Context, a *App) (domain.HelloRepository, error) {
+	manager, closePool, err := provider.ProvideDB(ctx, a.Config)
+	if err != nil {
+		return nil, err
+	}
+	a.TxManager = manager
+	a.own(closePool)
+	return repository.Greetings{DB: manager.GetTx(ctx)}, nil
+}
+func mountMigration(ctx context.Context, a *App) error {
+	if err := migration.Migrate(ctx, a.TxManager.GetTx(ctx)); err != nil {
+		return err
+	}
+	return provider.ProvideTransactionManagerPort(a.TxManager).Transaction(ctx, func(tx context.Context) error { return migration.Seed(tx, a.TxManager.GetTx(tx)) })
+}
