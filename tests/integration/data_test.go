@@ -28,7 +28,7 @@ func TestDataComponents(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p, err := scaffold.NewProject(pack, "data-test", "corp.example/data/v2", []string{"http", "database", "redis", "storage", "mq"})
+	p, err := scaffold.NewProject(pack, "data-test", "corp.example/data/v2", []string{"http", "database", "redis", "storage", "mq", "observability"})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -1,6 +1,11 @@
 package di
 
 import (
+	"github.com/goairix/observability"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
+
 	"context"
 	domain "corp.example/data/v2/internal/domain/hello"
 	"corp.example/data/v2/internal/infrastructure/config"
@@ -133,6 +138,10 @@ func TestRealAdapters(t *testing.T) {
 	}
 	cfg.MessageQueue.Enabled = true
 	cfg.Server.Event.Enabled = true
+	recorder := tracetest.NewSpanRecorder()
+	tp := trace.NewTracerProvider(trace.WithSpanProcessor(recorder))
+	otel.SetTracerProvider(tp)
+	a.Monitor = &observability.Runtime{}
 	for _, driver := range []string{"memory", "amqp"} {
 		cfg.MessageQueue.Driver = driver
 		cfg.MessageQueue.Prefix = "fixture"
@@ -162,4 +171,12 @@ func TestRealAdapters(t *testing.T) {
 			}
 		}
 	}
+	found := map[string]bool{}
+	for _, span := range recorder.Ended() {
+		found[span.Name()] = true
+	}
+	if !found["mq.publish"] || !found["mq.consume"] {
+		t.Fatalf("missing MQ spans: %v", found)
+	}
+
 }
