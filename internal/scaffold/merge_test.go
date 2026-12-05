@@ -160,3 +160,17 @@ func TestAddPreservesMultipleYAMLDocuments(t *testing.T) {
 		t.Fatalf("preview accepted a lossy merge: %v", err)
 	}
 }
+
+func TestAddDatabaseRequiresMigrationOptIn(t *testing.T) {
+	base := []byte("server: {}\n")
+	next := append(bytes.Clone(base), []byte("database:\n  enabled: true\n  migration:\n    enabled: true\n")...)
+	merged, _, err := mergeContent("configs/config.yaml", base, base, next)
+	if err != nil || bytes.Count(merged, []byte("enabled: false")) != 2 {
+		t.Fatalf("database and migration must be opt-in: %s, %v", merged, err)
+	}
+	changed := append(bytes.Clone(next), []byte("redis:\n  enabled: true\n")...)
+	merged, _, err = mergeContent("configs/config.yaml", next, next, changed)
+	if err != nil || bytes.Count(merged, []byte("enabled: true")) != 2 {
+		t.Fatalf("existing database settings changed: %s, %v", merged, err)
+	}
+}

@@ -250,7 +250,7 @@ func mergeYAML(path string, base, local, target []byte) ([]byte, []string, error
 			}
 			return l, nil
 		}
-		if b == nil && t != nil && strings.HasPrefix(path, "configs/") && t.ShortTag() == "!!bool" && strings.HasSuffix(key, ".enabled") && (strings.Count(key, ".") == 1 || strings.HasPrefix(key, "server.") || key == "etcd.grpc.enabled") && t.Value == "true" {
+		if b == nil && t != nil && strings.HasPrefix(path, "configs/") && t.ShortTag() == "!!bool" && strings.HasSuffix(key, ".enabled") && (strings.Count(key, ".") == 1 || strings.HasPrefix(key, "server.") || key == "etcd.grpc.enabled" || key == "database.migration.enabled") && t.Value == "true" {
 			t.Value = "false"
 		}
 		if !equalYAML(l, b) && !equalYAML(l, t) {

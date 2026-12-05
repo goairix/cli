@@ -180,6 +180,11 @@ func add(ctx context.Context, root string, args []string, out io.Writer) error {
 			return err
 		}
 	}
+	for _, p := range changes.Regenerated {
+		if _, err := fmt.Fprintln(out, "possibly regenerated", p); err != nil {
+			return err
+		}
+	}
 	for _, k := range changes.ConfigKeys {
 		if _, err := fmt.Fprintln(out, "config", k); err != nil {
 			return err

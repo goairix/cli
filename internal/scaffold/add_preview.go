@@ -1,0 +1,134 @@
+package scaffold
+
+import (
+	"bytes"
+	"io/fs"
+	"maps"
+	"os"
+	"path"
+	"slices"
+	"strings"
+	"text/scanner"
+
+	"gopkg.in/yaml.v3"
+)
+
+// Infer code generator outputs from the projected working tree. They become writes
+// only after validation shows a content change.
+func (c ChangeSet) regeneratedPaths(dir *os.Root) ([]string, error) {
+	paths := map[string]bool{}
+	for k, v := range c.inputs {
+		if v.Mode.IsRegular() {
+			paths[k] = true
+		}
+	}
+	for k, v := range c.files {
+		if v.After.Present {
+			paths[k] = true
+		} else {
+			delete(paths, k)
+		}
+	}
+	contents := func(k string) ([]byte, error) {
+		if change, ok := c.files[k]; ok {
+			return change.After.Data, nil
+		}
+		if !paths[k] {
+			return nil, nil
+		}
+		return dir.ReadFile(k)
+	}
+	outputs := map[string]bool{"go.sum": true}
+	gen, err := contents("api/buf.gen.yaml")
+	if err != nil {
+		return nil, err
+	}
+	var buf struct {
+		Plugins []struct {
+			Local, Out string
+			Opt        yaml.Node
+		}
+	}
+	// Custom generator layouts that cannot be inferred are determined during verification.
+	if err := yaml.Unmarshal(gen, &buf); err != nil {
+		buf.Plugins = nil
+	}
+	cfg, err := contents("api/buf.yaml")
+	if err != nil {
+		return nil, err
+	}
+	var workspace struct{ Modules []struct{ Path string } }
+	if err := yaml.Unmarshal(cfg, &workspace); err != nil {
+		buf.Plugins = nil
+	}
+	for name := range paths {
+		if path.Dir(name) == "internal/di" && strings.HasSuffix(name, ".go") && !strings.HasSuffix(name, "_test.go") {
+			body, err := contents(name)
+			if err != nil {
+				return nil, err
+			}
+			if bytes.Contains(body, []byte("wire.Build(")) {
+				outputs["internal/di/wire_gen.go"] = true
+			}
+		}
+		if len(buf.Plugins) == 0 || !strings.HasPrefix(name, "api/") || !strings.HasSuffix(name, ".proto") {
+			continue
+		}
+		source := strings.TrimPrefix(name, "api/")
+		// Buf makes source_relative paths relative to the module containing the input.
+		prefix := ""
+		inModule := len(workspace.Modules) == 0
+		for _, m := range workspace.Modules {
+			if m.Path == "." {
+				inModule = true
+				continue
+			}
+			p := strings.TrimSuffix(m.Path, "/") + "/"
+			if len(p) > len(prefix) && strings.HasPrefix(source, p) {
+				prefix = p
+				inModule = true
+			}
+		}
+		if !inModule {
+			continue
+		}
+		stem := strings.TrimSuffix(strings.TrimPrefix(source, prefix), ".proto")
+		for _, plugin := range buf.Plugins {
+			if !fs.ValidPath(plugin.Out) {
+				continue
+			}
+			var options []string
+			if plugin.Opt.Kind == yaml.ScalarNode {
+				options = strings.Split(plugin.Opt.Value, ",")
+			} else {
+				_ = plugin.Opt.Decode(&options)
+			}
+			if !slices.Contains(options, "paths=source_relative") {
+				continue
+			}
+			target := path.Join("api", plugin.Out, stem)
+			switch plugin.Local {
+			case "protoc-gen-go":
+				outputs[target+".pb.go"] = true
+			case "protoc-gen-go-grpc":
+				body, err := contents(name)
+				if err != nil {
+					return nil, err
+				}
+				var tokens scanner.Scanner
+				tokens.Init(bytes.NewReader(body))
+				tokens.Error = func(*scanner.Scanner, string) {}
+				for tok := tokens.Scan(); tok != scanner.EOF; tok = tokens.Scan() {
+					if tok == scanner.Ident && tokens.TokenText() == "service" && tokens.Scan() == scanner.Ident && tokens.Scan() == '{' {
+						outputs[target+"_grpc.pb.go"] = true
+						break
+					}
+				}
+			}
+		}
+	}
+	for name := range c.files {
+		delete(outputs, name)
+	}
+	return slices.Sorted(maps.Keys(outputs)), nil
+}
