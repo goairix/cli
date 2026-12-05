@@ -177,7 +177,11 @@ func ApplyAdd(ctx context.Context, root string, changes ChangeSet) error {
 	if len(changes.modulePaths) > 0 {
 		return applyChanges(ctx, root, changes, func(ctx context.Context, candidate string) error {
 			// Compile production and test files without running project test binaries.
-			return runChild(ctx, candidate, "go", "test", "-c", "-o", os.DevNull, "-mod=readonly", "./internal/...")
+			if err := runChild(ctx, candidate, "go", "test", "-c", "-o", os.DevNull, "-mod=readonly", "./internal/..."); err != nil {
+				return err
+			}
+			// Wire loads injectors and their dependencies under a separate build tag.
+			return runChild(ctx, candidate, "go", "build", "-mod=readonly", "-tags=wireinject", "./internal/di/...")
 		})
 	}
 	return applyChanges(ctx, root, changes, validateCandidate)

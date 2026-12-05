@@ -56,7 +56,7 @@ var flatModuleLayout = []moduleSource{
 	{"", "internal/application/NAME/service.go", "application", "NAME", "TITLEApplicationService", ""},
 	{"", "internal/application/NAME/command.go", "dto", "NAME", "TITLECommand", "application input"},
 	{"", "internal/application/NAME/response.go", "dto", "NAME", "TITLEResponse", "application output"},
-	{"", "internal/di/NAME.go", "providers", "di", "", ""},
+	{"", "internal/di/NAME_module.go", "providers", "di", "", ""},
 	{"http", "internal/interfaces/http/NAME_request.go", "dto", "http", "TITLERequest", "HTTP input"},
 	{"http", "internal/interfaces/http/NAME_response.go", "dto", "http", "TITLEResponse", "HTTP output"},
 	{"http", "internal/interfaces/http/NAME.go", "adapter", "http", "TITLEHandler", "HTTP"},

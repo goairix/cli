@@ -94,8 +94,10 @@ internal/
 └── di/modules/user.go        # Wire provider 集合 UserModuleSet
 ```
 
-模块名以小写字母开头，后续可用小写字母和数字。正式写入前，CLI 在项目副本中编译 `internal` 下的代码和测试文件。同名模块、目标路径已存在或声明重名时，命令会退出并保留已有文件。
+模块名以小写字母开头，后续可用小写字母和数字。正式写入前，CLI 在项目副本中编译 `internal` 下的代码和测试文件，并用 `wireinject` 构建标签检查 DI 包。同名模块、目标路径已存在或声明重名时，命令会退出并保留已有文件。
 
-适配器取决于项目已选的入站组件。只选出站 gRPC 时，CLI 会跳过 gRPC 服务端代码。CLI 根据项目锁定的模板选择目录布局。上图对应 app 分层布局，MQ 业务处理器放在 `internal/application/user/event/handler`。v0.1.0 模板的项目沿用扁平包，应用服务位于 `internal/application/user/service.go`，Wire provider 位于 `internal/di/user.go`。
+适配器取决于项目已选的入站组件。只选出站 gRPC 时，CLI 会跳过 gRPC 服务端代码。CLI 根据项目锁定的模板选择目录布局。上图对应 app 分层布局，MQ 业务处理器放在 `internal/application/user/event/handler`。早期本地模板生成的项目沿用扁平包，应用服务位于 `internal/application/user/service.go`，业务模块的 Wire provider 位于 `internal/di/user_module.go`。
+
+如果早期项目已经用 `internal/di/gateway.go` 声明业务模块的 `GatewayModuleSet`，先把该文件重命名为同目录的 `gateway_module.go`，再运行 `goairix add gateway`。
 
 领域服务和应用服务的构造函数返回接口。添加模块后，在对应接口中定义用例或领域规则，并在默认实现中实现方法。要公开入口，在 `internal/di/wire.go` 中为相应处理器编写引用 `UserModuleSet` 的注入函数，运行 `make wire`，再显式注册 HTTP 路由、RPC 方法或消息订阅。生成骨架本身不会对外开放新接口。

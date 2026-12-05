@@ -480,7 +480,7 @@ func TestModuleOnLockedFlatProject(t *testing.T) {
 	root := f.oldProject
 	record := readRecord(t, root)
 	out := strings.Fields(f.exec(t, true, root, f.b, "module", "add", "user"))
-	for _, path := range []string{"internal/domain/user/user.go", "internal/application/user/service.go", "internal/interfaces/http/user.go", "internal/di/user.go"} {
+	for _, path := range []string{"internal/domain/user/user.go", "internal/application/user/service.go", "internal/interfaces/http/user.go", "internal/di/user_module.go"} {
 		if !slices.Contains(out, path) {
 			t.Fatalf("missing historical layout path %s in %v", path, out)
 		}
@@ -512,4 +512,47 @@ func wireUser() *handler.UserHandler { panic(wire.Build(UserModuleSet)) }
 	if got := f.exec(t, false, root, f.b, "module", "add", "stock", "--dry-run"); !strings.Contains(got, "internal/interfaces/grpc/stock.go") {
 		t.Fatal(got)
 	}
+}
+
+func TestFlatProviderCoexistence(t *testing.T) {
+	f := makeCompatFixture(t)
+	t.Run("component added after business module", func(t *testing.T) {
+		root := f.copyProject(t)
+		f.exec(t, true, root, f.b, "module", "add", "gateway")
+		f.exec(t, true, root, f.b, "add", "gateway")
+		if !readRecord(t, root).Has("gateway") {
+			t.Fatal("gateway component missing from project record")
+		}
+	})
+	t.Run("component added before business module", func(t *testing.T) {
+		root := f.copyProject(t)
+		f.exec(t, true, root, f.b, "add", "gateway")
+		file := filepath.Join(root, "internal/di/gateway.go")
+		before := fileBytes(t, file)
+		f.exec(t, true, root, f.b, "module", "add", "gateway")
+		if !bytes.Equal(before, fileBytes(t, file)) {
+			t.Fatal("module replaced the gateway component")
+		}
+	})
+	t.Run("wireinject declaration", func(t *testing.T) {
+		root := f.copyProject(t)
+		file := filepath.Join(root, "internal/di/payments_wire.go")
+		putBytes(t, file, []byte(`//go:build wireinject
+
+package di
+import (
+	"github.com/google/wire"
+	"example.org/compat/old-api/v2/internal/application/hello"
+)
+var PaymentModuleSet = wire.NewSet(hello.New)
+`))
+		wire := strings.TrimSpace(f.exec(t, true, root, "./scripts/tools/resolve.sh", "wire"))
+		f.exec(t, true, root, wire, "./internal/di")
+		before := trackedAndUntracked(t, root)
+		out := f.exec(t, false, root, f.b, "module", "add", "payment")
+		if !strings.Contains(out, "PaymentModuleSet redeclared") {
+			t.Fatal(out)
+		}
+		assertSameProject(t, before, trackedAndUntracked(t, root))
+	})
 }
