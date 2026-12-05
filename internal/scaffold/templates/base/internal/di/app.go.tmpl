@@ -7,6 +7,7 @@ import (
     "time"
     "sync/atomic"
 
+    {{if or (.Has "gateway") (and (.Has "registry") (.Has "grpc-server"))}}"github.com/goairix/registry"{{end}}
     "go.uber.org/zap"
     "go.uber.org/zap/zapcore"
     {{if .Has "observability"}}"github.com/goairix/observability"{{end}}
@@ -21,7 +22,7 @@ type App struct {
     Hello *hello.Service
     failures chan error
     closes []func(context.Context) error
-    withdraw []func(context.Context) error
+    {{if or (.Has "gateway") (and (.Has "registry") (.Has "grpc-server"))}}publications []registry.Registration{{end}}
     limit atomic.Int64
     {{if .Has "redis"}}redisResources{{end}}
     {{if .Has "mq"}}mqResources{{end}}
@@ -39,11 +40,12 @@ func Run(ctx context.Context,path string)(err error) {
     defer func(){
         cleanup,cancel:=context.WithTimeout(context.Background(),10*time.Second)
         defer cancel()
-        for _,withdraw:=range a.withdraw {err=errors.Join(err,withdraw(cleanup))}
+        {{if or (.Has "gateway") (and (.Has "registry") (.Has "grpc-server"))}}err=errors.Join(err,a.withdrawAll(cleanup)){{end}}
         for i:=len(a.closes)-1;i>=0;i-- {err=errors.Join(err,a.closes[i](cleanup))}
     }()
     defer func(){err=errors.Join(err,loaded.Close())}()
     if err=a.validate();err!=nil {panic(err)}
+    {{if and (.Has "registry") (.Has "gateway") (.Has "grpc-server")}}if err=a.validateNamespaces(ctx);err!=nil{return err}{{end}}
     if err=os.MkdirAll("var/logs",0750);err!=nil{return err}
     writer,closeLog,err:=zap.Open("var/logs/service.log")
     if err!=nil{return err}

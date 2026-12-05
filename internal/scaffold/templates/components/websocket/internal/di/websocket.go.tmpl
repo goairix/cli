@@ -15,6 +15,8 @@ func (a *App) startWebSocket(ctx context.Context) error {
 	handler := entry.New(auth.Verifier{Issuer: c.Issuer, Audience: c.Audience, Secret: c.Secret}, a.Hello)
 	srv := &http.Server{Handler: handler, ReadHeaderTimeout: 5 * time.Second}
 	return a.listen(ctx, a.cfg.Server.WebSocket, srv.Serve, func(ctx context.Context) error {
-		return errors.Join(handler.Shutdown(ctx), srv.Shutdown(ctx))
+		wsErr:=handler.Shutdown(ctx)
+        if err:=srv.Shutdown(ctx);err!=nil{return errors.Join(wsErr,err,srv.Close())}
+        return wsErr
 	}, nil)
 }

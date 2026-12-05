@@ -1,3 +1,8 @@
 package config
 
-import _ "github.com/goairix/config/source/etcd"
+import etcd "github.com/goairix/config/source/etcd"
+
+type Center struct {
+    Type string
+    Etcd etcd.Config
+}

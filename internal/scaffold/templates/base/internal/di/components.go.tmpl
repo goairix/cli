@@ -4,12 +4,13 @@ import (
     "context"
     {{if or (.Has "gateway") (and (.Has "registry") (.Has "grpc-server"))}}
     "time"
+    "sync"
     "github.com/goairix/registry"
     etcd "github.com/goairix/registry/backend/etcd"
     "github.com/google/uuid"
     "{{.Module}}/internal/infrastructure/server"
     {{end}}
-    {{if .Has "mq"}}"errors"{{end}}
+    {{if or (.Has "mq") (.Has "database") (.Has "gateway") (and (.Has "registry") (.Has "grpc-server"))}}"errors"{{end}}
     {{if .Has "grpc-client"}}"maps";"slices"
     "{{.Module}}/internal/di/provider"{{end}}
 
@@ -17,24 +18,33 @@ import (
     memory "{{.Module}}/internal/infrastructure/persistence/hello"
 )
 
+{{if or (.Has "database") (.Has "redis") (.Has "storage") (.Has "grpc-client")}}
+func (a *App) helloEnabled() bool {
+    return {{- $sep := ""}} {{if .Has "http"}}a.cfg.Server.HTTP.Enabled{{$sep = " || "}}{{end}}{{if .Has "grpc-server"}}{{$sep}}a.cfg.Server.GRPC.Enabled{{$sep = " || "}}{{end}}{{if .Has "websocket"}}{{$sep}}a.cfg.Server.WebSocket.Enabled{{else if eq $sep ""}}false{{end}}
+}
+{{end}}
+
 func (a *App) validate()error {
+    {{if .Has "database"}}if a.cfg.Database.Migration.Enabled && !a.cfg.Database.Enabled {return errors.New("database.migration.enabled requires database.enabled")}{{end}}
     {{if .Has "mq"}}if a.cfg.Server.Event.Enabled && !a.cfg.MessageQueue.Enabled{return errors.New("event.hello requires message_queue.enabled")}{{end}}
-    {{if .Has "grpc-client"}}for name:=range a.cfg.GRPCClient.Targets {if err:=a.cfg.ValidateGRPCTarget(name);err!=nil{return err}} {{end}}
-    {{if .Has "storage"}}if err:=validateStorage(a.cfg);err!=nil{return err}{{end}}
+    {{if .Has "grpc-client"}}if a.helloEnabled(){{if .Has "mq"}} || a.cfg.Server.Event.Enabled{{end}} {for name:=range a.cfg.GRPCClient.Targets {if err:=a.cfg.ValidateGRPCTarget(name);err!=nil{return err}}} {{end}}
+    {{if .Has "storage"}}if a.helloEnabled() {if err:=validateStorage(a.cfg);err!=nil{return err}}{{end}}
     return nil
 }
 
 func (a *App) openComponents(ctx context.Context) error {
     var repo domain.Repository=memory.Memory{}
     {{if or (.Has "database") (.Has "redis") (.Has "grpc-client")}}var err error{{end}}
-    {{if .Has "database"}}if a.cfg.Database.Enabled {repo,err=openDatabase(ctx,a);if err!=nil{return err}} {{end}}
-    {{if .Has "redis"}}if a.cfg.Redis.Enabled {repo,err=openRedis(ctx,a,repo);if err!=nil{return err}} {{end}}
+    {{if .Has "database"}}if a.cfg.Database.Enabled && (a.helloEnabled() || a.cfg.Database.Migration.Enabled) {repo,err=openDatabase(ctx,a);if err!=nil{return err}} {{end}}
+    {{if .Has "redis"}}if a.helloEnabled() && a.cfg.Redis.Enabled {repo,err=openRedis(ctx,a,repo);if err!=nil{return err}} {{end}}
     a.Hello=wireHello(repo,func()int{return int(a.limit.Load())})
-    {{if .Has "storage"}}if a.cfg.Storage.Enabled {if err:=openStorage(ctx,a);err!=nil{return err}} {{end}}
-    {{if .Has "mq"}}if a.cfg.MessageQueue.Enabled {if err:=openMQ(ctx,a);err!=nil{return err}} {{end}}
-    {{if .Has "grpc-client"}}a.Clients,err=provider.NewGRPCClients(a.cfg,slices.Sorted(maps.Keys(a.cfg.GRPCClient.Targets)))
+    {{if .Has "storage"}}if a.helloEnabled() && a.cfg.Storage.Enabled {if openErr:=openStorage(ctx,a);openErr!=nil{return openErr}} {{end}}
+    {{if .Has "mq"}}if a.cfg.Server.Event.Enabled {if openErr:=openMQ(ctx,a);openErr!=nil{return openErr}} {{end}}
+    {{if .Has "grpc-client"}}if a.helloEnabled(){{if .Has "mq"}} || a.cfg.Server.Event.Enabled{{end}} {
+    a.Clients,err=provider.NewGRPCClients(a.cfg,slices.Sorted(maps.Keys(a.cfg.GRPCClient.Targets)))
     if err!=nil{return err}
     a.onClose(func(context.Context) error{return a.Clients.Close()})
+    }
     {{end}}
     return nil
 }
@@ -51,7 +61,16 @@ func (a *App) register(ctx context.Context,backend *etcd.Backend,bound,host stri
     defer cancel()
     handle,err:=backend.Register(op,inst)
     if err!=nil{return err}
-    a.withdraw=append(a.withdraw,handle.Revoke)
+    a.publications=append(a.publications,handle)
     return nil
+}
+
+func (a *App) withdrawAll(ctx context.Context)error {
+    for _, h:=range a.publications {h.Stop()}
+    results:=make([]error,len(a.publications))
+    var group sync.WaitGroup
+    for i,h:=range a.publications {group.Go(func(){results[i]=h.Revoke(ctx)})}
+    group.Wait()
+    return errors.Join(results...)
 }
 {{end}}

@@ -1,0 +1,351 @@
+package di
+
+import (
+	"compress/gzip"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"go.etcd.io/etcd/client/v3"
+	collectlog "go.opentelemetry.io/proto/otlp/collector/logs/v1"
+	collectmetric "go.opentelemetry.io/proto/otlp/collector/metrics/v1"
+	collecttrace "go.opentelemetry.io/proto/otlp/collector/trace/v1"
+	"google.golang.org/grpc"
+	"google.golang.org/protobuf/proto"
+
+	pb "corp.example/platform/greeter/v2/api/generated/go/proto/hello/v1"
+	"corp.example/platform/greeter/v2/internal/di/provider"
+	"corp.example/platform/greeter/v2/internal/infrastructure/config"
+)
+
+func port(t *testing.T) int {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	return l.Addr().(*net.TCPAddr).Port
+}
+
+func start(t *testing.T, body string) func() {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "service.yaml")
+	if err := os.WriteFile(path, []byte(body), 0600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- Run(ctx, path) }()
+	stop := sync.OnceFunc(func() {
+		cancel()
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Error(err)
+			}
+		case <-time.After(15 * time.Second):
+			t.Error("service did not stop")
+		}
+	})
+	t.Cleanup(stop)
+	return stop
+}
+
+func until(t *testing.T, fn func() bool) {
+	t.Helper()
+	end := time.Now().Add(15 * time.Second)
+	for !fn() {
+		if time.Now().After(end) {
+			t.Fatal("timed out waiting for expected result")
+		}
+		time.Sleep(30 * time.Millisecond)
+	}
+}
+
+func httpStatus(port int, name string) int {
+	client := http.Client{Timeout: time.Second}
+	r, err := client.Get(fmt.Sprintf("http://127.0.0.1:%d/hello?name=%s", port, name))
+	if err != nil {
+		return 0
+	}
+	defer r.Body.Close()
+	io.Copy(io.Discard, r.Body)
+	return r.StatusCode
+}
+
+func TestGRPCRolesAndHTTPPublication(t *testing.T) {
+	etcd := os.Getenv("GOAIRIX_TEST_ETCD")
+	prefix := fmt.Sprintf("/cli-runtime/%d/", time.Now().UnixNano())
+	c, err := clientv3.New(clientv3.Config{Endpoints: []string{etcd}, DialTimeout: 2 * time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	key := prefix + "config"
+	configText := fmt.Sprintf("app: {name: greeter-test, version: v2}\nhello: {max_name_runes: 64}\n")
+	httpPort, grpcPort := port(t), port(t)
+	configText += fmt.Sprintf("config_center: {type: etcd, etcd: {endpoints: [%q], key: %q, timeout: 2s}}\n", etcd, key)
+	configText += fmt.Sprintf("gateway: {enabled: true, type: etcd, etcd: {prefix: %q, endpoints: [%q]}}\netcd: {grpc: {enabled: true, key_prefix: %q, addr: %q}}\n", prefix+"http", etcd, prefix+"grpc", etcd)
+	configText += fmt.Sprintf("server: {http: {enabled: true, host: 127.0.0.1, port: %d}, grpc: {enabled: true, host: 127.0.0.1, port: %d}}\n", httpPort, grpcPort)
+	configText += "monitor: {enabled: false, service_version: v1}\n"
+	put := func(k, v string) {
+		if _, err := c.Put(ctx, k, v); err != nil {
+			t.Fatal(err)
+		}
+	}
+	put(key, "hello: {max_name_runes: 10}")
+	defer c.Delete(context.Background(), prefix, clientv3.WithPrefix())
+	stop := start(t, configText)
+	keys := func() int64 {
+		r, err := c.Get(ctx, prefix, clientv3.WithPrefix())
+		if err != nil {
+			t.Fatal(err)
+		}
+		var count int64
+		for _, kv := range r.Kvs {
+			if strings.HasPrefix(string(kv.Key), prefix+"http/") || strings.HasPrefix(string(kv.Key), prefix+"grpc/") {
+				count++
+			}
+		}
+		return count
+	}
+	until(t, func() bool { return keys() == 2 && httpStatus(httpPort, "Goairix") == 200 })
+	records, err := c.Get(ctx, prefix+"http/", clientv3.WithPrefix())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var inst struct {
+		Version string `json:"version"`
+	}
+	if err = json.Unmarshal(records.Kvs[0].Value, &inst); err != nil || inst.Version != "v2" {
+		t.Fatalf("HTTP publication version=%q err=%v", inst.Version, err)
+	}
+	settings := &config.Config{}
+	settings.Etcd.GRPC.Addr = etcd
+	settings.Etcd.GRPC.KeyPrefix = prefix + "grpc"
+	settings.GRPCClient.Targets = map[string]config.GRPCTarget{"downstream": {Mode: "discovery", ServiceName: "greeter-test.HelloService"}}
+	for _, mode := range []string{"discovery", "fixed"} {
+		if mode == "fixed" {
+			settings.Etcd.GRPC.Addr = "127.0.0.1:1"
+			settings.GRPCClient.Targets["downstream"] = config.GRPCTarget{Mode: mode, Address: net.JoinHostPort("127.0.0.1", strconv.Itoa(grpcPort))}
+		}
+		clients, err := provider.NewGRPCClients(settings, []string{"downstream"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		call, cancel := context.WithTimeout(ctx, 5*time.Second)
+		out, err := pb.NewHelloServiceClient(clients.Conn("downstream")).SayHello(call, &pb.SayHelloRequest{Name: "Go", RequestId: "r-1"}, grpc.WaitForReady(true))
+		cancel()
+		clients.Close()
+		if err != nil || out.GetGreeting() != "Hello, Go!" || out.GetRequestId() != "r-1" {
+			t.Fatalf("%s: %v %v", mode, out, err)
+		}
+	}
+	if pb.HelloService_SayHello_FullMethodName != "/greeter.test.hello.v1.HelloService/SayHello" {
+		t.Fatal(pb.HelloService_SayHello_FullMethodName)
+	}
+	put(prefix+"other", "hello: {max_name_runes: 1}")
+	put(key, "hello: {max_name_runes: 4}\ngateway: {enabled: false}")
+	until(t, func() bool { return httpStatus(httpPort, "abcde") == 400 && httpStatus(httpPort, "abcd") == 200 })
+	put(key, "hello: {max_name_runes: 0}")
+	time.Sleep(150 * time.Millisecond)
+	if httpStatus(httpPort, "abcde") != 400 || httpStatus(httpPort, "abcd") != 200 || keys() != 2 {
+		t.Fatal("invalid reload changed validation or startup publications")
+	}
+	stop()
+	if keys() != 0 {
+		t.Fatal("leases remained after shutdown")
+	}
+}
+
+func TestComponentInstrumentation(t *testing.T) {
+	for _, protocol := range []string{"grpc", "http/protobuf"} {
+		t.Run(protocol, func(t *testing.T) {
+			t.Chdir(t.TempDir())
+			var mu sync.Mutex
+			received := map[string]string{}
+			save := func(k, v string) { mu.Lock(); received[k] += v; mu.Unlock() }
+			var endpoint string
+			if protocol == "grpc" {
+				srv := grpc.NewServer(grpc.UnaryInterceptor(func(_ context.Context, in any, _ *grpc.UnaryServerInfo, _ grpc.UnaryHandler) (any, error) {
+					switch r := in.(type) {
+					case *collecttrace.ExportTraceServiceRequest:
+						save("trace", r.String())
+						return &collecttrace.ExportTraceServiceResponse{}, nil
+					case *collectmetric.ExportMetricsServiceRequest:
+						save("metric", r.String())
+						return &collectmetric.ExportMetricsServiceResponse{}, nil
+					case *collectlog.ExportLogsServiceRequest:
+						save("log", r.String())
+						return &collectlog.ExportLogsServiceResponse{}, nil
+					}
+					return nil, fmt.Errorf("unexpected request %T", in)
+				}))
+				collectlog.RegisterLogsServiceServer(srv, &collectlog.UnimplementedLogsServiceServer{})
+				collecttrace.RegisterTraceServiceServer(srv, &collecttrace.UnimplementedTraceServiceServer{})
+				collectmetric.RegisterMetricsServiceServer(srv, &collectmetric.UnimplementedMetricsServiceServer{})
+				l, err := net.Listen("tcp", "127.0.0.1:0")
+				if err != nil {
+					t.Fatal(err)
+				}
+				go srv.Serve(l)
+				defer srv.Stop()
+				endpoint = "http://" + l.Addr().String()
+			} else {
+				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					var body io.Reader = r.Body
+					if r.Header.Get("Content-Encoding") == "gzip" {
+						gz, err := gzip.NewReader(body)
+						if err != nil {
+							t.Error(err)
+							return
+						}
+						defer gz.Close()
+						body = gz
+					}
+					b, err := io.ReadAll(body)
+					if err != nil {
+						t.Error(err)
+						return
+					}
+					msgs := map[string]proto.Message{"/v1/traces": &collecttrace.ExportTraceServiceRequest{}, "/v1/metrics": &collectmetric.ExportMetricsServiceRequest{}, "/v1/logs": &collectlog.ExportLogsServiceRequest{}}
+					msg := msgs[r.URL.Path]
+					if msg == nil {
+						http.NotFound(w, r)
+						return
+					}
+					if err := proto.Unmarshal(b, msg); err != nil {
+						t.Error(err)
+						return
+					}
+					save(strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/v1/"), "s"), fmt.Sprint(msg))
+					w.Header().Set("Content-Type", "application/x-protobuf")
+					w.WriteHeader(200)
+				}))
+				defer srv.Close()
+				endpoint = srv.URL
+			}
+			p := port(t)
+			body := fmt.Sprintf("app: {name: greeter-test}\ndatabase: {enabled: false}\nredis: {enabled: false}\nstorage: {enabled: false}\nserver: {http: {enabled: true, host: 127.0.0.1, port: %d}}\nmonitor:\n  enabled: true\n", p)
+			for _, signal := range []string{"tracer", "metrics", "log"} {
+				body += fmt.Sprintf("  %s: {otlp_enabled: true, otlp_endpoint: %q, otlp_protocol: %q, otlp_interval: 1h}\n", signal, endpoint, protocol)
+			}
+			stop := start(t, body)
+			until(t, func() bool { return httpStatus(p, "Go") == 200 })
+			stop()
+			local, err := os.ReadFile("var/logs/service.log")
+			if err != nil || !strings.Contains(string(local), `"msg":"hello"`) {
+				t.Fatalf("local log: %s %v", local, err)
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			if !strings.Contains(received["log"], "hello") || received["trace"] == "" || received["metric"] == "" {
+				t.Fatalf("missing export: %v", received)
+			}
+		})
+	}
+}
+
+func TestInvalidConfiguration(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "config.yaml")
+	for _, value := range []string{"1.5", "true", "0", "-1"} {
+		if err := os.WriteFile(path, []byte("hello: {max_name_runes: "+value+"}"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		r, err := config.Load(path)
+		if err == nil {
+			_ = r.Close()
+			t.Errorf("accepted max_name_runes=%s", value)
+		}
+	}
+	if err := os.WriteFile(path, []byte("server: {event: {enabled: true}}\nmessage_queue: {enabled: false}"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		p := recover()
+		if !strings.Contains(fmt.Sprint(p), "event.hello requires message_queue.enabled") {
+			t.Errorf("startup panic=%v", p)
+		}
+	}()
+	if err := Run(t.Context(), path); err != nil {
+		t.Errorf("expected a dependency panic, received %v", err)
+	}
+}
+
+func TestOverlappingPublications(t *testing.T) {
+	etcd := os.Getenv("GOAIRIX_TEST_ETCD")
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	yaml := fmt.Sprintf("app: {name: collision}\nserver: {http: {enabled: true,host: 127.0.0.1}, grpc: {enabled: true,host: 127.0.0.1}}\ngateway: {enabled: true, type: etcd, etcd: {endpoints: [%q], prefix: /collision}}\netcd: {grpc: {enabled: true, addr: %q, key_prefix: /collision/sub}}", etcd, etcd)
+	if err := os.WriteFile(path, []byte(yaml), 0600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	if err := Run(ctx, path); err == nil || !strings.Contains(err.Error(), "overlaps") {
+		t.Fatalf("expected overlapping namespaces error, got %v", err)
+	}
+}
+
+func TestUnusedResourcesAndMigration(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.yaml")
+	write := func(body string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("database: {enabled: false, migration: {enabled: true}}")
+	func() {
+		defer func() {
+			if msg := fmt.Sprint(recover()); !strings.Contains(msg, "database.migration.enabled requires database.enabled") {
+				t.Fatalf("dependency panic=%s", msg)
+			}
+		}()
+		_ = Run(t.Context(), path)
+	}()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	root := filepath.Join(dir, "unused")
+	port := l.Addr().(*net.TCPAddr).Port
+	write(fmt.Sprintf("database: {driver: postgres, host: 127.0.0.1, port: %d}\nredis: {main: {host: 127.0.0.1, port: %d}}\nstorage: {driver: local, local: {root_path: %q}}\nserver: {event: {enabled: false}}\nmessage_queue: {enabled: true, driver: amqp, amqp: {host: 127.0.0.1, port: %d}}\n", port, port, root, port))
+	cfg, err := config.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.Config.Database.Enabled || !cfg.Config.Redis.Enabled || !cfg.Config.Storage.Enabled {
+		t.Fatal("omitted flags disabled a configured backend")
+	}
+	_ = cfg.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+	defer cancel()
+	if err := Run(ctx, path); err != nil {
+		t.Fatal(err)
+	}
+	_ = l.(*net.TCPListener).SetDeadline(time.Now().Add(30 * time.Millisecond))
+	if conn, err := l.Accept(); err == nil {
+		conn.Close()
+		t.Fatal("unused backend connection")
+	}
+	if _, err := os.Stat(root); !os.IsNotExist(err) {
+		t.Fatalf("unused storage: %v", err)
+	}
+}

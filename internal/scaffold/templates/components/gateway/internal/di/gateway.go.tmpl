@@ -3,6 +3,8 @@ package di
 import (
     "context"
     "fmt"
+ "{{.Module}}/internal/infrastructure/config"
+ {{if and (.Has "registry") (.Has "grpc-server")}}"{{.Module}}/internal/di/provider"{{end}}
     "errors"
     "time"
     {{if .Has "observability"}}"cmp"{{end}}
@@ -14,10 +16,8 @@ import (
 func (a *App) publishHTTP(ctx context.Context,bound string) error {
     c:=a.cfg
     if !c.Gateway.Enabled{return nil}
-    if c.Gateway.Type!="etcd" {return fmt.Errorf("unsupported gateway.type %q",c.Gateway.Type)}
     settings:=c.Gateway.Etcd
-    if len(settings.Endpoints)==0{return errors.New("gateway.etcd.endpoints is empty")}
-    b,err:=etcd.New(clientv3.Config{Endpoints:settings.Endpoints,Username:settings.Username,Password:settings.Password,DialTimeout:5*time.Second},10*time.Second)
+    b,err:=gatewayBackend(c)
     if err!=nil{return err}
     return a.register(ctx,b,bound,c.Server.HTTP.Host,registry.Instance{
         Scope:registry.Scope{Protocol:registry.HTTP,Namespace:settings.Prefix,Name:c.App.Name},
@@ -25,3 +25,30 @@ func (a *App) publishHTTP(ctx context.Context,bound string) error {
         Metadata:map[string]string{"protocol":"http","env":c.App.Environment},
     })
 }
+
+func gatewayBackend(c *config.Config)(*etcd.Backend,error) {
+    if c.Gateway.Type!="etcd" {return nil,fmt.Errorf("unsupported gateway.type %q",c.Gateway.Type)}
+    settings:=c.Gateway.Etcd
+    if len(settings.Endpoints)==0{return nil,errors.New("gateway.etcd.endpoints is empty")}
+    return etcd.New(clientv3.Config{Endpoints:settings.Endpoints,Username:settings.Username,Password:settings.Password,DialTimeout:5*time.Second},10*time.Second)
+}
+{{if and (.Has "registry") (.Has "grpc-server")}}
+func (a *App) validateNamespaces(ctx context.Context)(err error){
+    c:=a.cfg
+    if !c.Server.HTTP.Enabled || !c.Gateway.Enabled || !c.Server.GRPC.Enabled || (c.Etcd.GRPC.Enabled!=nil && !*c.Etcd.GRPC.Enabled){return nil}
+    conflict:=etcd.ValidatePrefixes(c.Gateway.Etcd.Prefix,c.Etcd.GRPC.KeyPrefix)
+    if conflict==nil{return nil}
+    op,cancel:=context.WithTimeout(ctx,5*time.Second)
+    defer cancel()
+    httpBackend,err:=gatewayBackend(c)
+    if err!=nil{return err}
+    defer func(){err=errors.Join(err,httpBackend.Close())}()
+    grpcBackend,err:=provider.GRPCBackend(c)
+    if err!=nil{return err}
+    defer func(){err=errors.Join(err,grpcBackend.Close())}()
+    httpID,err:=httpBackend.ClusterID(op); if err!=nil{return err}
+    grpcID,err:=grpcBackend.ClusterID(op); if err!=nil{return err}
+    if httpID==grpcID{return conflict}
+    return nil
+}
+{{end}}

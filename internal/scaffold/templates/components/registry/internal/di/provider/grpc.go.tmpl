@@ -6,16 +6,16 @@ import (
 	"crypto/tls"
 	{{if .Has "grpc-client"}}"io"{{end}}
 
-	
+
 	registryetcd "github.com/goairix/registry/backend/etcd"
 	{{if .Has "grpc-client"}}registrygrpc "github.com/goairix/registry/grpc"{{end}}
 	{{if .Has "grpc-client"}}"github.com/goairix/rpc/endpoint"{{end}}
-	
+
 	clientv3 "go.etcd.io/etcd/client/v3"
 	{{if .Has "grpc-client"}}"google.golang.org/grpc/resolver"{{end}}
 
 	"{{.Module}}/internal/infrastructure/config"
-	
+
 )
 
 func GRPCBackend(cfg *config.Config) (*registryetcd.Backend, error) {

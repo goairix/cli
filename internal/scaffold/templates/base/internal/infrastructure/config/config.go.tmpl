@@ -25,6 +25,7 @@ type Config struct {
         {{if .Has "websocket"}}WebSocket Listener{{end}}
         {{if .Has "mq"}}Event struct {Enabled bool}{{end}}
     }
+    {{if .Has "config-center"}}ConfigCenter Center `mapstructure:"config_center"`{{end}}
     {{if .Has "database"}}Database DatabaseConfig{{end}}
     {{if .Has "redis"}}Redis RedisConfig{{end}}
     {{if .Has "storage"}}Storage StorageConfig{{end}}
@@ -44,6 +45,10 @@ func decode(v *viper.Viper)(*Config,error) {
     v.AutomaticEnv()
     limit,err:=strconv.Atoi(fmt.Sprint(v.Get("hello.max_name_runes")))
     if err!=nil || limit<1{return nil,errors.New("hello.max_name_runes must be a positive integer")}
+    // Older configuration files infer selected backends from their existing sections.
+    {{if .Has "database"}}if v.IsSet("database") {v.SetDefault("database.enabled",true)}{{end}}
+    {{if .Has "redis"}}if v.IsSet("redis") {v.SetDefault("redis.enabled",true)}{{end}}
+    {{if .Has "storage"}}if v.IsSet("storage") {v.SetDefault("storage.enabled",true)}{{end}}
     var c Config
     if err:=v.Unmarshal(&c);err!=nil {return nil,err}
     c.Hello.MaxNameRunes=limit
