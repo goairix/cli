@@ -1,0 +1,165 @@
+package di
+
+import (
+	"context"
+	domain "corp.example/data/v2/internal/domain/hello"
+	"corp.example/data/v2/internal/infrastructure/config"
+	memory "corp.example/data/v2/internal/infrastructure/persistence/hello"
+	"github.com/goairix/fs"
+	mq "github.com/goairix/mq/v2"
+	"go.uber.org/zap"
+	"go.uber.org/zap/zaptest/observer"
+	"io"
+	"net"
+	"os"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+)
+
+func address(t *testing.T, key string) (string, int) {
+	t.Helper()
+	host, p, err := net.SplitHostPort(os.Getenv(key))
+	if err != nil {
+		t.Fatal(key, err)
+	}
+	port, err := strconv.Atoi(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return host, port
+}
+func TestRealAdapters(t *testing.T) {
+	cfg := &config.Config{}
+	cfg.App.Name = "goairix-fixture"
+	cfg.Database.Database = "hello"
+	cfg.Database.Migration.Enabled = true
+	core, logs := observer.New(zap.InfoLevel)
+	a := &App{cfg: cfg, log: zap.New(core), failures: make(chan error, 1)}
+	var cleanups []func(context.Context) error
+	defer func() {
+		cleanups = a.closes
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		for i := len(cleanups) - 1; i >= 0; i-- {
+			if err := cleanups[i](ctx); err != nil {
+				t.Error(err)
+			}
+		}
+	}()
+	var base domain.Repository = memory.Memory{}
+	for _, driver := range []string{"mysql", "postgres"} {
+		cfg.Database.Driver = driver
+		cfg.Database.Username = "root"
+		cfg.Database.Password = os.Getenv("FIXTURE_MYSQL_PASSWORD")
+		if driver == "postgres" {
+			cfg.Database.Username = "postgres"
+			cfg.Database.Password = "fixture"
+		}
+		cfg.Database.Host, cfg.Database.Port = address(t, "FIXTURE_"+strings.ToUpper(driver))
+		var err error
+		base, err = openDatabase(t.Context(), a)
+		if err != nil {
+			t.Fatal(driver, err)
+		}
+		if v, e := base.Greeting(t.Context()); e != nil || v != "Hello, {name}!" {
+			t.Fatal(driver, v, e)
+		}
+	}
+	cfg.Redis.Main.Host, cfg.Redis.Main.Port = func() (string, string) { h, p := address(t, "FIXTURE_REDIS"); return h, strconv.Itoa(p) }()
+	for _, source := range []domain.Repository{memory.Memory{}, base} {
+		repo, err := openRedis(t.Context(), a, source)
+		if err != nil {
+			t.Fatal(err)
+		}
+		key := cfg.App.Name + ":hello:greeting"
+		if err = a.Redis.Del(t.Context(), key).Err(); err != nil {
+			t.Fatal(err)
+		}
+		if v, e := repo.Greeting(t.Context()); e != nil || v != "Hello, {name}!" {
+			t.Fatal(v, e)
+		}
+		if err = a.Redis.Set(t.Context(), key, "cached", time.Minute).Err(); err != nil {
+			t.Fatal(err)
+		}
+		if v, e := repo.Greeting(t.Context()); e != nil || v != "cached" {
+			t.Fatal(v, e)
+		}
+	}
+	cfg.Storage.Driver = "local"
+	cfg.Storage.Enabled = true
+	for _, state := range []string{"file", "redis"} {
+		cfg.Storage.Local.RootPath = t.TempDir()
+		cfg.Storage.Local.MultipartStorage = state
+		if state == "redis" {
+			if err := validateStorage(cfg); err == nil {
+				t.Fatal("missing redis accepted")
+			}
+			cfg.Redis.Enabled = true
+		}
+		if err := validateStorage(cfg); err != nil {
+			t.Fatal(err)
+		}
+		if err := openStorage(t.Context(), a); err != nil {
+			t.Fatal(err)
+		}
+		store := a.Storage.FileSystem()
+		up := store.Uploader()
+		path := "hello.txt"
+		id, err := up.InitMultipartUpload(t.Context(), path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if state == "redis" && !a.Redis.HExists(t.Context(), cfg.App.Name+":fs:multipart", id).Val() {
+			t.Fatal("missing Redis multipart state")
+		}
+		etag, err := up.UploadPart(t.Context(), path, id, 1, strings.NewReader("greeting"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = up.CompleteMultipartUpload(t.Context(), path, id, []fs.MultipartPart{{PartNumber: 1, ETag: etag}}); err != nil {
+			t.Fatal(err)
+		}
+		f, err := store.Open(t.Context(), path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, err := io.ReadAll(f)
+		closeErr := f.Close()
+		if err != nil || closeErr != nil || string(b) != "greeting" {
+			t.Fatal(string(b), err, closeErr)
+		}
+	}
+	cfg.MessageQueue.Enabled = true
+	cfg.Server.Event.Enabled = true
+	for _, driver := range []string{"memory", "amqp"} {
+		cfg.MessageQueue.Driver = driver
+		cfg.MessageQueue.Prefix = "fixture"
+		cfg.MessageQueue.Amqp.Username = "guest"
+		cfg.MessageQueue.Amqp.Password = "guest"
+		host, port := address(t, "FIXTURE_RABBIT")
+		cfg.MessageQueue.Amqp.Host = host
+		cfg.MessageQueue.Amqp.Port = strconv.Itoa(port)
+		if err := openMQ(t.Context(), a); err != nil {
+			t.Fatal(err)
+		}
+		m, err := mq.NewMessage("hello.greeted.v1", []byte(`{"request_id":"`+driver+`","served_by":"a"}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		deadline := time.Now().Add(10 * time.Second)
+		for {
+			if err = a.Queue.Publish(t.Context(), m); err != nil {
+				t.Fatal(driver, err)
+			}
+			time.Sleep(25 * time.Millisecond)
+			if logs.FilterMessage("hello event consumed").FilterField(zap.String("request_id", driver)).Len() > 0 {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("no %s delivery", driver)
+			}
+		}
+	}
+}

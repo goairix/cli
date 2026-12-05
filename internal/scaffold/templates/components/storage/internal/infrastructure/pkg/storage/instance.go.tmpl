@@ -1,6 +1,7 @@
 package storage
 
 import (
+{{if .Has "redis"}}"context";"encoding/json";"github.com/redis/go-redis/v9"{{end}}
 
 	"github.com/goairix/fs/driver/local"
 
@@ -83,3 +84,46 @@ func Open(c *config.Config, localMultipartStorage local.MultipartStorage) (*Stor
 	s := &Storage{driver: driver, cdnDomain: cfg.CdnDomain}
 	return s, nil
 }
+
+{{if .Has "redis"}}
+// RedisMultipartStorage keeps one service's in-progress uploads in a single Redis hash.
+type RedisMultipartStorage struct {
+ client redis.Cmdable
+ key string
+}
+
+// NewRedisMultipartStorage shares the service-owned client and never closes it.
+func NewRedisMultipartStorage(client redis.Cmdable,key string)*RedisMultipartStorage {
+ return &RedisMultipartStorage{client:client,key:key}
+}
+
+func(s *RedisMultipartStorage) Save(upload *local.MultipartUpload) error {
+ data,err:=json.Marshal(upload)
+ if err!=nil{return err}
+ return s.client.HSet(context.Background(),s.key,upload.UploadID,data).Err()
+}
+
+func(s *RedisMultipartStorage) Get(id string)(*local.MultipartUpload,error){
+ data,err:=s.client.HGet(context.Background(),s.key,id).Bytes()
+ if err!=nil{return nil,err}
+ var upload local.MultipartUpload
+ if err:=json.Unmarshal(data,&upload);err!=nil{return nil,err}
+ return &upload,nil
+}
+
+func(s *RedisMultipartStorage) Delete(id string)error{
+ return s.client.HDel(context.Background(),s.key,id).Err()
+}
+
+func(s *RedisMultipartStorage) List()([]*local.MultipartUpload,error){
+ values,err:=s.client.HVals(context.Background(),s.key).Result()
+ if err!=nil{return nil,err}
+ uploads:=make([]*local.MultipartUpload,0,len(values))
+ for _,data:=range values{
+  var upload local.MultipartUpload
+  if err:=json.Unmarshal([]byte(data),&upload);err!=nil{return nil,err}
+  uploads=append(uploads,&upload)
+ }
+ return uploads,nil
+}
+{{end}}
