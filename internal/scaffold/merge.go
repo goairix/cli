@@ -1,0 +1,279 @@
+package scaffold
+
+import (
+	"bytes"
+	"fmt"
+	"go/format"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"golang.org/x/mod/modfile"
+	"golang.org/x/mod/semver"
+	"gopkg.in/yaml.v3"
+)
+
+func mergeContent(path string, base, local, target []byte) ([]byte, []string, error) {
+	switch {
+	case strings.HasSuffix(path, ".yaml") || strings.HasSuffix(path, ".yml"):
+		return mergeYAML(path, base, local, target)
+	case path == "go.mod":
+		out, err := mergeModule(base, local, target)
+		return out, nil, err
+	case strings.HasSuffix(path, ".go"):
+		for _, p := range []*[]byte{&base, &target} {
+			if data, err := format.Source(*p); err == nil {
+				*p = data
+			}
+		}
+	}
+	if bytes.Equal(base, local) || bytes.Equal(local, target) {
+		return target, nil, nil
+	}
+	out, err := mergeText(path, base, local, target)
+	if err != nil && strings.HasSuffix(path, ".go") {
+		out, err = mergeGo(path, base, local, target)
+	}
+	return out, nil, err
+}
+
+func mergeText(path string, base, local, target []byte) ([]byte, error) {
+	dir, err := os.MkdirTemp("", "goairix-merge-*")
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = os.RemoveAll(dir) }()
+	for i, data := range [][]byte{local, base, target} {
+		if err := os.WriteFile(filepath.Join(dir, []string{"local", "base", "target"}[i]), data, 0600); err != nil {
+			return nil, err
+		}
+	}
+	cmd := exec.Command("git", "merge-file", "-p", "--", "local", "base", "target")
+	cmd.Dir = dir
+	out, err := cmd.Output()
+	if err != nil {
+		return nil, fmt.Errorf("%s: overlapping edits", path)
+	}
+	return out, nil
+}
+
+func mergeModule(base, local, target []byte) ([]byte, error) {
+	var docs []*modfile.File
+	for _, data := range [][]byte{base, local, target} {
+		f, err := modfile.Parse("go.mod", data, nil)
+		if err != nil {
+			return nil, err
+		}
+		docs = append(docs, f)
+	}
+	type dep struct {
+		version  string
+		indirect bool
+	}
+	dependencies := func(f *modfile.File) map[string]dep {
+		m := map[string]dep{}
+		for _, r := range f.Require {
+			m[r.Mod.Path] = dep{r.Mod.Version, r.Indirect}
+		}
+		return m
+	}
+	before, current, after := dependencies(docs[0]), dependencies(docs[1]), dependencies(docs[2])
+	otherDirectives := func(f *modfile.File) ([]byte, error) {
+		for _, r := range slices.Clone(f.Require) {
+			if err := f.DropRequire(r.Mod.Path); err != nil {
+				return nil, err
+			}
+		}
+		f.Cleanup()
+		return f.Format()
+	}
+	baseOther, err := otherDirectives(docs[0])
+	if err != nil {
+		return nil, err
+	}
+	targetOther, err := otherDirectives(docs[2])
+	if err != nil {
+		return nil, err
+	}
+	if !bytes.Equal(baseOther, targetOther) {
+		localOther, err := otherDirectives(docs[1])
+		if err != nil {
+			return nil, err
+		}
+		merged, err := mergeText("go.mod", baseOther, localOther, targetOther)
+		if err != nil {
+			return nil, err
+		}
+		docs[1], err = modfile.Parse("go.mod", merged, nil)
+		if err != nil {
+			return nil, err
+		}
+		for k, v := range current {
+			docs[1].AddNewRequire(k, v.version, v.indirect)
+		}
+	}
+	for k := range before {
+		if _, ok := after[k]; !ok && current[k] == before[k] {
+			if err := docs[1].DropRequire(k); err != nil {
+				return nil, err
+			}
+		}
+	}
+	for k, want := range after {
+		if want == before[k] {
+			continue
+		}
+		have, exists := current[k]
+		if exists && have != before[k] && semver.Compare(have.version, want.version) > 0 {
+			want.version = have.version
+		}
+		if err := docs[1].AddRequire(k, want.version); err != nil {
+			return nil, err
+		}
+		for _, r := range docs[1].Require {
+			if r.Mod.Path == k {
+				r.Indirect = want.indirect
+				break
+			}
+		}
+	}
+	docs[1].SetRequire(docs[1].Require)
+	docs[1].Cleanup()
+	return docs[1].Format()
+}
+
+func mapping(n *yaml.Node) bool { return n != nil && n.Kind == yaml.MappingNode }
+
+func equalYAML(a, b *yaml.Node) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	if a.Kind != b.Kind || a.ShortTag() != b.ShortTag() || a.Value != b.Value || len(a.Content) != len(b.Content) {
+		return false
+	}
+	if mapping(a) {
+		for i := 0; i < len(a.Content); i += 2 {
+			_, v := yamlEntry(b, a.Content[i].Value)
+			if !equalYAML(a.Content[i+1], v) {
+				return false
+			}
+		}
+		return true
+	}
+	for i := range a.Content {
+		if !equalYAML(a.Content[i], b.Content[i]) {
+			return false
+		}
+	}
+	return true
+}
+func yamlEntry(n *yaml.Node, key string) (int, *yaml.Node) {
+	if mapping(n) {
+		for i := 0; i < len(n.Content); i += 2 {
+			if n.Content[i].Value == key {
+				return i, n.Content[i+1]
+			}
+		}
+	}
+	return -1, nil
+}
+func yamlKeys(path string, n *yaml.Node) []string {
+	if !mapping(n) || len(n.Content) == 0 {
+		return []string{path}
+	}
+	var keys []string
+	for i := 0; i < len(n.Content); i += 2 {
+		keys = append(keys, yamlKeys(strings.TrimPrefix(path+"."+n.Content[i].Value, "."), n.Content[i+1])...)
+	}
+	return keys
+}
+
+func mergeYAML(path string, base, local, target []byte) ([]byte, []string, error) {
+	nodes := make([]*yaml.Node, 3)
+	for i, input := range [][]byte{base, local, target} {
+		if len(input) == 0 {
+			continue
+		}
+		var doc yaml.Node
+		var value any
+		if err := yaml.Unmarshal(input, &doc); err != nil || len(doc.Content) != 1 || doc.Content[0].Decode(&value) != nil {
+			return nil, nil, fmt.Errorf("%s: invalid YAML", path)
+		}
+		nodes[i] = doc.Content[0]
+	}
+	var keys []string
+	var merge func(string, *yaml.Node, *yaml.Node, *yaml.Node) (*yaml.Node, error)
+	merge = func(key string, b, l, t *yaml.Node) (*yaml.Node, error) {
+		if equalYAML(b, t) {
+			return l, nil
+		}
+		if mapping(t) && (mapping(b) || b == nil) && (mapping(l) || l == nil && b == nil) {
+			if l == nil {
+				n := *t
+				n.Content = nil
+				l = &n
+			}
+			var fields []*yaml.Node
+			for i := 0; i < len(t.Content); i += 2 {
+				fields = append(fields, t.Content[i])
+			}
+			if b != nil {
+				for i := 0; i < len(b.Content); i += 2 {
+					if j, _ := yamlEntry(t, b.Content[i].Value); j < 0 {
+						fields = append(fields, b.Content[i])
+					}
+				}
+			}
+			for _, k := range fields {
+				_, bv := yamlEntry(b, k.Value)
+				at, lv := yamlEntry(l, k.Value)
+				_, tv := yamlEntry(t, k.Value)
+				next, err := merge(strings.TrimPrefix(key+"."+k.Value, "."), bv, lv, tv)
+				if err != nil {
+					return nil, err
+				}
+				switch {
+				case at >= 0 && next == nil:
+					l.Content = slices.Delete(l.Content, at, at+2)
+				case at >= 0:
+					l.Content[at+1] = next
+				case next != nil:
+					l.Content = append(l.Content, k, next)
+				}
+			}
+			return l, nil
+		}
+		if b == nil && t != nil && strings.HasPrefix(path, "configs/") && t.ShortTag() == "!!bool" && strings.HasSuffix(key, ".enabled") && (strings.Count(key, ".") == 1 || strings.HasPrefix(key, "server.") || key == "etcd.grpc.enabled") && t.Value == "true" {
+			t.Value = "false"
+		}
+		if !equalYAML(l, b) && !equalYAML(l, t) {
+			return nil, fmt.Errorf("%s: conflict at %s", path, key)
+		}
+		if path != ".goairix.yaml" {
+			keys = append(keys, yamlKeys(key, t)...)
+		}
+		if l != nil && t != nil && l.Kind == t.Kind {
+			t.HeadComment = l.HeadComment
+			t.LineComment = l.LineComment
+			t.FootComment = l.FootComment
+		}
+		return t, nil
+	}
+	result, err := merge("", nodes[0], nodes[1], nodes[2])
+	if err != nil {
+		return nil, nil, err
+	}
+	var out bytes.Buffer
+	enc := yaml.NewEncoder(&out)
+	enc.SetIndent(2)
+	if err := enc.Encode(result); err != nil {
+		return nil, nil, err
+	}
+	if err := enc.Close(); err != nil {
+		return nil, nil, err
+	}
+	slices.Sort(keys)
+	return out.Bytes(), keys, nil
+}

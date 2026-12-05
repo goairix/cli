@@ -1,0 +1,330 @@
+package scaffold
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"io/fs"
+	"maps"
+	"os"
+	"path"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"golang.org/x/mod/modfile"
+	"gopkg.in/yaml.v3"
+)
+
+const recordPath = ".goairix.yaml"
+const journalPath = ".goairix-add-journal"
+
+type fileState struct {
+	Present bool
+	Mode    fs.FileMode
+	Data    []byte
+}
+
+func (s fileState) equal(o fileState) bool {
+	return s.Present == o.Present && s.Mode == o.Mode && bytes.Equal(s.Data, o.Data)
+}
+
+type replacement struct {
+	Path          string
+	Before, After fileState
+}
+
+// ChangeSet describes an add operation against one snapshot of the project.
+type ChangeSet struct {
+	Requested, Added, Notes, ConfigKeys []string
+	root                                string
+	files                               map[string]replacement
+	inputs                              map[string]fingerprint
+	tools                               map[string]File
+}
+
+func (c ChangeSet) Paths() []string { return slices.Sorted(maps.Keys(c.files)) }
+
+// Reject links in every component, even a dangling link at the intended destination.
+func readState(root *os.Root, name string) (fileState, error) {
+	if !fs.ValidPath(name) || name == "." {
+		return fileState{}, fmt.Errorf("invalid project path %q", name)
+	}
+	parts := strings.Split(name, "/")
+	for i := range parts {
+		prefix := strings.Join(parts[:i+1], "/")
+		info, err := root.Lstat(prefix)
+		if errors.Is(err, fs.ErrNotExist) {
+			return fileState{}, nil
+		}
+		if err != nil {
+			return fileState{}, err
+		}
+		if info.Mode()&fs.ModeSymlink != 0 {
+			return fileState{}, fmt.Errorf("%s: symbolic link", prefix)
+		}
+		if i < len(parts)-1 {
+			if !info.IsDir() {
+				return fileState{}, fmt.Errorf("%s: expected directory", prefix)
+			}
+			continue
+		}
+		if !info.Mode().IsRegular() {
+			return fileState{}, fmt.Errorf("%s: expected a regular file", name)
+		}
+		b, err := root.ReadFile(name)
+		if err != nil {
+			return fileState{}, err
+		}
+		return fileState{true, info.Mode().Perm(), b}, nil
+	}
+	return fileState{}, nil
+}
+
+func readProject(root *os.Root) (Project, error) {
+	var p Project
+	f, err := readState(root, recordPath)
+	if err != nil {
+		return p, err
+	}
+	if !f.Present {
+		return p, fmt.Errorf("%s is missing: add requires a project created by goairix new", recordPath)
+	}
+	if err := yaml.Unmarshal(f.Data, &p); err != nil {
+		return p, fmt.Errorf("%s: invalid project record", recordPath)
+	}
+	if p.SchemaVersion != 1 {
+		return p, fmt.Errorf("%s: unsupported schema_version %d", recordPath, p.SchemaVersion)
+	}
+	if p.CLIVersion == "" {
+		return p, fmt.Errorf("%s: missing cli_version", recordPath)
+	}
+	if err := p.Validate(); err != nil {
+		return p, err
+	}
+	for _, field := range []struct{ name, val string }{{"version", p.Template.Version}, {"sha256", p.Template.SHA256}, {"app_commit", p.Template.AppCommit}} {
+		if field.val == "" {
+			return p, fmt.Errorf("%s: missing template.%s", recordPath, field.name)
+		}
+	}
+	mod, err := readState(root, "go.mod")
+	if err != nil {
+		return p, err
+	}
+	if !mod.Present || modfile.ModulePath(mod.Data) != p.Module {
+		return p, fmt.Errorf("go.mod: module path must match %s", recordPath)
+	}
+	return p, nil
+}
+
+// PlanAdd renders both component sets from the recorded pack before touching the project.
+func PlanAdd(ctx context.Context, root string, requested []string) (ChangeSet, error) {
+	c := ChangeSet{Requested: slices.Clone(requested), files: map[string]replacement{}}
+	abs, err := filepath.Abs(root)
+	if err != nil {
+		return c, err
+	}
+	c.root, err = filepath.EvalSymlinks(abs)
+	if err != nil {
+		return c, err
+	}
+	dir, err := os.OpenRoot(c.root)
+	if err != nil {
+		return c, err
+	}
+	defer func() { _ = dir.Close() }()
+	if _, err := dir.Lstat(journalPath); err == nil {
+		return c, fmt.Errorf("unfinished add: run goairix add to recover before previewing")
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return c, err
+	}
+	p, err := readProject(dir)
+	if err != nil {
+		return c, err
+	}
+	pack, err := ResolvePack(ctx, p.Template)
+	if err != nil {
+		return c, err
+	}
+	components, err := pack.Catalog.Resolve(p.Components, requested)
+	if err != nil {
+		if embedded, e := EmbeddedPack(); e == nil && embedded.Lock != pack.Lock {
+			for _, name := range requested {
+				_, existed := pack.Catalog.Components[name]
+				if item, ok := embedded.Catalog.Components[name]; ok && !existed && item.Since != "" {
+					return c, fmt.Errorf("template %s: %w (component %s introduced in %s)", p.Template.Version, err, name, item.Since)
+				}
+			}
+		}
+		return c, fmt.Errorf("template %s: %w", p.Template.Version, err)
+	}
+	for _, component := range components {
+		if !slices.Contains(p.Components, component) {
+			c.Added = append(c.Added, component)
+		}
+	}
+	if len(c.Added) == 0 {
+		return c, nil
+	}
+	originals, err := pack.Render(p)
+	if err != nil {
+		return c, err
+	}
+	p.Components = components
+	targets, err := pack.Render(p)
+	if err != nil {
+		return c, err
+	}
+	c.tools = make(map[string]File)
+	for k, f := range targets {
+		if strings.HasPrefix(k, "scripts/tools/") {
+			c.tools[k] = f
+		}
+	}
+	helloChanged, helloUnavailable := false, false
+	for _, core := range []struct{ path, declaration string }{
+		{"internal/application/hello/service.go", "Service"},
+		{"internal/domain/hello/hello.go", "Repository"},
+	} {
+		original, exists := originals[core.path]
+		if !exists {
+			continue
+		}
+		f, err := readState(dir, core.path)
+		if err != nil {
+			return c, err
+		}
+		if !bytes.Equal(f.Data, original.Data) {
+			helloChanged = true
+			if !declaresType(f.Data, core.declaration) {
+				helloUnavailable = true
+			}
+		}
+	}
+	manual := false
+	if helloUnavailable {
+		for k, v := range targets {
+			if _, existed := originals[k]; !existed && businessBinding(k, v.Data, p.Module) {
+				manual = true
+				break
+			}
+		}
+	}
+	if helloChanged {
+		c.Notes = append(c.Notes, "Review your Hello binding: connect your replacement for domain.Repository or the SayHello use case in internal/di/components.go and internal/di/entries.go.")
+	}
+	paths := map[string]bool{}
+	for k := range originals {
+		paths[k] = true
+	}
+	for k := range targets {
+		paths[k] = true
+	}
+	var conflicts []error
+	for _, k := range slices.Sorted(maps.Keys(paths)) {
+		if err := ctx.Err(); err != nil {
+			return c, err
+		}
+		before, bok := originals[k]
+		after, aok := targets[k]
+		if bok == aok && before.Mode == after.Mode && bytes.Equal(before.Data, after.Data) {
+			continue
+		}
+		if privateInput(k) {
+			return c, fmt.Errorf("template attempts to modify private project path %s", k)
+		}
+		if manual && (businessBinding(k, after.Data, p.Module) ||
+			strings.HasPrefix(k, "internal/di/") && !strings.HasPrefix(k, "internal/di/provider/") ||
+			strings.HasPrefix(k, "api/buf")) {
+			c.Notes = append(c.Notes, "Manual application binding: "+k+" (supply your own business port in internal/di).")
+			continue
+		}
+		actual, err := readState(dir, k)
+		if err != nil {
+			conflicts = append(conflicts, err)
+			continue
+		}
+		next := fileState{aok, after.Mode.Perm(), after.Data}
+		switch {
+		case !bok && actual.Present:
+			conflicts = append(conflicts, fmt.Errorf("%s: new component file already exists", k))
+			continue
+		case bok && !actual.Present:
+			if !aok {
+				continue
+			}
+			if helloChanged && (strings.Contains(k, "/hello/") || strings.HasPrefix(k, "internal/di/")) {
+				c.Notes = append(c.Notes, "Bind the new component in place of the removed "+k)
+				continue
+			}
+			conflicts = append(conflicts, fmt.Errorf("%s: locally removed; component needs this file", k))
+			continue
+		case bok && !aok:
+			if !bytes.Equal(actual.Data, before.Data) {
+				conflicts = append(conflicts, fmt.Errorf("%s: locally edited file would be removed", k))
+				continue
+			}
+		case aok:
+			if bok || strings.HasPrefix(k, "configs/") && path.Ext(k) == ".yaml" {
+				data, keys, err := mergeContent(k, before.Data, actual.Data, after.Data)
+				if err != nil {
+					conflicts = append(conflicts, err)
+					continue
+				}
+				next.Data = data
+				for _, key := range keys {
+					c.ConfigKeys = append(c.ConfigKeys, k+" "+key)
+				}
+			}
+			if actual.Present && before.Mode == after.Mode {
+				next.Mode = actual.Mode
+			}
+		}
+		if !actual.equal(next) {
+			c.files[k] = replacement{k, actual, next}
+		}
+	}
+	if err := errors.Join(conflicts...); err != nil {
+		return c, err
+	}
+	c.inputs, err = snapshot(ctx, dir, nil)
+	if err != nil {
+		return c, err
+	}
+	return c, nil
+}
+
+func declaresType(data []byte, name string) bool {
+	f, err := parser.ParseFile(token.NewFileSet(), "", data, 0)
+	if err != nil {
+		return false
+	}
+	for _, d := range f.Decls {
+		if g, ok := d.(*ast.GenDecl); ok {
+			for _, s := range g.Specs {
+				if t, ok := s.(*ast.TypeSpec); ok && t.Name.Name == name {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+// A replaced business domain owns its entry points. Component config and standalone
+// clients still install; the project can bind those clients to its own ports.
+func businessBinding(k string, data []byte, module string) bool {
+	if strings.Contains(k, "/hello/") || path.Base(k) == "hello.go" || strings.HasPrefix(k, "internal/interfaces/") {
+		return true
+	}
+	if !strings.HasSuffix(k, ".go") {
+		return false
+	}
+	return bytes.Contains(data, []byte(module+"/internal/application/hello\"")) ||
+		bytes.Contains(data, []byte(module+"/internal/domain/hello\"")) ||
+		bytes.Contains(data, []byte("a.Hello"))
+}
