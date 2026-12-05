@@ -1,0 +1,14 @@
+package config
+
+type Etcd struct {
+	GRPC etcdItem `mapstructure:"grpc"`
+}
+
+type etcdItem struct {
+	Enabled   *bool  `mapstructure:"enabled"` // Nil follows the gRPC listener setting for older configurations.
+	Addr      string `mapstructure:"addr"`
+	KeyPrefix string `mapstructure:"key_prefix"`
+	Username  string `mapstructure:"username"`
+	Password  string `mapstructure:"password"`
+	TLS       bool   `mapstructure:"tls"`
+}

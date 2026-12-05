@@ -1,0 +1,91 @@
+app:
+  name: {{.Name}}
+  version: ""
+  environment: development
+  debug: true
+hello:
+  max_name_runes: 64
+server:
+{{- if .Has "http"}}
+  http:
+    enabled: true
+    host: 0.0.0.0
+    port: 8080
+{{- end}}
+{{- if .Has "grpc-server"}}
+  grpc:
+    enabled: true
+    host: 0.0.0.0
+    port: 3000
+{{- end}}
+{{- if .Has "websocket"}}
+  websocket:
+    enabled: true
+    host: 0.0.0.0
+    port: 4000
+{{- end}}
+{{- if .Has "mq"}}
+  event:
+    enabled: true
+{{- end}}
+{{- if .Has "websocket"}}
+security:
+  jwt:
+    issuer: ""
+    audience: ""
+    secret: ""
+{{- end}}
+{{- if .Has "config-center"}}
+config_center:
+  type: static
+  etcd:
+    endpoints: ["127.0.0.1:2379"]
+    key: "/{{.Name}}/config"
+    timeout: 5s
+    username: ""
+    password: ""
+{{- end}}
+{{- if .Has "grpc-client"}}
+grpc_client:
+  targets: {}
+{{- end}}
+{{- if .Has "registry"}}
+etcd:
+  grpc:
+    enabled: false
+    addr: 127.0.0.1:2379
+    key_prefix: "/services/grpc/"
+    tls: false
+    username: ""
+    password: ""
+{{- end}}
+{{- if .Has "gateway"}}
+gateway:
+  enabled: false
+  type: etcd
+  etcd:
+    endpoints: ["127.0.0.1:2379"]
+    prefix: "/services/http/"
+    username: ""
+    password: ""
+{{- end}}
+{{- if .Has "observability"}}
+monitor:
+  enabled: false
+  service_name: ""
+  service_version: v1.0.0
+  tracer:
+    otlp_enabled: false
+    otlp_protocol: http/protobuf
+    otlp_endpoint: http://127.0.0.1:4318
+  metrics:
+    otlp_enabled: false
+    otlp_protocol: http/protobuf
+    otlp_endpoint: http://127.0.0.1:4318
+    otlp_interval: 10s
+  log:
+    otlp_enabled: false
+    otlp_protocol: http/protobuf
+    otlp_endpoint: http://127.0.0.1:4318
+{{- end}}
+{{ template "data-config" . }}

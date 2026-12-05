@@ -1,0 +1,31 @@
+package auth
+
+import (
+	"context"
+	"errors"
+	"github.com/golang-jwt/jwt/v5"
+	"strings"
+)
+
+type Verifier struct{ Issuer, Audience, Secret string }
+
+type claims struct {
+	jwt.RegisteredClaims
+	TokenUse string `json:"token_use"`
+	UserType string `json:"user_type"`
+}
+
+func (v Verifier) Verify(_ context.Context, token string) (string, error) {
+	invalid := errors.New("invalid user access token")
+	if v.Secret == "" || v.Issuer == "" || v.Audience == "" {
+		return "", invalid
+	}
+	var c claims
+	parsed, err := jwt.ParseWithClaims(token, &c, func(*jwt.Token) (any, error) { return []byte(v.Secret), nil },
+		jwt.WithValidMethods([]string{"HS256"}), jwt.WithIssuer(v.Issuer), jwt.WithAudience(v.Audience),
+		jwt.WithExpirationRequired(), jwt.WithIssuedAt())
+	if err != nil || !parsed.Valid || c.TokenUse != "access" || c.UserType != "user" || strings.TrimSpace(c.Subject) == "" {
+		return "", invalid
+	}
+	return c.Subject, nil
+}

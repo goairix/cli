@@ -1,0 +1,27 @@
+package di
+
+import (
+    "context"
+    "fmt"
+    "errors"
+    "time"
+    {{if .Has "observability"}}"cmp"{{end}}
+    "github.com/goairix/registry"
+    etcd "github.com/goairix/registry/backend/etcd"
+    clientv3 "go.etcd.io/etcd/client/v3"
+)
+
+func (a *App) publishHTTP(ctx context.Context,bound string) error {
+    c:=a.cfg
+    if !c.Gateway.Enabled{return nil}
+    if c.Gateway.Type!="etcd" {return fmt.Errorf("unsupported gateway.type %q",c.Gateway.Type)}
+    settings:=c.Gateway.Etcd
+    if len(settings.Endpoints)==0{return errors.New("gateway.etcd.endpoints is empty")}
+    b,err:=etcd.New(clientv3.Config{Endpoints:settings.Endpoints,Username:settings.Username,Password:settings.Password,DialTimeout:5*time.Second},10*time.Second)
+    if err!=nil{return err}
+    return a.register(ctx,b,bound,c.Server.HTTP.Host,registry.Instance{
+        Scope:registry.Scope{Protocol:registry.HTTP,Namespace:settings.Prefix,Name:c.App.Name},
+        Version:{{if .Has "observability"}}cmp.Or(c.App.Version,c.Monitor.ServiceVersion){{else}}c.App.Version{{end}},Weight:1,
+        Metadata:map[string]string{"protocol":"http","env":c.App.Environment},
+    })
+}

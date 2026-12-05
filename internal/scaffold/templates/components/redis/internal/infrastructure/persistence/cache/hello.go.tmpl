@@ -1,0 +1,5 @@
+package cache
+import("context";"errors";"time";domain "{{.Module}}/internal/domain/hello";"github.com/redis/go-redis/v9")
+// Greetings caches the selected repository with a bounded lifetime.
+type Greetings struct{ Client redis.Cmdable; Source domain.Repository; Key string }
+func(r Greetings)Greeting(ctx context.Context)(string,error){v,err:=r.Client.Get(ctx,r.Key).Result();if err==nil{return v,nil};if !errors.Is(err,redis.Nil){return "",err};v,err=r.Source.Greeting(ctx);if err!=nil{return "",err};return v,r.Client.Set(ctx,r.Key,v,time.Minute).Err()}

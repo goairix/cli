@@ -1,0 +1,62 @@
+package di
+
+import (
+    "context"
+    "errors"
+    "os"
+    "time"
+    "sync/atomic"
+
+    "go.uber.org/zap"
+    "go.uber.org/zap/zapcore"
+    {{if .Has "observability"}}"github.com/goairix/observability"{{end}}
+    {{if .Has "grpc-client"}}"{{.Module}}/internal/di/provider"{{end}}
+    "{{.Module}}/internal/application/hello"
+    "{{.Module}}/internal/infrastructure/config"
+)
+
+type App struct {
+    cfg *config.Config
+    log *zap.Logger
+    Hello *hello.Service
+    failures chan error
+    closes []func(context.Context) error
+    withdraw []func(context.Context) error
+    limit atomic.Int64
+    {{if .Has "redis"}}redisResources{{end}}
+    {{if .Has "mq"}}mqResources{{end}}
+    {{if .Has "storage"}}storageResources{{end}}
+    {{if .Has "observability"}}Monitor *observability.Runtime{{end}}
+    {{if .Has "grpc-client"}}Clients *provider.GRPCClients{{end}}
+}
+
+func (a *App) onClose(f func(context.Context) error) { a.closes=append(a.closes,f) }
+
+func Run(ctx context.Context,path string)(err error) {
+    loaded,err:=config.Load(path)
+    if err!=nil{return err}
+    a:=&App{cfg:loaded.Config, failures:make(chan error,1)}
+    defer func(){
+        cleanup,cancel:=context.WithTimeout(context.Background(),10*time.Second)
+        defer cancel()
+        for _,withdraw:=range a.withdraw {err=errors.Join(err,withdraw(cleanup))}
+        for i:=len(a.closes)-1;i>=0;i-- {err=errors.Join(err,a.closes[i](cleanup))}
+    }()
+    defer func(){err=errors.Join(err,loaded.Close())}()
+    if err=a.validate();err!=nil {panic(err)}
+    if err=os.MkdirAll("var/logs",0750);err!=nil{return err}
+    writer,closeLog,err:=zap.Open("var/logs/service.log")
+    if err!=nil{return err}
+    fileWriter:=writer
+    a.onClose(func(context.Context) error{syncErr:=fileWriter.Sync();closeLog();return syncErr})
+    if a.cfg.App.Debug {writer=zapcore.NewMultiWriteSyncer(writer,zapcore.AddSync(os.Stdout))}
+    core:=zapcore.NewCore(zapcore.NewJSONEncoder(zap.NewProductionEncoderConfig()),writer,zap.InfoLevel)
+    a.log=zap.New(core)
+    {{if .Has "observability"}}if err=a.openMonitor(ctx,core);err!=nil{return err}{{end}}
+    a.limit.Store(int64(a.cfg.Hello.MaxNameRunes))
+    if err=a.openComponents(ctx);err!=nil{return err}
+    if err=a.startEntries(ctx);err!=nil{return err}
+    {{if .Has "config-center"}}if err=loaded.Watch(ctx,a.update);err!=nil{return err}{{end}}
+    a.log.Info("service ready",zap.String("service",a.cfg.App.Name))
+    select {case <-ctx.Done():return nil;case err=<-a.failures:return err}
+}

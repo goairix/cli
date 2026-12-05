@@ -1,0 +1,8 @@
+package hello
+
+import "context"
+
+// IdentityVerifier authenticates a user access token before a connection is upgraded.
+type IdentityVerifier interface {
+	Verify(context.Context, string) (string, error)
+}

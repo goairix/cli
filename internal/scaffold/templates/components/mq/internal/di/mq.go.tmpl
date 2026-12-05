@@ -1,0 +1,19 @@
+package di
+
+import (
+ "context";"errors"
+ mqv2 "github.com/goairix/mq/v2"
+ "{{.Module}}/internal/application/hello"
+ "{{.Module}}/internal/infrastructure/pkg/mq"
+ "{{.Module}}/internal/interfaces/event"
+)
+type mqResources struct{Queue *mq.Client}
+func openMQ(ctx context.Context,a *App)error{
+ queue,err:=mq.Init(a.cfg,{{if .Has "observability"}}a.Monitor!=nil{{else}}false{{end}});if err!=nil{return err}
+ a.Queue=queue;a.onClose(queue.Close)
+ if !a.cfg.Server.Event.Enabled{return nil}
+ sub:=mqv2.Subscription{Topic:hello.GreetedTopic,Name:a.cfg.App.Name};if err=queue.Prepare(ctx,sub);err!=nil{return err}
+ run,cancel:=context.WithCancel(ctx);done:=make(chan struct{})
+ go func(){defer close(done);if err:=queue.Run(run,sub,event.HelloConsumer(a.log));run.Err()==nil{select{case a.failures<-errors.Join(errors.New("event subscription stopped"),err):default:}}}()
+ a.onClose(func(wait context.Context)error{cancel();select{case <-done:return nil;case <-wait.Done():return wait.Err()}});return nil
+}

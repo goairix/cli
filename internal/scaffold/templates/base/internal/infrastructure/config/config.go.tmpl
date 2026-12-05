@@ -1,0 +1,51 @@
+package config
+
+import (
+    "errors"
+    "fmt"
+    "strconv"
+    "strings"
+
+    client "github.com/goairix/config"
+    "github.com/spf13/viper"
+)
+
+type Listener struct {
+    Enabled bool
+    Host string
+    Port int
+}
+
+type Config struct {
+    App struct { Name,Version,Environment string; Debug bool }
+    Hello struct { MaxNameRunes int `mapstructure:"max_name_runes"` }
+    Server struct {
+        {{if .Has "http"}}HTTP Listener{{end}}
+        {{if .Has "grpc-server"}}GRPC Listener{{end}}
+        {{if .Has "websocket"}}WebSocket Listener{{end}}
+        {{if .Has "mq"}}Event struct {Enabled bool}{{end}}
+    }
+    {{if .Has "database"}}Database DatabaseConfig{{end}}
+    {{if .Has "redis"}}Redis RedisConfig{{end}}
+    {{if .Has "storage"}}Storage StorageConfig{{end}}
+    {{if .Has "mq"}}MessageQueue MQConfig `mapstructure:"message_queue"`{{end}}
+    {{if .Has "registry"}}Etcd Etcd{{end}}
+    {{if .Has "grpc-client"}}GRPCClient GRPCClient `mapstructure:"grpc_client"`{{end}}
+    {{if .Has "gateway"}}Gateway Gateway{{end}}
+    {{if .Has "observability"}}Monitor Monitor{{end}}
+    {{if .Has "websocket"}}Security Security{{end}}
+}
+
+func Load(path string)(*client.Result[Config],error) {return client.Load(path,decode)}
+
+func decode(v *viper.Viper)(*Config,error) {
+    v.SetDefault("hello.max_name_runes",64)
+    v.SetEnvKeyReplacer(strings.NewReplacer(".","_"))
+    v.AutomaticEnv()
+    limit,err:=strconv.Atoi(fmt.Sprint(v.Get("hello.max_name_runes")))
+    if err!=nil || limit<1{return nil,errors.New("hello.max_name_runes must be a positive integer")}
+    var c Config
+    if err:=v.Unmarshal(&c);err!=nil {return nil,err}
+    c.Hello.MaxNameRunes=limit
+    return &c,nil
+}

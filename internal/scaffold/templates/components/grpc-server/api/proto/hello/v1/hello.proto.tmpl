@@ -1,0 +1,20 @@
+syntax = "proto3";
+
+package {{.ProtoPackage}};
+
+option go_package = "{{.Module}}/api/generated/go/proto/hello/v1;hellov1";
+
+service HelloService {
+  rpc SayHello(SayHelloRequest) returns (SayHelloResponse);
+}
+
+message SayHelloRequest {
+  string name = 1;
+  string request_id = 2;
+}
+
+message SayHelloResponse {
+  string greeting = 1;
+  string served_by = 2;
+  string request_id = 3;
+}

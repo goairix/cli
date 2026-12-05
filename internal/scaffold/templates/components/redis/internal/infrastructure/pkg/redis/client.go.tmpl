@@ -1,0 +1,68 @@
+package redisclient
+
+import (
+	"fmt"
+	"net"
+
+
+	"{{.Module}}/internal/infrastructure/config"
+
+	"github.com/redis/go-redis/v9"
+)
+
+func Open(cfg config.RedisItem) (redis.UniversalClient, error) {
+	poolSize := cfg.Pool.PoolSize
+	if poolSize <= 0 {
+		poolSize = 100
+	}
+	minIdle := cfg.Pool.MinIdleConns
+	if minIdle < 0 {
+		minIdle = 0
+	}
+	switch cfg.Mode {
+	case "", "standalone":
+		host := cfg.Host
+		if host == "" {
+			host = "127.0.0.1"
+		}
+		port := cfg.Port
+		if port == "" {
+			port = "6379"
+		}
+		return redis.NewClient(&redis.Options{
+			Addr:         net.JoinHostPort(host, port),
+			Password:     cfg.Password,
+			DB:           cfg.DB,
+			PoolSize:     poolSize,
+			MinIdleConns: minIdle,
+			MaxRetries:   cfg.Pool.MaxRetries,
+		}), nil
+	case "cluster":
+		if len(cfg.Cluster.Addrs) == 0 {
+			return nil, fmt.Errorf("redis cluster requires addresses")
+		}
+		return redis.NewClusterClient(&redis.ClusterOptions{
+			Addrs:        cfg.Cluster.Addrs,
+			Password:     cfg.Cluster.Password,
+			PoolSize:     poolSize,
+			MinIdleConns: minIdle,
+			MaxRetries:   cfg.Pool.MaxRetries,
+		}), nil
+	case "sentinel":
+		if cfg.Sentinel.MasterName == "" || len(cfg.Sentinel.SentinelAddrs) == 0 {
+			return nil, fmt.Errorf("redis sentinel requires master name and addresses")
+		}
+		return redis.NewFailoverClient(&redis.FailoverOptions{
+			MasterName:       cfg.Sentinel.MasterName,
+			SentinelAddrs:    cfg.Sentinel.SentinelAddrs,
+			SentinelPassword: cfg.Sentinel.SentinelPassword,
+			Password:         cfg.Sentinel.Password,
+			DB:               cfg.Sentinel.DB,
+			PoolSize:         poolSize,
+			MinIdleConns:     minIdle,
+			MaxRetries:       cfg.Pool.MaxRetries,
+		}), nil
+	default:
+		return nil, fmt.Errorf("unsupported Redis mode %q", cfg.Mode)
+	}
+}

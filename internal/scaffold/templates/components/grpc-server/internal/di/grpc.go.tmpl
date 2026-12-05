@@ -1,0 +1,27 @@
+package di
+
+import (
+    "context"
+    "cmp"
+    "os"
+
+    "google.golang.org/grpc"
+    {{if .Has "observability"}}"go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc"{{end}}
+    pb "{{.Module}}/api/generated/go/proto/hello/v1"
+    entry "{{.Module}}/internal/interfaces/grpc"
+)
+
+func (a *App) startGRPC(ctx context.Context)error {
+    var opts []grpc.ServerOption
+    {{if .Has "observability"}}if a.Monitor!=nil {
+        opts=append(opts,grpc.StatsHandler(otelgrpc.NewServerHandler(otelgrpc.WithTracerProvider(a.Monitor.TracerProvider),otelgrpc.WithMeterProvider(a.Monitor.MeterProvider))))
+    }{{end}}
+    srv:=grpc.NewServer(opts...)
+    pb.RegisterHelloServiceServer(srv,&entry.Handler{Hello:a.Hello,Instance:cmp.Or(os.Getenv("INSTANCE_ID"),a.cfg.App.Name),Log:a.log})
+    shutdown:=func(ctx context.Context)error{
+        done:=make(chan struct{})
+        go func(){srv.GracefulStop();close(done)}()
+        select {case <-done:return nil;case <-ctx.Done():srv.Stop();<-done;return ctx.Err()}
+    }
+    return a.listen(ctx,a.cfg.Server.GRPC,srv.Serve,shutdown,{{if .Has "registry"}}a.publishGRPC{{else}}nil{{end}})
+}

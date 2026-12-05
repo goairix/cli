@@ -1,0 +1,18 @@
+package config
+
+
+// MessageQueue 消息队列配置
+type MQConfig struct {
+ Prefix string `mapstructure:"prefix"`
+	Enabled bool   `mapstructure:"enabled"`
+	Driver  string `mapstructure:"driver"`
+	Amqp    amqp   `mapstructure:"amqp"`
+}
+
+type amqp struct {
+	Host     string `mapstructure:"host"`
+	Port     string `mapstructure:"port"`
+	Username string `mapstructure:"username"`
+	Password string `mapstructure:"password"`
+	Vhost    string `mapstructure:"vhost"`
+}

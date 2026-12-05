@@ -1,0 +1,47 @@
+package mq
+
+import (
+ "fmt"
+
+	"net"
+	"net/url"
+	"time"
+
+	"{{.Module}}/internal/infrastructure/config"
+	amqp "github.com/rabbitmq/amqp091-go"
+
+)
+
+func rabbitURL(cfg *config.Config) string {
+	amqpCfg := cfg.MessageQueue.Amqp
+	host := amqpCfg.Host
+	if host == "" {
+		host = "127.0.0.1"
+	}
+	port := amqpCfg.Port
+	if port == "" {
+		port = "5672"
+	}
+	vhost := amqpCfg.Vhost
+	if vhost == "" {
+		vhost = "/"
+	}
+	uri := url.URL{
+		Scheme: "amqp",
+		User:   url.UserPassword(amqpCfg.Username, amqpCfg.Password),
+		Host:   net.JoinHostPort(host, port),
+		Path:   "/" + vhost,
+	}
+	return uri.String()
+}
+
+func newRabbitConnection(cfg *config.Config) (*amqp.Connection, error) {
+	conn, err := amqp.DialConfig(rabbitURL(cfg), amqp.Config{
+		Heartbeat: 30 * time.Second,
+		Dial:      amqp.DefaultDial(10 * time.Second),
+	})
+	if err != nil {
+		return nil, fmt.Errorf("connect RabbitMQ: %w", err)
+	}
+	return conn, nil
+}

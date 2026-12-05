@@ -1,0 +1,35 @@
+#!/bin/sh
+# Build the selected tool in its locked source graph. Only the binary path goes to stdout.
+set -eu
+export GOWORK=off GOTOOLCHAIN=go1.26.11
+here=$(CDPATH= cd -- "$(dirname "$0")" && pwd)
+tool=${1:?tool name required}
+row=$(awk -v t="$tool" '$1 == t && NF == 5 {print; exit}' "$here/versions.lock")
+[ -n "$row" ] || { echo "unknown tool: $tool" >&2; exit 2; }
+read -r tool module version sum cmd <<ROW
+$row
+ROW
+hash() { if command -v sha256sum >/dev/null; then sha256sum; else shasum -a 256; fi | cut -d' ' -f1; }
+key=$(cat "$here/versions.lock" "$here/source/go.mod" "$here/source/go.sum" | hash)
+base=${GOAIRIX_TOOL_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/goairix/tools}
+platform=$(go env GOHOSTOS)-$(go env GOHOSTARCH)
+base=$base/go1.26.11/$platform/$key
+umask 077
+mkdir -p "$base"
+dest=$base/$tool
+if [ ! -d "$dest" ]; then
+ temp=$(mktemp -d "$base/.build.XXXXXX")
+ trap 'rm -rf "$temp"' EXIT
+ if [ "$sum" = graph ]; then src=$here/source
+ else
+  metadata=$(go mod download -json "$module@$version") || { echo "unable to download $module@$version for $tool" >&2; exit 1; }
+  actual=$(printf '%s\n' "$metadata" | sed -n 's/^[[:space:]]*"Sum": "\([^"]*\)".*/\1/p')
+  [ "$sum" = "$actual" ] || { echo "$module@$version source checksum mismatch" >&2; exit 1; }
+  src=$(go env GOMODCACHE)/$module@$version
+ fi
+ (cd "$src" && go build -p 4 -mod=readonly -trimpath -buildvcs=false -o "$temp/$tool" "$cmd")
+ hash <"$temp/$tool" >"$temp/checksum"
+ go run "$here/publish.go" "$temp" "$dest"
+fi
+[ "$(hash <"$dest/$tool")" = "$(cat "$dest/checksum")" ] || { echo "corrupt tool cache: $dest" >&2; exit 1; }
+printf '%s\n' "$dest/$tool"

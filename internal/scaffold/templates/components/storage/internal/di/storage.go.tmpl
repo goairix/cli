@@ -1,0 +1,69 @@
+package di
+import("context";"errors";"fmt";"{{.Module}}/internal/infrastructure/config";"{{.Module}}/internal/infrastructure/pkg/storage";"github.com/goairix/fs/driver/local"
+{{if .Has "redis"}}"encoding/json";"github.com/redis/go-redis/v9"{{end}})
+type storageResources struct{ Storage *storage.Storage }
+func validateStorage(c *config.Config)error {if !c.Storage.Enabled || c.Storage.Driver!="local" {return nil};switch c.Storage.Local.MultipartStorage{case "","file":return nil;case "redis":{{if .Has "redis"}}if c.Redis.Enabled{return nil};{{end}}return errors.New("storage.local.multipart_storage requires redis.enabled");default:return fmt.Errorf("unsupported storage.local.multipart_storage %q",c.Storage.Local.MultipartStorage)}}
+func openStorage(_ context.Context,a *App)error{var parts local.MultipartStorage;{{if .Has "redis"}}if a.cfg.Storage.Driver=="local" && a.cfg.Storage.Local.MultipartStorage=="redis"{parts=NewRedisMultipartStorage(a.Redis,a.cfg.App.Name+":fs:multipart:")}{{end}};s,err:=storage.Open(a.cfg,parts);a.Storage=s;return err}
+{{if .Has "redis"}}
+// RedisMultipartStorage Redis实现的本地文件分片上传状态存储
+type RedisMultipartStorage struct {
+	client redis.Cmdable
+	prefix string // Redis key前缀
+}
+
+func NewRedisMultipartStorage(client redis.Cmdable, prefix string) *RedisMultipartStorage {
+	if prefix == "" {
+		prefix = "fs:multipart:"
+	}
+	return &RedisMultipartStorage{client: client, prefix: prefix}
+}
+
+func (s *RedisMultipartStorage) getKey(uploadID string) string {
+	return s.prefix + uploadID
+}
+
+func (s *RedisMultipartStorage) Save(upload *local.MultipartUpload) error {
+	data, err := json.Marshal(*upload)
+	if err != nil {
+		return err
+	}
+	return s.client.Set(context.Background(), s.getKey(upload.UploadID), data, 0).Err()
+}
+
+func (s *RedisMultipartStorage) Get(uploadID string) (*local.MultipartUpload, error) {
+	data, err := s.client.Get(context.Background(), s.getKey(uploadID)).Bytes()
+	if err != nil {
+		if errors.Is(err, redis.Nil) {
+			return nil, fmt.Errorf("upload ID not found")
+		}
+		return nil, err
+	}
+
+	upload := &local.MultipartUpload{}
+	if err := json.Unmarshal(data, upload); err != nil {
+		return nil, err
+	}
+	return upload, nil
+}
+
+func (s *RedisMultipartStorage) Delete(uploadID string) error {
+	return s.client.Del(context.Background(), s.getKey(uploadID)).Err()
+}
+
+func (s *RedisMultipartStorage) List() ([]*local.MultipartUpload, error) {
+	keys, err := s.client.Keys(context.Background(), s.prefix+"*").Result()
+	if err != nil {
+		return nil, err
+	}
+
+	var uploads []*local.MultipartUpload
+	for _, key := range keys {
+		uploadID := key[len(s.prefix):]
+		if upload, err := s.Get(uploadID); err == nil {
+			uploads = append(uploads, upload)
+		}
+	}
+	return uploads, nil
+}
+
+{{end}}

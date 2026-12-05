@@ -1,0 +1,19 @@
+package app
+
+import (
+	"context"
+	"flag"
+	"os"
+	"os/signal"
+	"syscall"
+
+	"{{.Module}}/internal/di"
+)
+
+func Run() error {
+	path := flag.String("config", "configs/config.yaml", "service configuration file")
+	flag.Parse()
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	return di.Run(ctx, *path)
+}

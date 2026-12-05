@@ -1,0 +1,15 @@
+package config
+
+// Gateway controls registration of the app's HTTP service with the gateway.
+type Gateway struct {
+	Enabled bool        `mapstructure:"enabled"`
+	Type    string      `mapstructure:"type"`
+	Etcd    GatewayEtcd `mapstructure:"etcd"`
+}
+
+type GatewayEtcd struct {
+	Endpoints []string `mapstructure:"endpoints"`
+	Prefix    string   `mapstructure:"prefix"`
+	Username  string   `mapstructure:"username"`
+	Password  string   `mapstructure:"password"`
+}

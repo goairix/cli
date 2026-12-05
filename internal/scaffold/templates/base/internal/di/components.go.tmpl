@@ -1,0 +1,57 @@
+package di
+
+import (
+    "context"
+    {{if or (.Has "gateway") (and (.Has "registry") (.Has "grpc-server"))}}
+    "time"
+    "github.com/goairix/registry"
+    etcd "github.com/goairix/registry/backend/etcd"
+    "github.com/google/uuid"
+    "{{.Module}}/internal/infrastructure/server"
+    {{end}}
+    {{if .Has "mq"}}"errors"{{end}}
+    {{if .Has "grpc-client"}}"maps";"slices"
+    "{{.Module}}/internal/di/provider"{{end}}
+
+    domain "{{.Module}}/internal/domain/hello"
+    memory "{{.Module}}/internal/infrastructure/persistence/hello"
+)
+
+func (a *App) validate()error {
+    {{if .Has "mq"}}if a.cfg.Server.Event.Enabled && !a.cfg.MessageQueue.Enabled{return errors.New("event.hello requires message_queue.enabled")}{{end}}
+    {{if .Has "grpc-client"}}for name:=range a.cfg.GRPCClient.Targets {if err:=a.cfg.ValidateGRPCTarget(name);err!=nil{return err}} {{end}}
+    {{if .Has "storage"}}if err:=validateStorage(a.cfg);err!=nil{return err}{{end}}
+    return nil
+}
+
+func (a *App) openComponents(ctx context.Context) error {
+    var repo domain.Repository=memory.Memory{}
+    {{if or (.Has "database") (.Has "redis") (.Has "grpc-client")}}var err error{{end}}
+    {{if .Has "database"}}if a.cfg.Database.Enabled {repo,err=openDatabase(ctx,a);if err!=nil{return err}} {{end}}
+    {{if .Has "redis"}}if a.cfg.Redis.Enabled {repo,err=openRedis(ctx,a,repo);if err!=nil{return err}} {{end}}
+    a.Hello=wireHello(repo,func()int{return int(a.limit.Load())})
+    {{if .Has "storage"}}if a.cfg.Storage.Enabled {if err:=openStorage(ctx,a);err!=nil{return err}} {{end}}
+    {{if .Has "mq"}}if a.cfg.MessageQueue.Enabled {if err:=openMQ(ctx,a);err!=nil{return err}} {{end}}
+    {{if .Has "grpc-client"}}a.Clients,err=provider.NewGRPCClients(a.cfg,slices.Sorted(maps.Keys(a.cfg.GRPCClient.Targets)))
+    if err!=nil{return err}
+    a.onClose(func(context.Context) error{return a.Clients.Close()})
+    {{end}}
+    return nil
+}
+
+{{if or (.Has "gateway") (and (.Has "registry") (.Has "grpc-server"))}}
+func (a *App) register(ctx context.Context,backend *etcd.Backend,bound,host string,inst registry.Instance)error{
+    a.onClose(backend.Shutdown)
+    addr,err:=server.AdvertiseAddress(bound,host)
+    if err!=nil{return err}
+    inst.ID=uuid.NewString()
+    inst.Address=addr
+    inst.Status="up"
+    op,cancel:=context.WithTimeout(ctx,5*time.Second)
+    defer cancel()
+    handle,err:=backend.Register(op,inst)
+    if err!=nil{return err}
+    a.withdraw=append(a.withdraw,handle.Revoke)
+    return nil
+}
+{{end}}

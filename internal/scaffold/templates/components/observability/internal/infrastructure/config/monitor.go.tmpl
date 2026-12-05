@@ -1,0 +1,26 @@
+package config
+
+import (
+	"time"
+
+	"github.com/goairix/observability"
+)
+
+// Monitor 平台监控配置
+type Monitor struct {
+	// Enabled allows this component when requested. Nil preserves legacy configurations.
+	Enabled        *bool  `mapstructure:"enabled"`
+	ServiceName    string `mapstructure:"service_name"`
+	ServiceVersion string `mapstructure:"service_version"`
+	Tracer         otlp   `mapstructure:"tracer"`
+	Metrics        otlp   `mapstructure:"metrics"`
+	Log            otlp   `mapstructure:"log"`
+}
+
+// tracer 链路追踪配置
+type otlp struct {
+	OtlpEnabled  bool                   `mapstructure:"otlp_enabled"`
+	OtlpProtocol observability.Protocol `mapstructure:"otlp_protocol"`
+	OtlpEndpoint string                 `mapstructure:"otlp_endpoint"`
+	OtlpInterval time.Duration          `mapstructure:"otlp_interval"`
+}

@@ -1,0 +1,20 @@
+export GOWORK := off
+
+.PHONY: run test lint wire gen-di init install-hooks proto-gen proto-lint
+run:
+	go run . -config configs/config.yaml
+test:
+	go test ./...
+lint:
+	$$(scripts/tools/resolve.sh golangci-lint) run ./...
+wire gen-di:
+	scripts/tools/generate.sh wire
+init: install-hooks
+	scripts/tools/generate.sh
+install-hooks:
+	./scripts/install-hooks.sh
+{{if .Has "grpc-server"}}proto-gen:
+	scripts/tools/generate.sh proto
+proto-lint:
+	@buf=$$(scripts/tools/resolve.sh buf); cd api && "$$buf" lint
+{{end}}

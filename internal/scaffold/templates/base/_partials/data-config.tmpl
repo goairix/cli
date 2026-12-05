@@ -1,0 +1,44 @@
+{{if .Has "database"}}database:
+  enabled: true
+  migration:
+    enabled: true
+  driver: postgres
+  host: 127.0.0.1
+  port: 5432
+  username: postgres
+  password: ""
+  database: "{{.Name}}"
+  max_open_conns: 100
+  max_idle_conns: 10
+  conn_max_lifetime: 3600s
+{{end}}{{if .Has "redis"}}redis:
+  enabled: true
+  main:
+    mode: standalone
+    host: 127.0.0.1
+    port: 6379
+    password: ""
+    db: 0
+{{end}}{{if .Has "storage"}}storage:
+  enabled: true
+  driver: local
+  local:
+    root_path: uploads
+    multipart_storage: file
+  minio:
+    endpoint: "127.0.0.1:9000"
+    access_key: ""
+    access_secret: ""
+    bucket: "{{.Name}}"
+    use_ssl: false
+{{end}}{{if .Has "mq"}}message_queue:
+  enabled: true
+  driver: memory
+  prefix: "{{.Name}}"
+  amqp:
+    host: 127.0.0.1
+    port: 5672
+    username: guest
+    password: guest
+    vhost: /
+{{end}}

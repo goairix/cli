@@ -1,0 +1,35 @@
+package di
+
+import (
+    "context"
+    "errors"
+    "net"
+
+    "{{.Module}}/internal/infrastructure/config"
+    "{{.Module}}/internal/infrastructure/server"
+)
+
+func (a *App) startEntries(ctx context.Context) error {
+    {{if .Has "http"}}if a.cfg.Server.HTTP.Enabled {if err:=a.startHTTP(ctx);err!=nil{return err}} {{end}}
+    {{if .Has "grpc-server"}}if a.cfg.Server.GRPC.Enabled {if err:=a.startGRPC(ctx);err!=nil{return err}} {{end}}
+    {{if .Has "websocket"}}if a.cfg.Server.WebSocket.Enabled {if err:=a.startWebSocket(ctx);err!=nil{return err}} {{end}}
+    return nil
+}
+
+func (a *App) listen(ctx context.Context, settings config.Listener,serve func(net.Listener) error,shutdown func(context.Context) error,publish func(context.Context,string) error) error {
+    l,err:=server.ListenTCP(server.ListenAddress(settings.Host,settings.Port))
+    if err!=nil{return err}
+    p:=server.Serve(l,serve)
+    a.onClose(func(ctx context.Context) error {
+        err:=shutdown(ctx)
+        select {case <-p.Done:return err;case <-ctx.Done():return errors.Join(err,ctx.Err())}
+    })
+    select {
+    case <-ctx.Done():return ctx.Err()
+    case <-p.Done:return errors.Join(errors.New("listener exited before ready"),p.Err())
+    case <-p.Ready:
+    }
+    if publish!=nil {if err:=publish(ctx,l.Addr().String());err!=nil{return err}}
+    go func(){<-p.Done;select {case a.failures<-errors.Join(errors.New("listener stopped"),p.Err()):default:}}()
+    return nil
+}

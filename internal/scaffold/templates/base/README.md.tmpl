@@ -1,0 +1,13 @@
+# {{.Name}}
+
+模块 `{{.Module}}`。初始业务为 Hello，领域规则、应用用例、协议入口和基础设施分别在 `internal/` 对应的层中。
+
+```sh
+make install-hooks
+make test
+go run . -config configs/config.yaml
+```
+
+{{if .Has "http"}}HTTP 问候示例 `curl 'http://localhost:8080/hello?name=Goairix'`。
+{{end}}
+组件选择与模板摘要保存在 `.goairix.yaml`。在项目根目录执行 `goairix add <组件> --dry-run` 查看追加内容。运行配置在 `configs/config.yaml`，启用外部服务前请配置相应地址与凭据。

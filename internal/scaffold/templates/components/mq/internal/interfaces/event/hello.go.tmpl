@@ -1,0 +1,16 @@
+package event
+
+import ("context"; "encoding/json"; "errors"
+ "github.com/goairix/mq/v2"; "go.uber.org/zap"
+ "{{.Module}}/internal/application/hello"
+)
+
+// HelloConsumer reads the public event envelope after the broker has routed it.
+func HelloConsumer(logger *zap.Logger) mq.Handler {
+ return func(_ context.Context,m mq.Message)error{
+  var event hello.Greeted
+  if err:=json.Unmarshal(m.Payload,&event);err!=nil{return err}
+  if event.RequestID==""||event.ServedBy==""{return errors.New("hello event requires request_id and served_by")}
+  logger.Info("hello event consumed",zap.String("request_id",event.RequestID),zap.String("served_by",event.ServedBy));return nil
+ }
+}

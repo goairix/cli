@@ -1,0 +1,13 @@
+module {{.Module}}
+
+go 1.26.11
+
+require (
+    github.com/goairix/config v0.1.0
+    github.com/google/wire v0.7.0
+    github.com/spf13/viper v1.21.0
+    go.uber.org/zap v1.28.0
+    {{- range $module, $version := .Modules}}
+    {{$module}} {{$version}}
+    {{- end}}
+)

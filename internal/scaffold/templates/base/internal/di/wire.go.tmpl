@@ -1,0 +1,15 @@
+//go:build wireinject
+
+package di
+
+import (
+	"github.com/google/wire"
+
+	"{{.Module}}/internal/application/hello"
+	domain "{{.Module}}/internal/domain/hello"
+)
+
+func wireHello(repo domain.Repository, limit func() int) *hello.Service {
+	wire.Build(hello.New)
+	return nil
+}

@@ -1,0 +1,20 @@
+package di
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"time"
+
+	"{{.Module}}/internal/infrastructure/auth"
+	entry "{{.Module}}/internal/interfaces/websocket"
+)
+
+func (a *App) startWebSocket(ctx context.Context) error {
+	c := a.cfg.Security.JWT
+	handler := entry.New(auth.Verifier{Issuer: c.Issuer, Audience: c.Audience, Secret: c.Secret}, a.Hello)
+	srv := &http.Server{Handler: handler, ReadHeaderTimeout: 5 * time.Second}
+	return a.listen(ctx, a.cfg.Server.WebSocket, srv.Serve, func(ctx context.Context) error {
+		return errors.Join(handler.Shutdown(ctx), srv.Shutdown(ctx))
+	}, nil)
+}

@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+set -euo pipefail
+export GOWORK=off
+root=$(git rev-parse --show-toplevel)
+cd "$root"
+goimports=""
+# Format the staged blob so a partially staged file keeps its remaining edits.
+while IFS= read -r -d '' file; do
+ case "$file" in *.go) ;; *) continue ;; esac
+ if [[ -z "$goimports" ]]; then goimports=$(scripts/tools/resolve.sh goimports); fi
+ staged=$(mktemp); formatted=$(mktemp)
+ trap 'rm -f "$staged" "$formatted"' EXIT
+ git show ":$file" >"$staged"
+ "$goimports" -srcdir "$root/$file" <"$staged" >"$formatted"
+ if ! cmp -s "$formatted" "$staged"; then
+  mode=$(git ls-files --stage -- "$file" | cut -d' ' -f1)
+  blob=$(git hash-object -w "$formatted")
+  git update-index --cacheinfo "$mode" "$blob" "$file"
+  if cmp -s "$file" "$staged"; then cat "$formatted" >"$file"; fi
+ fi
+ rm -f "$staged" "$formatted"
+done < <(git diff --cached --name-only --diff-filter=ACM -z)
+if [[ -n "$goimports" ]]; then
+ go vet ./...
+ go vet -vettool="$(scripts/tools/resolve.sh shadow)" ./...
+ "$(scripts/tools/resolve.sh golangci-lint)" run ./...
+fi

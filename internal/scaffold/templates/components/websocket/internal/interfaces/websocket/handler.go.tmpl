@@ -1,0 +1,107 @@
+package websocket
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/gorilla/websocket"
+
+	"{{.Module}}/internal/application/hello"
+	domain "{{.Module}}/internal/domain/hello"
+)
+
+type Handler struct {
+	auth    hello.IdentityVerifier
+	hello   *hello.Service
+	mu      sync.Mutex
+	conns   map[*websocket.Conn]struct{}
+	closing bool
+	workers sync.WaitGroup
+}
+
+func New(auth hello.IdentityVerifier, service *hello.Service) *Handler {
+	return &Handler{auth: auth, hello: service, conns: make(map[*websocket.Conn]struct{})}
+}
+
+func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path != "/ws" {
+		http.NotFound(w, r)
+		return
+	}
+	scheme, token, ok := strings.Cut(r.Header.Get("Authorization"), " ")
+	if !ok || !strings.EqualFold(scheme, "Bearer") {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	user, err := h.auth.Verify(r.Context(), token)
+	if err != nil {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	h.mu.Lock()
+	if h.closing {
+		h.mu.Unlock()
+		http.Error(w, "service stopping", http.StatusServiceUnavailable)
+		return
+	}
+	h.workers.Add(1)
+	h.mu.Unlock()
+	defer h.workers.Done()
+	upgrader := websocket.Upgrader{HandshakeTimeout: 5 * time.Second}
+	conn, err := upgrader.Upgrade(w, r, nil)
+	if err != nil {
+		return
+	}
+	defer func() { _ = conn.Close() }()
+	h.mu.Lock()
+	if h.closing {
+		h.mu.Unlock()
+		return
+	}
+	h.conns[conn] = struct{}{}
+	h.mu.Unlock()
+	defer func() { h.mu.Lock(); delete(h.conns, conn); h.mu.Unlock() }()
+	conn.SetReadLimit(8192)
+	for {
+		var input struct {
+			Name string `json:"name"`
+		}
+		if err := conn.ReadJSON(&input); err != nil {
+			return
+		}
+		greeting, err := h.hello.SayHello(r.Context(), input.Name)
+		answer := map[string]string{"user_id": user, "greeting": greeting}
+		if errors.Is(err, domain.ErrInvalidName) {
+			answer = map[string]string{"error": err.Error()}
+		} else if err != nil {
+			answer = map[string]string{"error": "hello failed"}
+		}
+		if err := conn.SetWriteDeadline(time.Now().Add(5 * time.Second)); err != nil {
+			return
+		}
+		if err := conn.WriteJSON(answer); err != nil {
+			return
+		}
+	}
+}
+
+func (h *Handler) Shutdown(ctx context.Context) error {
+	h.mu.Lock()
+	h.closing = true
+	for conn := range h.conns {
+		_ = conn.Close()
+	}
+	h.mu.Unlock()
+	done := make(chan struct{})
+	go func() { h.workers.Wait(); close(done) }()
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}

@@ -1,0 +1,45 @@
+package provider
+
+import (
+	"strings"
+"time"
+	"crypto/tls"
+	{{if .Has "grpc-client"}}"io"{{end}}
+
+	
+	registryetcd "github.com/goairix/registry/backend/etcd"
+	{{if .Has "grpc-client"}}registrygrpc "github.com/goairix/registry/grpc"{{end}}
+	{{if .Has "grpc-client"}}"github.com/goairix/rpc/endpoint"{{end}}
+	
+	clientv3 "go.etcd.io/etcd/client/v3"
+	{{if .Has "grpc-client"}}"google.golang.org/grpc/resolver"{{end}}
+
+	"{{.Module}}/internal/infrastructure/config"
+	
+)
+
+func GRPCBackend(cfg *config.Config) (*registryetcd.Backend, error) {
+	settings := cfg.Etcd.GRPC
+	c := clientv3.Config{
+		Endpoints: strings.FieldsFunc(settings.Addr,func(r rune)bool{return r==',' || r==' '}),
+		Username:  settings.Username, Password: settings.Password,
+		DialTimeout: 5*time.Second,
+	}
+	if settings.TLS {
+		c.TLS = &tls.Config{MinVersion: tls.VersionTLS12}
+	}
+	return registryetcd.New(c, 10*time.Second)
+}
+
+{{if .Has "grpc-client"}}
+// NewGRPCDiscovery creates the outbound resolver on explicit request, independently
+// of local listeners. Close its backend after closing the caller's ClientConns.
+func NewGRPCDiscovery(cfg *config.Config) (resolver.Builder, io.Closer, error) {
+	b, err := GRPCBackend(cfg)
+	if err != nil {
+		return nil, nil, err
+	}
+	return registrygrpc.NewBuilder(b, cfg.Etcd.GRPC.KeyPrefix, endpoint.WithEndpointWeight), b, nil
+}
+
+{{end}}

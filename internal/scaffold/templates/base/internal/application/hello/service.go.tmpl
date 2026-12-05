@@ -1,0 +1,28 @@
+package hello
+
+import (
+	"context"
+
+	domain "{{.Module}}/internal/domain/hello"
+)
+
+type Service struct {
+	repo  domain.Repository
+	limit func() int
+}
+
+func New(repo domain.Repository, limit func() int) *Service {
+	return &Service{repo: repo, limit: limit}
+}
+
+func (s *Service) SayHello(ctx context.Context, raw string) (string, error) {
+	name, err := domain.Name(raw, s.limit())
+	if err != nil {
+		return "", err
+	}
+	pattern, err := s.repo.Greeting(ctx)
+	if err != nil {
+		return "", err
+	}
+	return domain.Greet(pattern, name), nil
+}

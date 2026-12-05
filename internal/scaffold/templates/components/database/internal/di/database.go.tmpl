@@ -1,0 +1,3 @@
+package di
+import("context";domain "{{.Module}}/internal/domain/hello";"{{.Module}}/internal/infrastructure/pkg/db";"{{.Module}}/internal/infrastructure/persistence/repository")
+func openDatabase(ctx context.Context,a *App)(domain.Repository,error){conn,err:=db.Open(ctx,a.cfg);if err!=nil{return nil,err};pool,err:=conn.DB();if err!=nil{return nil,err};a.onClose(func(context.Context)error{return pool.Close()});repo:=repository.Greetings{DB:conn};if a.cfg.Database.Migration.Enabled {if err=repo.Initialize(ctx);err!=nil{return nil,err}};return repo,nil}
