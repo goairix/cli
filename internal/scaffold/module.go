@@ -125,7 +125,7 @@ func PlanModule(ctx context.Context, root, name string) (ChangeSet, error) {
 		return c, err
 	}
 	defer func() { _ = dir.Close() }()
-	c.inputs, err = snapshot(ctx, dir, nil)
+	c.inputs, err = snapshot(ctx, dir, nil, c.files)
 	if err != nil {
 		return c, err
 	}

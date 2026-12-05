@@ -316,7 +316,7 @@ func PlanAdd(ctx context.Context, root string, requested []string) (ChangeSet, e
 	if err := errors.Join(conflicts...); err != nil {
 		return c, err
 	}
-	c.inputs, err = snapshot(ctx, dir, nil)
+	c.inputs, err = snapshot(ctx, dir, nil, c.files)
 	if err != nil {
 		return c, err
 	}

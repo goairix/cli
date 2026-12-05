@@ -67,8 +67,9 @@ func (tree snapshotTree) ReadDir(name string) ([]fs.DirEntry, error) {
 }
 
 // snapshot includes untracked inputs, including go:embed assets and code generators.
-func snapshot(ctx context.Context, r *os.Root, dest *os.Root) (map[string]fingerprint, error) {
+func snapshot(ctx context.Context, r *os.Root, dest *os.Root, planned map[string]replacement) (map[string]fingerprint, error) {
 	files := map[string]fingerprint{}
+	_, includeIgnore := planned[uploadsIgnore]
 	err := fs.WalkDir(snapshotTree{r.FS()}, ".", func(name string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
@@ -79,7 +80,8 @@ func snapshot(ctx context.Context, r *os.Root, dest *os.Root) (map[string]finger
 		if name == "." {
 			return nil
 		}
-		if privateInput(name) && !(name == "uploads" && d.IsDir()) {
+		uploadsDir := includeIgnore && name == "uploads" && d.IsDir()
+		if privateInput(name) && !uploadsDir {
 			if d.IsDir() {
 				return fs.SkipDir
 			}
@@ -211,7 +213,7 @@ func applyChanges(ctx context.Context, root string, c ChangeSet, validate func(c
 			return err
 		}
 		defer func() { _ = copyDir.Close() }()
-		copied, err := snapshot(ctx, r, copyDir)
+		copied, err := snapshot(ctx, r, copyDir, c.files)
 		if err != nil {
 			return err
 		}
@@ -276,7 +278,7 @@ func applyChanges(ctx context.Context, root string, c ChangeSet, validate func(c
 			writes[recordPath] = replacement{recordPath, record, record}
 			return commitCandidate(ctx, r, writes, copied)
 		}
-		candidateFiles, err := snapshot(ctx, copyDir, nil)
+		candidateFiles, err := snapshot(ctx, copyDir, nil, c.files)
 		if err != nil {
 			return err
 		}
@@ -320,7 +322,7 @@ func applyChanges(ctx context.Context, root string, c ChangeSet, validate func(c
 
 // Reject changes to the source tree while the candidate was being validated.
 func commitCandidate(ctx context.Context, r *os.Root, writes map[string]replacement, copied map[string]fingerprint) error {
-	now, err := snapshot(ctx, r, nil)
+	now, err := snapshot(ctx, r, nil, writes)
 	if err != nil {
 		return err
 	}
@@ -432,7 +434,7 @@ func commitAdd(ctx context.Context, r *os.Root, writes map[string]replacement, i
 			break
 		}
 		if x.Path == recordPath {
-			now, e := snapshot(ctx, r, nil)
+			now, e := snapshot(ctx, r, nil, writes)
 			if e != nil {
 				err = e
 				break
@@ -583,7 +585,8 @@ func recoverJournal(r *os.Root) error {
 	}
 	hasUploadsIgnore := slices.ContainsFunc(txn.Files, func(f replacement) bool { return f.Path == uploadsIgnore })
 	for _, d := range txn.Dirs {
-		if !fs.ValidPath(d) || d == "." || privateInput(d) && !(d == "uploads" && hasUploadsIgnore) {
+		uploadsDir := hasUploadsIgnore && d == "uploads"
+		if !fs.ValidPath(d) || d == "." || privateInput(d) && !uploadsDir {
 			return fmt.Errorf("invalid journal directory %s", d)
 		}
 	}

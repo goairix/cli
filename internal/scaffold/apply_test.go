@@ -124,19 +124,28 @@ func TestAddCandidateInputChanges(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = r.Close() }()
+	storageFiles, err := snapshot(t.Context(), r, nil, map[string]replacement{uploadsIgnore: {}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for file := range storageFiles {
+		if strings.HasPrefix(file, "uploads/") && file != uploadsIgnore {
+			t.Fatalf("unexpected upload in storage snapshot: %s", file)
+		}
+	}
+	if _, ok := storageFiles[uploadsIgnore]; !ok {
+		t.Fatal("storage placeholder missing from snapshot")
+	}
 	c := ChangeSet{root: root, files: map[string]replacement{recordPath: {recordPath, state("before", 0644), state("after", 0644)}}}
-	c.inputs, err = snapshot(context.Background(), r, nil)
+	c.inputs, err = snapshot(context.Background(), r, nil, c.files)
 	if err != nil {
 		t.Fatal(err)
 	}
 	verify := func(ctx context.Context, dir string) error {
-		for _, private := range []string{".env", "scripts/hooks/test", ".git", "uploads/photo", "uploads/nested"} {
+		for _, private := range []string{".env", "scripts/hooks/test", ".git", "uploads"} {
 			if _, err := os.Stat(filepath.Join(dir, private)); !errors.Is(err, fs.ErrNotExist) {
 				t.Fatalf("candidate contains %s", private)
 			}
-		}
-		if data, err := os.ReadFile(filepath.Join(dir, "uploads/.gitignore")); err != nil || string(data) != "rules" {
-			t.Fatal("storage placeholder missing from candidate")
 		}
 		data, err := os.ReadFile(filepath.Join(dir, "user.go"))
 		if err != nil || string(data) != "package business" {
@@ -165,7 +174,7 @@ func TestConcurrentAddRechecksPlan(t *testing.T) {
 	}
 	defer func() { _ = r.Close() }()
 	writeFixture(t, root, recordPath, []byte("initial"), 0644)
-	inputs, err := snapshot(context.Background(), r, nil)
+	inputs, err := snapshot(context.Background(), r, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -223,7 +232,7 @@ func TestAddProcessRecovery(t *testing.T) {
 		defer func() { _ = r.Close() }()
 		before, after := recoveryRecords(t, dir)
 		entries := map[string]replacement{"a.txt": {"a.txt", fileState{}, state("first", 0644)}, "b.txt": {"b.txt", fileState{}, state("second", 0600)}, recordPath: {recordPath, before, after}}
-		inputs, err := snapshot(t.Context(), r, nil)
+		inputs, err := snapshot(t.Context(), r, nil, entries)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -277,7 +286,7 @@ func TestAddFinalInputCheck(t *testing.T) {
 	before, after := recoveryRecords(t, dir)
 	writeFixture(t, dir, recordPath, before.Data, before.Mode)
 	writeFixture(t, dir, "provider.go", []byte("initial"), 0600)
-	inputs, err := snapshot(t.Context(), r, nil)
+	inputs, err := snapshot(t.Context(), r, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
