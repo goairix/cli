@@ -16,7 +16,7 @@ func TestAddBusinessModule(t *testing.T) {
 	bin := filepath.Join(parent, "goairix")
 	runAt(t, "../..", "go", "build", "-o", bin, "./cmd/goairix")
 	const mod = "corp.example/orders/v2"
-	runAt(t, parent, bin, "new", "orders", "--module", mod, "--components", "http,grpc-server,websocket,mq")
+	runAt(t, parent, bin, "new", "orders", "--go-module", mod, "--components", "http,grpc-server,websocket,mq")
 	root := filepath.Join(parent, "orders")
 	// Model an existing project with a customized route and staged changes.
 	router := filepath.Join(root, "internal/interfaces/http/router/router.go")

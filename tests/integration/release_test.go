@@ -101,7 +101,7 @@ func TestReleaseBinary(t *testing.T) {
 		toolCache := t.TempDir()
 		env := append(env, "GOAIRIX_TOOL_CACHE="+toolCache)
 		putBytes(t, filepath.Join(parent, "go.work"), []byte("an unrelated, invalid parent workspace\n"))
-		args := []string{"new", "greeter-api", "--module", "corp.example/platform/greeter/v2", "--components", "grpc"}
+		args := []string{"new", "greeter-api", "--go-module", "corp.example/platform/greeter/v2", "--components", "grpc"}
 		before := projectSnapshot(t, parent)
 		preview := releaseCmd(t, env, true, parent, cli, append(args, "--dry-run")...)
 		if !strings.Contains(preview, "scripts/hooks/pre-commit") {

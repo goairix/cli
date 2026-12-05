@@ -38,7 +38,7 @@ func TestLiveRuntime(t *testing.T) {
 	root := t.TempDir()
 	bin := filepath.Join(root, "goairix")
 	command(t, "../..", "go", "build", "-o", bin, "./cmd/goairix")
-	command(t, root, bin, "new", "greeter-test", "--module", "corp.example/platform/greeter/v2", "--components", "http,grpc,registry,gateway,config-center,observability,mq,database,redis,storage")
+	command(t, root, bin, "new", "greeter-test", "--go-module", "corp.example/platform/greeter/v2", "--components", "http,grpc,registry,gateway,config-center,observability,mq,database,redis,storage")
 	fixture, err := os.ReadFile("testdata/runtime.go.txt")
 	if err != nil {
 		t.Fatal(err)

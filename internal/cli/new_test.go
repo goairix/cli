@@ -12,7 +12,7 @@ import (
 func TestNewDryRun(t *testing.T) {
 	root := t.TempDir()
 	var out bytes.Buffer
-	err := Run(context.Background(), root, []string{"new", "greeter-api", "--module", "corp.example/platform/greeter/v2", "--components", "gateway", "--dry-run"}, strings.NewReader(""), &out, false)
+	err := Run(context.Background(), root, []string{"new", "greeter-api", "--go-module", "corp.example/platform/greeter/v2", "--components", "gateway", "--dry-run"}, strings.NewReader(""), &out, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -28,7 +28,7 @@ func TestNewDryRun(t *testing.T) {
 
 func TestGRPCPreviewListsGeneratedProtocol(t *testing.T) {
 	var out bytes.Buffer
-	if err := Run(t.Context(), t.TempDir(), []string{"new", "user-api", "--module", "example.org/proto/v2", "--components", "grpc-server", "--dry-run"}, strings.NewReader(""), &out, false); err != nil {
+	if err := Run(t.Context(), t.TempDir(), []string{"new", "user-api", "--go-module", "example.org/proto/v2", "--components", "grpc-server", "--dry-run"}, strings.NewReader(""), &out, false); err != nil {
 		t.Fatal(err)
 	}
 	for _, name := range []string{"api/generated/go/proto/hello/v1/hello.pb.go", "api/generated/go/proto/hello/v1/hello_grpc.pb.go", "internal/di/wire_gen.go", "go.sum"} {

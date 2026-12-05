@@ -182,7 +182,7 @@ func makeCompatFixture(t *testing.T) *compatFixture {
 		t.Fatal("the fixture releases must differ")
 	}
 	f.oldProject = filepath.Join(f.root, "old-api")
-	f.exec(t, true, f.root, f.a, "new", "old-api", "--module", "example.org/compat/old-api/v2", "--components", "http")
+	f.exec(t, true, f.root, f.a, "new", "old-api", "--go-module", "example.org/compat/old-api/v2", "--components", "http")
 	if got := readRecord(t, f.oldProject); got.Template != f.lock || got.CLIVersion != f.lock.Version {
 		t.Fatalf("new did not record its release asset: %+v", got)
 	}

@@ -29,10 +29,10 @@ goairix version
 
 ## 创建第一个 HTTP 服务
 
-在准备存放项目的目录执行。把 `--module` 换成自己的 Go module 路径，它会同时写入 `go.mod` 和生成代码的 import。
+在准备存放项目的目录执行。用 `--go-module` 指定自己的 Go module 路径，它会同时写入 `go.mod` 和生成代码的 import。旧脚本中的 `--module` 需要改为 `--go-module`。
 
 ```sh
-goairix new greeter --module example.com/team/greeter --components http
+goairix new greeter --go-module example.com/team/greeter --components http
 cd greeter
 make run
 ```
@@ -48,7 +48,7 @@ curl 'http://localhost:8080/hello?name=Goairix'
 
 ## 选择和追加组件
 
-交互终端可以运行 `goairix new greeter`，按提示填写 module 和组件。脚本中显式传入 `--module` 和以逗号分隔的 `--components`。至少选择一个运行入口：HTTP、gRPC 服务端、WebSocket、健康监听或 MQ。
+交互终端可以运行 `goairix new greeter`，按提示填写 module 和组件。脚本中显式传入 `--go-module` 和以逗号分隔的 `--components`。至少选择一个运行入口：HTTP、gRPC 服务端、WebSocket、健康监听或 MQ。
 
 | 组件 | 用途 |
 | --- | --- |

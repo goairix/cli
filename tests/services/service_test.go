@@ -20,7 +20,7 @@ func TestNewHTTP(t *testing.T) {
 	root := t.TempDir()
 	binary := filepath.Join(root, "goairix")
 	command(t, "../..", "go", "build", "-o", binary, "./cmd/goairix")
-	command(t, root, binary, "new", "hello-test", "--module", "corp.example/platform/hello/v2", "--components", "http")
+	command(t, root, binary, "new", "hello-test", "--go-module", "corp.example/platform/hello/v2", "--components", "http")
 	service := filepath.Join(root, "hello-test")
 	sample, err := os.ReadFile(filepath.Join(service, ".env.example"))
 	if err != nil || !strings.Contains(string(sample), "SERVER_HTTP_PORT") || strings.Contains(string(sample), "INSTANCE_ID") {
@@ -96,7 +96,7 @@ func TestTransportProjects(t *testing.T) {
 	for _, c := range []string{"websocket", "grpc-server", "http,grpc-client,registry", "http,gateway,config-center,observability", "grpc-server,registry,observability"} {
 		t.Run(c, func(t *testing.T) {
 			project := "greet-" + strings.ReplaceAll(c, ",", "-")
-			command(t, root, bin, "new", project, "--module", "corp.example/greeter/v2", "--components", c)
+			command(t, root, bin, "new", project, "--go-module", "corp.example/greeter/v2", "--components", c)
 			command(t, filepath.Join(root, project), "go", "test", "-race", "./...")
 		})
 	}

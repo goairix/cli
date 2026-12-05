@@ -32,7 +32,7 @@ func TestAddOnEditedProject(t *testing.T) {
 		return string(b)
 	}
 	command(true, "../..", "go", "build", "-o", bin, "./cmd/goairix")
-	command(true, dir, bin, "new", "edited", "--module", "corp.example/edited/v2", "--components", "http")
+	command(true, dir, bin, "new", "edited", "--go-module", "corp.example/edited/v2", "--components", "http")
 	root := filepath.Join(dir, "edited")
 	port, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -177,7 +177,7 @@ func TestAddWithoutHello(t *testing.T) {
 		return string(b)
 	}
 	run("../..", "go", "build", "-o", bin, "./cmd/goairix")
-	run(dir, bin, "new", "custom", "--module", "corp.example/custom", "--components", "http")
+	run(dir, bin, "new", "custom", "--go-module", "corp.example/custom", "--components", "http")
 	root := filepath.Join(dir, "custom")
 	for _, d := range []string{"internal/application/hello", "internal/domain/hello", "internal/interfaces/http", "internal/di", "internal/infrastructure/persistence/repository/hello", "internal/infrastructure/server/http", "cmd/app"} {
 		if err := os.RemoveAll(filepath.Join(root, d)); err != nil {
@@ -227,7 +227,7 @@ func TestAddCompositions(t *testing.T) {
 		{"rpc-discovery", "http", []string{"grpc-client", "registry"}, "internal/di/provider/grpc_clients.go", "NewGRPCClients"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			runAt(t, root, bin, "new", tc.name, "--module", "corp.example/"+tc.name, "--components", tc.base)
+			runAt(t, root, bin, "new", tc.name, "--go-module", "corp.example/"+tc.name, "--components", tc.base)
 			project := filepath.Join(root, tc.name)
 			runAt(t, project, bin, append([]string{"add"}, tc.add...)...)
 			if got := fileBytes(t, filepath.Join(project, tc.file)); !bytes.Contains(got, []byte(tc.marker)) {

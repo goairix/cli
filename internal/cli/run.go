@@ -19,7 +19,7 @@ import (
 
 const moduleUsage = "goairix module add <name> [--dry-run]"
 
-const usage = "goairix new <name> --module <path> --components <list> [--dry-run]\ngoairix add <component...> [--dry-run]\n" + moduleUsage + "\ngoairix version"
+const usage = "goairix new <name> --go-module <path> --components <list> [--dry-run]\ngoairix add <component...> [--dry-run]\n" + moduleUsage + "\ngoairix version"
 
 // Run executes one command in root. Interactive prompts share flag validation.
 func Run(ctx context.Context, root string, args []string, in io.Reader, out io.Writer, tty bool) error {
@@ -61,7 +61,7 @@ func create(ctx context.Context, root string, args []string, in io.Reader, out i
 	}
 	flags := flag.NewFlagSet("new", flag.ContinueOnError)
 	flags.SetOutput(out)
-	module := flags.String("module", "", "Go module path")
+	module := flags.String("go-module", "", "Go module path")
 	choices := flags.String("components", "", "comma-separated component names")
 	dry := flags.Bool("dry-run", false, "preview project")
 	if err := flags.Parse(args[1:]); err != nil {
@@ -97,7 +97,7 @@ func create(ctx context.Context, root string, args []string, in io.Reader, out i
 		}
 		return nil
 	}
-	if err = prompt(module, "--module", "Go module: ", ""); err != nil {
+	if err = prompt(module, "--go-module", "Go module: ", ""); err != nil {
 		return err
 	}
 	available := strings.Join(slices.Sorted(maps.Keys(pack.Catalog.Components)), ", ")
