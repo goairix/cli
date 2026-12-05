@@ -129,13 +129,11 @@ func create(ctx context.Context, root string, args []string, in io.Reader, out i
 			}
 		}
 		paths := slices.Collect(maps.Keys(files))
-		paths = append(paths, "go.sum", "internal/di/wire_gen.go")
-		for path := range files {
-			if strings.HasSuffix(path, ".proto") {
-				prefix := "api/generated/go/" + strings.TrimSuffix(strings.TrimPrefix(path, "api/"), ".proto")
-				paths = append(paths, prefix+".pb.go", prefix+"_grpc.pb.go")
-			}
+		outputs, err := scaffold.GeneratedPaths(files)
+		if err != nil {
+			return err
 		}
+		paths = append(paths, outputs...)
 		slices.Sort(paths)
 		for _, p := range paths {
 			if _, err := fmt.Fprintln(out, p); err != nil {
