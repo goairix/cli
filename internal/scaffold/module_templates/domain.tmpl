@@ -1,9 +1,13 @@
-package service
+package {{.Package}}
 
-// {{.Title}}DomainService holds business rules that span {{.Name}} domain objects.
-type {{.Title}}DomainService struct{}
+// {{.Title}}DomainService defines the business rules used by the application layer.
+type {{.Title}}DomainService interface {
+	// Add methods as domain rules are defined.
+}
 
-// New{{.Title}}DomainService constructs the domain service.
-func New{{.Title}}DomainService() *{{.Title}}DomainService {
-	return &{{.Title}}DomainService{}
+type {{.Name}}DomainService struct{}
+
+// New{{.Title}}DomainService provides the default implementation of the domain rules.
+func New{{.Title}}DomainService() {{.Title}}DomainService {
+	return &{{.Name}}DomainService{}
 }

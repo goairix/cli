@@ -9,8 +9,11 @@ import (
 	"go/format"
 	"go/token"
 	"io/fs"
+	"maps"
 	"os"
+	"path"
 	"regexp"
+	"slices"
 	"strings"
 	"text/template"
 
@@ -30,36 +33,77 @@ type moduleSource struct {
 	component, path, template, pkg, typ, boundary string
 }
 
-// moduleLayout mirrors app's DDD packages. A client-only gRPC selection has no server adapter.
-var moduleLayout = []moduleSource{
-	{path: "internal/domain/NAME/model/NAME.go", template: "model"},
-	{path: "internal/domain/NAME/service/NAME.go", template: "domain"},
-	{path: "internal/application/NAME/service/NAME.go", template: "application"},
-	{path: "internal/application/NAME/dto/command/NAME.go", template: "dto", pkg: "command", typ: "TITLECommand", boundary: "application input"},
-	{path: "internal/application/NAME/dto/response/NAME.go", template: "dto", pkg: "response", typ: "TITLEResponse", boundary: "application output"},
-	{path: "internal/di/modules/NAME.go", template: "providers"},
+// Each recipe describes the package layout of a released project template.
+var appModuleLayout = []moduleSource{
+	{"", "internal/domain/NAME/model/NAME.go", "model", "model", "", ""},
+	{"", "internal/domain/NAME/service/NAME.go", "domain", "service", "TITLEDomainService", ""},
+	{"", "internal/application/NAME/service/NAME.go", "application", "service", "TITLEApplicationService", ""},
+	{"", "internal/application/NAME/dto/command/NAME.go", "dto", "command", "TITLECommand", "application input"},
+	{"", "internal/application/NAME/dto/response/NAME.go", "dto", "response", "TITLEResponse", "application output"},
+	{"", "internal/di/modules/NAME.go", "providers", "modules", "", ""},
 	{"http", "internal/interfaces/http/dto/request/NAME/NAME.go", "dto", "NAME", "TITLERequest", "HTTP input"},
 	{"http", "internal/interfaces/http/dto/response/NAME/NAME.go", "dto", "NAME", "TITLEResponse", "HTTP output"},
 	{"http", "internal/interfaces/http/handler/NAME/NAME.go", "adapter", "NAME", "Handler", "HTTP"},
 	{"grpc-server", "internal/interfaces/grpc/service/NAME.go", "adapter", "service", "TITLEService", "gRPC"},
 	{"websocket", "internal/interfaces/websocket/NAME/handler.go", "adapter", "NAME", "Handler", "WebSocket"},
-	{"mq", "internal/interfaces/event/NAME/handler.go", "adapter", "NAME", "Handler", "event"},
+	{"mq", "internal/application/NAME/event/handler/handler.go", "adapter", "handler", "Handler", "event"},
 }
 
-// Refuse an existing module even if its owner removed or renamed every scaffold file.
-func moduleAvailable(root *os.Root, name string) error {
-	for _, prefix := range []string{
-		"internal/domain/", "internal/application/", "internal/interfaces/http/handler/",
-		"internal/interfaces/http/dto/request/", "internal/interfaces/http/dto/response/",
-		"internal/interfaces/websocket/", "internal/interfaces/event/",
-		"internal/di/modules/", "internal/interfaces/grpc/service/",
-	} {
-		path := prefix + name
-		if prefix == "internal/di/modules/" || prefix == "internal/interfaces/grpc/service/" {
-			path += ".go"
+// The original flat layout shares each protocol package and the di package across modules.
+var flatModuleLayout = []moduleSource{
+	{"", "internal/domain/NAME/NAME.go", "model", "NAME", "", ""},
+	{"", "internal/domain/NAME/domain_service.go", "domain", "NAME", "TITLEDomainService", ""},
+	{"", "internal/application/NAME/service.go", "application", "NAME", "TITLEApplicationService", ""},
+	{"", "internal/application/NAME/command.go", "dto", "NAME", "TITLECommand", "application input"},
+	{"", "internal/application/NAME/response.go", "dto", "NAME", "TITLEResponse", "application output"},
+	{"", "internal/di/NAME.go", "providers", "di", "", ""},
+	{"http", "internal/interfaces/http/NAME_request.go", "dto", "http", "TITLERequest", "HTTP input"},
+	{"http", "internal/interfaces/http/NAME_response.go", "dto", "http", "TITLEResponse", "HTTP output"},
+	{"http", "internal/interfaces/http/NAME.go", "adapter", "http", "TITLEHandler", "HTTP"},
+	{"grpc-server", "internal/interfaces/grpc/NAME.go", "adapter", "grpc", "TITLEService", "gRPC"},
+	{"websocket", "internal/interfaces/websocket/NAME.go", "adapter", "websocket", "TITLEHandler", "WebSocket"},
+	{"mq", "internal/interfaces/event/NAME.go", "adapter", "event", "TITLEHandler", "event"},
+}
+
+// Select using the verified manifest, even when the local Hello example was removed.
+func lockedModuleLayout(pack *Pack) ([]moduleSource, error) {
+	for _, f := range pack.Files {
+		switch f.Target {
+		case "internal/application/hello/service/hello.go":
+			return appModuleLayout, nil
+		case "internal/application/hello/service.go":
+			return flatModuleLayout, nil
 		}
+	}
+	return nil, fmt.Errorf("template %s: unsupported business module layout", pack.Version)
+}
+
+type moduleProvider struct{ Alias, Import, Type string }
+
+type moduleTemplateData struct {
+	Name, Title, Package, Type, Boundary string
+	DomainPath, ApplicationPath          string
+	Providers                            []moduleProvider
+}
+
+// Reserve module directories and individual files in shared packages, including inactive protocols.
+func modulePaths(layout []moduleSource, name string) []string {
+	// Earlier CLI versions placed MQ handlers here, even in app-layout projects.
+	paths := map[string]bool{"internal/interfaces/event/" + name: true}
+	for _, src := range layout {
+		target := src.path
+		if prefix, _, ok := strings.Cut(target, "/NAME/"); ok {
+			target = prefix + "/NAME"
+		}
+		paths[strings.ReplaceAll(target, "NAME", name)] = true
+	}
+	return slices.Sorted(maps.Keys(paths))
+}
+
+func moduleAvailable(root *os.Root, paths []string) error {
+	for _, path := range paths {
 		if _, err := root.Lstat(path); err == nil {
-			return fmt.Errorf("module %q conflicts with existing %s", name, path)
+			return fmt.Errorf("module conflicts with existing %s", path)
 		} else if !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}
@@ -96,39 +140,60 @@ func PlanModule(ctx context.Context, root, name string) (ChangeSet, error) {
 	if p.Components, err = pack.Catalog.Resolve(p.Components, nil); err != nil {
 		return c, err
 	}
-	if err := moduleAvailable(dir, name); err != nil {
+	layout, err := lockedModuleLayout(pack)
+	if err != nil {
 		return c, err
 	}
-
-	title := strings.ToUpper(name[:1]) + name[1:]
-	replacer := strings.NewReplacer("NAME", name, "TITLE", title)
-	for _, src := range moduleLayout {
+	c.modulePaths = modulePaths(layout, name)
+	if err := moduleAvailable(dir, c.modulePaths); err != nil {
+		return c, err
+	}
+	data := moduleTemplateData{Name: name, Title: strings.ToUpper(name[:1]) + name[1:]}
+	replacer := strings.NewReplacer("NAME", name, "TITLE", data.Title)
+	var sources []moduleSource
+	for _, src := range layout {
 		if src.component != "" && !p.Has(src.component) {
 			continue
 		}
-		path := replacer.Replace(src.path)
+		src.path = replacer.Replace(src.path)
+		src.pkg = replacer.Replace(src.pkg)
+		src.typ = replacer.Replace(src.typ)
+		sources = append(sources, src)
+		// Derive Wire and service imports from the same paths as the generated files.
+		importPath := path.Join(p.Module, path.Dir(src.path))
+		alias := src.template
+		switch src.template {
+		case "domain":
+			data.DomainPath = importPath
+		case "application":
+			data.ApplicationPath = importPath
+		case "adapter":
+			alias = strings.TrimSuffix(src.component, "-server")
+		default:
+			continue
+		}
+		data.Providers = append(data.Providers, moduleProvider{alias, importPath, src.typ})
+	}
+
+	for _, src := range sources {
 		// readState also verifies each parent is a real directory, not a link.
-		before, err := readState(dir, path)
+		before, err := readState(dir, src.path)
 		if err != nil {
 			return c, err
 		}
 		if before.Present {
-			return c, fmt.Errorf("%s already exists", path)
+			return c, fmt.Errorf("%s already exists", src.path)
 		}
-		data := struct {
-			Project
-			Name, Title, Package, Type, Boundary string
-		}{p, name, title, replacer.Replace(src.pkg), replacer.Replace(src.typ), src.boundary}
+		data.Package, data.Type, data.Boundary = src.pkg, src.typ, src.boundary
 		var buf bytes.Buffer
 		if err := moduleSources.ExecuteTemplate(&buf, src.template+".tmpl", data); err != nil {
 			return c, err
 		}
 		formatted, err := format.Source(buf.Bytes())
 		if err != nil {
-			return c, fmt.Errorf("%s: %w", path, err)
+			return c, fmt.Errorf("%s: %w", src.path, err)
 		}
-		c.files[path] = replacement{Path: path, After: fileState{Present: true, Mode: 0644, Data: formatted}}
+		c.files[src.path] = replacement{Path: src.path, After: fileState{Present: true, Mode: 0644, Data: formatted}}
 	}
-	c.moduleName = name
 	return c, nil
 }

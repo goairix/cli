@@ -40,7 +40,7 @@ func TestModulePreviewFollowsInboundComponents(t *testing.T) {
 		component  string
 		interfaces []string
 	}{
-		{"gateway", []string{"http"}}, {"grpc-server", []string{"grpc"}}, {"websocket", []string{"websocket"}}, {"mq", []string{"event"}}, {"health", nil},
+		{"gateway", []string{"http"}}, {"grpc-server", []string{"grpc"}}, {"websocket", []string{"websocket"}}, {"mq", nil}, {"health", nil},
 	} {
 		t.Run(tc.component, func(t *testing.T) {
 			root := moduleFixture(t, tc.component, "grpc-client")
@@ -54,6 +54,9 @@ func TestModulePreviewFollowsInboundComponents(t *testing.T) {
 				if !strings.Contains(out.String(), name+"\n") {
 					t.Errorf("missing %s in %s", name, out.String())
 				}
+			}
+			if slices.Contains(files, "internal/application/user/event/handler/handler.go") != (tc.component == "mq") {
+				t.Errorf("unexpected application event handler selection: %v", files)
 			}
 			for _, protocol := range []string{"http", "grpc", "websocket", "event"} {
 				got := slices.ContainsFunc(files, func(file string) bool { return strings.HasPrefix(file, "internal/interfaces/"+protocol+"/") })

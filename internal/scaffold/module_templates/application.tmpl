@@ -1,13 +1,17 @@
-package service
+package {{.Package}}
 
-import domain "{{.Module}}/internal/domain/{{.Name}}/service"
+import domain "{{.DomainPath}}"
 
-// {{.Title}}ApplicationService coordinates {{.Name}} use cases.
-type {{.Title}}ApplicationService struct {
-	domain *domain.{{.Title}}DomainService
+// {{.Title}}ApplicationService defines the use cases available to business entry points.
+type {{.Title}}ApplicationService interface {
+	// Add methods as use cases are defined.
 }
 
-// New{{.Title}}ApplicationService injects the business rules used by the application.
-func New{{.Title}}ApplicationService(domain *domain.{{.Title}}DomainService) *{{.Title}}ApplicationService {
-	return &{{.Title}}ApplicationService{domain: domain}
+type {{.Name}}ApplicationService struct {
+	domain domain.{{.Title}}DomainService
+}
+
+// New{{.Title}}ApplicationService injects the domain rules used by the application.
+func New{{.Title}}ApplicationService(domain domain.{{.Title}}DomainService) {{.Title}}ApplicationService {
+	return &{{.Name}}ApplicationService{domain: domain}
 }

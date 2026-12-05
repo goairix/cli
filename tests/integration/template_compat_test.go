@@ -473,3 +473,43 @@ func TestLockedPackFailurePreservesProject(t *testing.T) {
 		}
 	}
 }
+
+// The historical template keeps one package per business or protocol, including its Wire declarations.
+func TestModuleOnLockedFlatProject(t *testing.T) {
+	f := makeCompatFixture(t)
+	root := f.oldProject
+	record := readRecord(t, root)
+	out := strings.Fields(f.exec(t, true, root, f.b, "module", "add", "user"))
+	for _, path := range []string{"internal/domain/user/user.go", "internal/application/user/service.go", "internal/interfaces/http/user.go", "internal/di/user.go"} {
+		if !slices.Contains(out, path) {
+			t.Fatalf("missing historical layout path %s in %v", path, out)
+		}
+	}
+	// Exercise the real Wire loader with the flat di package's provider.
+	injector := filepath.Join(root, "internal/di/wire_user.go")
+	putBytes(t, injector, []byte(`//go:build wireinject
+
+package di
+import (
+	"github.com/google/wire"
+	handler "`+record.Module+`/internal/interfaces/http"
+)
+func wireUser() *handler.UserHandler { panic(wire.Build(UserModuleSet)) }
+`))
+	wire := strings.TrimSpace(f.exec(t, true, root, "./scripts/tools/resolve.sh", "wire"))
+	f.exec(t, true, root, wire, "./internal/di")
+	f.exec(t, true, root, "go", "test", "-mod=readonly", "./...")
+	if got := readRecord(t, root); got.Template != record.Template {
+		t.Fatalf("module changed the project lock: %+v", got.Template)
+	}
+
+	// A flat protocol package can contain handwritten code even when that component is disabled.
+	owned := filepath.Join(root, "internal/interfaces/grpc/stock.go")
+	if err := os.MkdirAll(filepath.Dir(owned), 0755); err != nil {
+		t.Fatal(err)
+	}
+	putBytes(t, owned, []byte("package grpc\n"))
+	if got := f.exec(t, false, root, f.b, "module", "add", "stock", "--dry-run"); !strings.Contains(got, "internal/interfaces/grpc/stock.go") {
+		t.Fatal(got)
+	}
+}

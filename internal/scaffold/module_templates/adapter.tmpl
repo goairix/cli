@@ -1,13 +1,13 @@
 package {{.Package}}
 
-import application "{{.Module}}/internal/application/{{.Name}}/service"
+import application "{{.ApplicationPath}}"
 
 // {{.Type}} delegates {{.Boundary}} requests to the {{.Name}} application service.
 type {{.Type}} struct {
-	application *application.{{.Title}}ApplicationService
+	application application.{{.Title}}ApplicationService
 }
 
 // New{{.Type}} constructs the adapter. Register its entry points when defining the use case.
-func New{{.Type}}(service *application.{{.Title}}ApplicationService) *{{.Type}} {
+func New{{.Type}}(service application.{{.Title}}ApplicationService) *{{.Type}} {
 	return &{{.Type}}{application: service}
 }

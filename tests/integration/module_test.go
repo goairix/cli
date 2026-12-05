@@ -44,6 +44,38 @@ func TestAddBusinessModule(t *testing.T) {
 			t.Fatalf("generated a public contract: %s", name)
 		}
 	}
+	// A declaration can collide even if the developer used a different filename.
+	for _, local := range []string{"local.go", "local_test.go"} {
+		file := filepath.Join(root, "internal/di/modules", local)
+		putBytes(t, file, []byte("package modules\nvar PaymentModuleSet = 1\n"))
+		before := trackedAndUntracked(t, root)
+		cmd := exec.CommandContext(t.Context(), bin, "module", "add", "payment")
+		cmd.Dir = root
+		out, err := cmd.CombinedOutput()
+		if err == nil || !bytes.Contains(out, []byte("PaymentModuleSet redeclared")) {
+			t.Fatalf("expected provider conflict, got %v: %s", err, out)
+		}
+		assertSameProject(t, before, trackedAndUntracked(t, root))
+		if err := os.Remove(file); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// The public service contracts accept replacement implementations and constructors expose the interfaces to Wire.
+	putBytes(t, filepath.Join(root, "internal/di/modules/contracts_test.go"), []byte(`package modules_test
+import (
+ app "`+mod+`/internal/application/user/service"
+ domain "`+mod+`/internal/domain/user/service"
+ handler "`+mod+`/internal/interfaces/http/handler/user"
+)
+var _ func() domain.UserDomainService = domain.NewUserDomainService
+var _ func(domain.UserDomainService) app.UserApplicationService = app.NewUserApplicationService
+var _ func(app.UserApplicationService) *handler.Handler = handler.NewHandler
+type appDecorator struct{ app.UserApplicationService }
+type domainDecorator struct{ domain.UserDomainService }
+var _ app.UserApplicationService = appDecorator{}
+var _ domain.UserDomainService = domainDecorator{}
+`))
 	check := filepath.Join(root, "internal/wirecheck")
 	if err := os.Mkdir(check, 0755); err != nil {
 		t.Fatal(err)
@@ -54,7 +86,7 @@ package wirecheck
 import (
  "github.com/google/wire"
  "`+mod+`/internal/di/modules"
- event "`+mod+`/internal/interfaces/event/user"
+ event "`+mod+`/internal/application/user/event/handler"
  "`+mod+`/internal/interfaces/http/handler/user"
  "`+mod+`/internal/interfaces/grpc/service"
  ws "`+mod+`/internal/interfaces/websocket/user"
@@ -74,15 +106,4 @@ func WebSocket() *ws.Handler { wire.Build(modules.UserModuleSet); return nil }
 	}
 	runAt(t, root, "go", "test", "-mod=readonly", "./...")
 	runAt(t, root, bin, "module", "add", "billing")
-	// A declaration can collide even if the developer used a different filename.
-	putBytes(t, filepath.Join(root, "internal/di/modules/local.go"), []byte("package modules\nvar PaymentModuleSet = 1\n"))
-	cmd := exec.CommandContext(t.Context(), bin, "module", "add", "payment")
-	cmd.Dir = root
-	out, err := cmd.CombinedOutput()
-	if err == nil || !bytes.Contains(out, []byte("PaymentModuleSet redeclared")) {
-		t.Fatalf("expected provider conflict, got %v: %s", err, out)
-	}
-	if _, err := os.Stat(filepath.Join(root, "internal/domain/payment")); !os.IsNotExist(err) {
-		t.Fatal("failed validation left a partial payment module")
-	}
 }

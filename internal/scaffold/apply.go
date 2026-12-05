@@ -147,9 +147,10 @@ func validateCandidate(ctx context.Context, dir string) error {
 
 // ApplyAdd rechecks the complete candidate input set while serializing this project's writers.
 func ApplyAdd(ctx context.Context, root string, changes ChangeSet) error {
-	if changes.moduleName != "" {
+	if len(changes.modulePaths) > 0 {
 		return applyChanges(ctx, root, changes, func(ctx context.Context, candidate string) error {
-			return runChild(ctx, candidate, "go", "build", "-mod=readonly", "./internal/...")
+			// Compile production and test files without running project test binaries.
+			return runChild(ctx, candidate, "go", "test", "-c", "-o", os.DevNull, "-mod=readonly", "./internal/...")
 		})
 	}
 	return applyChanges(ctx, root, changes, validateCandidate)
@@ -236,10 +237,10 @@ func applyChanges(ctx context.Context, root string, c ChangeSet, validate func(c
 		if err := validate(ctx, candidate); err != nil {
 			return err
 		}
-		if c.moduleName != "" {
+		if len(c.modulePaths) > 0 {
 			// A module adds source only. Keep the unmodified generation record as the
 			// journal checkpoint and publish only the files advertised by the preview.
-			if err := moduleAvailable(r, c.moduleName); err != nil {
+			if err := moduleAvailable(r, c.modulePaths); err != nil {
 				return err
 			}
 			record, err := readState(copyDir, recordPath)

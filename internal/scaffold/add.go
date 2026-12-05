@@ -42,7 +42,8 @@ type replacement struct {
 type ChangeSet struct {
 	Requested, Added, Notes, ConfigKeys []string
 	Regenerated                         []string
-	root, moduleName                    string
+	root                                string
+	modulePaths                         []string
 	files                               map[string]replacement
 	inputs                              map[string]fingerprint
 	tools                               map[string]File
