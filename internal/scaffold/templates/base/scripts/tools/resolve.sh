@@ -22,7 +22,10 @@ if [ ! -d "$dest" ]; then
  trap 'rm -rf "$temp"' EXIT
  if [ "$sum" = graph ]; then src=$here/source
  else
-  metadata=$(go mod download -json "$module@$version") || { echo "unable to download $module@$version for $tool" >&2; exit 1; }
+  if ! metadata=$(cd "$here/source" && go mod download -json "$module@$version"); then
+   printf 'unable to verify %s@%s for %s: %s\n' "$module" "$version" "$tool" "$metadata" >&2
+   exit 1
+  fi
   actual=$(printf '%s\n' "$metadata" | sed -n 's/^[[:space:]]*"Sum": "\([^"]*\)".*/\1/p')
   [ "$sum" = "$actual" ] || { echo "$module@$version source checksum mismatch" >&2; exit 1; }
   src=$(go env GOMODCACHE)/$module@$version

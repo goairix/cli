@@ -166,7 +166,7 @@
       "mode": 420
     },
     {
-      "source": "base/.env.example",
+      "source": "base/.env.example.tmpl",
       "target": ".env.example",
       "component": "base",
       "mode": 420
