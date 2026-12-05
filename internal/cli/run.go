@@ -132,7 +132,7 @@ func create(ctx context.Context, root string, args []string, in io.Reader, out i
 		paths = append(paths, "go.sum", "internal/di/wire_gen.go")
 		for path := range files {
 			if strings.HasSuffix(path, ".proto") {
-				prefix := "api/generated/go/" + strings.TrimSuffix(strings.TrimPrefix(path, "api/proto/"), ".proto")
+				prefix := "api/generated/go/" + strings.TrimSuffix(strings.TrimPrefix(path, "api/"), ".proto")
 				paths = append(paths, prefix+".pb.go", prefix+"_grpc.pb.go")
 			}
 		}

@@ -25,3 +25,15 @@ func TestNewDryRun(t *testing.T) {
 		t.Fatal("preview wrote a directory")
 	}
 }
+
+func TestGRPCPreviewListsGeneratedProtocol(t *testing.T) {
+	var out bytes.Buffer
+	if err := Run(t.Context(), t.TempDir(), []string{"new", "user-api", "--module", "example.org/proto/v2", "--components", "grpc-server", "--dry-run"}, strings.NewReader(""), &out, false); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"api/generated/go/proto/hello/v1/hello.pb.go", "api/generated/go/proto/hello/v1/hello_grpc.pb.go", "internal/di/wire_gen.go", "go.sum"} {
+		if !strings.Contains(out.String(), name+"\n") {
+			t.Error("missing", name)
+		}
+	}
+}
