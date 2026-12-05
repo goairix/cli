@@ -9,3 +9,5 @@
 
 # IDE protobuf support files
 /proto
+
+/dist/
