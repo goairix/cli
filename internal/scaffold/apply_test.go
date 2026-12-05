@@ -115,6 +115,9 @@ func TestAddCandidateInputChanges(t *testing.T) {
 	writeFixture(t, root, "user.go", []byte("package business"), 0600)
 	writeFixture(t, root, recordPath, []byte("before"), 0644)
 	writeFixture(t, root, ".env", []byte("secret"), 0600)
+	writeFixture(t, root, "uploads/.gitignore", []byte("rules"), 0644)
+	writeFixture(t, root, "uploads/photo", []byte("private"), 0600)
+	writeFixture(t, root, "uploads/nested/.gitignore", []byte("private"), 0600)
 	writeFixture(t, root, "scripts/hooks/test", []byte("hook"), 0755)
 	r, err := os.OpenRoot(root)
 	if err != nil {
@@ -127,10 +130,13 @@ func TestAddCandidateInputChanges(t *testing.T) {
 		t.Fatal(err)
 	}
 	verify := func(ctx context.Context, dir string) error {
-		for _, private := range []string{".env", "scripts/hooks/test", ".git"} {
+		for _, private := range []string{".env", "scripts/hooks/test", ".git", "uploads/photo", "uploads/nested"} {
 			if _, err := os.Stat(filepath.Join(dir, private)); !errors.Is(err, fs.ErrNotExist) {
 				t.Fatalf("candidate contains %s", private)
 			}
+		}
+		if data, err := os.ReadFile(filepath.Join(dir, "uploads/.gitignore")); err != nil || string(data) != "rules" {
+			t.Fatal("storage placeholder missing from candidate")
 		}
 		data, err := os.ReadFile(filepath.Join(dir, "user.go"))
 		if err != nil || string(data) != "package business" {
@@ -300,5 +306,37 @@ func TestAddFinalInputCheck(t *testing.T) {
 	s, err := readState(r, "provider.go")
 	if err != nil || string(s.Data) != "concurrent edit" {
 		t.Fatal("concurrent edit lost")
+	}
+}
+
+func TestRecoverStoragePlaceholder(t *testing.T) {
+	for _, hasUpload := range []bool{false, true} {
+		dir := t.TempDir()
+		before, after := recoveryRecords(t, dir)
+		rows := []replacement{{"uploads/.gitignore", fileState{}, state("*", 0644)}, {recordPath, before, after}}
+		data, err := json.Marshal(addJournal{Format: 1, Files: rows, Dirs: []string{"uploads"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeFixture(t, dir, recordPath, before.Data, before.Mode)
+		writeFixture(t, dir, "uploads/.gitignore", rows[0].After.Data, 0644)
+		writeFixture(t, dir, journalPath+"/manifest", data, 0600)
+		writeFixture(t, dir, journalPath+"/cursor", []byte("1"), 0600)
+		if hasUpload {
+			writeFixture(t, dir, "uploads/photo", []byte("keep"), 0600)
+		}
+		if err := RecoverAdd(t.Context(), dir); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Stat(filepath.Join(dir, "uploads/.gitignore")); !errors.Is(err, fs.ErrNotExist) {
+			t.Fatal("interrupted placeholder was not rolled back")
+		}
+		if hasUpload {
+			if got, err := os.ReadFile(filepath.Join(dir, "uploads/photo")); err != nil || string(got) != "keep" {
+				t.Fatal("recovery changed an uploaded file")
+			}
+		} else if _, err := os.Stat(filepath.Join(dir, "uploads")); !errors.Is(err, fs.ErrNotExist) {
+			t.Fatal("recovery left an empty upload directory")
+		}
 	}
 }

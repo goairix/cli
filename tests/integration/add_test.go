@@ -246,3 +246,31 @@ func TestAddCompositions(t *testing.T) {
 		})
 	}
 }
+
+func TestAddStorageToHTTP(t *testing.T) {
+	parent := t.TempDir()
+	bin := filepath.Join(parent, "goairix")
+	runAt(t, "../..", "go", "build", "-o", bin, "./cmd/goairix")
+	runAt(t, parent, bin, "new", "web", "--go-module", "example.org/web", "--components", "http")
+	root := filepath.Join(parent, "web")
+	uploads := filepath.Join(root, "uploads")
+	if err := os.Mkdir(uploads, 0755); err != nil {
+		t.Fatal(err)
+	}
+	asset := filepath.Join(uploads, "photo")
+	putBytes(t, asset, []byte("user content"))
+	before := trackedAndUntracked(t, root)
+	preview := runAt(t, root, bin, "add", "storage", "--dry-run")
+	if !slices.Contains(strings.Fields(preview), "uploads/.gitignore") {
+		t.Fatal("storage placeholder missing from preview")
+	}
+	assertSameProject(t, before, trackedAndUntracked(t, root))
+	runAt(t, root, bin, "add", "storage")
+	if !readRecord(t, root).Has("storage") || string(fileBytes(t, asset)) != "user content" {
+		t.Fatal("storage installation did not preserve the uploaded file")
+	}
+	if got := fileBytes(t, filepath.Join(uploads, ".gitignore")); !bytes.Equal(got, fileBytes(t, "../../internal/scaffold/templates/components/storage/uploads/.gitignore")) {
+		t.Fatal("installed upload ignore rules differ from the template")
+	}
+	runAt(t, root, "git", "check-ignore", "uploads/photo")
+}

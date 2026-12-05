@@ -23,7 +23,12 @@ type fingerprint struct {
 	Mode   fs.FileMode
 }
 
+const uploadsIgnore = "uploads/.gitignore"
+
 func privateInput(name string) bool {
+	if name == uploadsIgnore {
+		return false
+	}
 	name = strings.ToLower(name)
 	for _, part := range strings.Split(name, "/") {
 		switch part {
@@ -41,10 +46,30 @@ func privateInput(name string) bool {
 	return name == "scripts/hooks" || strings.HasPrefix(name, "scripts/hooks/")
 }
 
+// snapshotTree exposes only the template-owned placeholder inside the runtime upload directory.
+type snapshotTree struct{ fs.FS }
+
+func (tree snapshotTree) ReadDir(name string) ([]fs.DirEntry, error) {
+	if name != "uploads" {
+		return fs.ReadDir(tree.FS, name)
+	}
+	info, err := fs.Lstat(tree.FS, uploadsIgnore)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, nil
+	}
+	return []fs.DirEntry{fs.FileInfoToDirEntry(info)}, nil
+}
+
 // snapshot includes untracked inputs, including go:embed assets and code generators.
 func snapshot(ctx context.Context, r *os.Root, dest *os.Root) (map[string]fingerprint, error) {
 	files := map[string]fingerprint{}
-	err := fs.WalkDir(r.FS(), ".", func(name string, d fs.DirEntry, walkErr error) error {
+	err := fs.WalkDir(snapshotTree{r.FS()}, ".", func(name string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
 		}
@@ -54,7 +79,7 @@ func snapshot(ctx context.Context, r *os.Root, dest *os.Root) (map[string]finger
 		if name == "." {
 			return nil
 		}
-		if privateInput(name) {
+		if privateInput(name) && !(name == "uploads" && d.IsDir()) {
 			if d.IsDir() {
 				return fs.SkipDir
 			}
@@ -556,8 +581,9 @@ func recoverJournal(r *os.Root) error {
 			return fmt.Errorf("invalid journal target %s", f.Path)
 		}
 	}
+	hasUploadsIgnore := slices.ContainsFunc(txn.Files, func(f replacement) bool { return f.Path == uploadsIgnore })
 	for _, d := range txn.Dirs {
-		if !fs.ValidPath(d) || d == "." || privateInput(d) {
+		if !fs.ValidPath(d) || d == "." || privateInput(d) && !(d == "uploads" && hasUploadsIgnore) {
 			return fmt.Errorf("invalid journal directory %s", d)
 		}
 	}
@@ -608,17 +634,19 @@ func recoverJournal(r *os.Root) error {
 		return err
 	}
 	for _, d := range slices.Backward(txn.Dirs) {
-		entries, err := fs.ReadDir(r.FS(), d)
+		info, err := r.Lstat(d)
 		if errors.Is(err, fs.ErrNotExist) {
 			continue
 		}
 		if err != nil {
 			return err
 		}
-		if len(entries) == 0 {
-			if err := r.Remove(d); err != nil {
-				return err
-			}
+		if !info.IsDir() {
+			return fmt.Errorf("%s: expected a journal-created directory", d)
+		}
+		// Remove empty directories without listing uploads that arrived during recovery.
+		if err := r.Remove(d); err != nil && !errors.Is(err, fs.ErrExist) && !errors.Is(err, fs.ErrNotExist) {
+			return err
 		}
 	}
 	return clearJournal(r, j)
