@@ -95,6 +95,10 @@ func (p *Pack) Render(project Project) (map[string]File, error) {
 			b = buf.Bytes()
 		}
 		if strings.HasSuffix(f.Target, ".go") {
+			// Format 2 lets adapters shared by several optional components omit an entire Go file.
+			if p.Format >= 2 && strings.HasSuffix(f.Source, ".tmpl") && len(bytes.TrimSpace(b)) == 0 {
+				continue
+			}
 			b, err = format.Source(b)
 			if err != nil {
 				return nil, fmt.Errorf("%s: %w", f.Source, err)

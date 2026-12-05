@@ -208,7 +208,7 @@ func TestPackRejectsUnlistedFilesAndUnsafePaths(t *testing.T) {
 				}
 				data := files[name].Data
 				if name == "manifest.json" && change == "unsupported format" {
-					data = bytes.Replace(data, []byte(`"format":1`), []byte(`"format":2`), 1)
+					data = bytes.Replace(data, []byte(`"format":1`), []byte(`"format":99`), 1)
 				}
 				f, err := w.CreateHeader(h)
 				if err != nil {
@@ -236,5 +236,37 @@ func TestPackRejectsUnlistedFilesAndUnsafePaths(t *testing.T) {
 				t.Fatal("accepted invalid payload")
 			}
 		})
+	}
+}
+
+func TestConditionalGoSourceRequiresFormatTwo(t *testing.T) {
+	source := "base/adapter.go.tmpl"
+	pack := &Pack{
+		Manifest: Manifest{
+			Format: 2, Version: "v0.2.0", AppCommit: testCommit,
+			Catalog: Catalog{Entries: []string{"http"}, Components: map[string]Component{"http": {}, "redis": {}}},
+			Files:   []PackFile{{source, "adapter.go", "base", 0644}},
+		},
+		Lock: TemplateLock{Version: "v0.2.0", SHA256: strings.Repeat("a", 64), AppCommit: testCommit},
+		FS:   fstest.MapFS{source: {Data: []byte("{{if .Has \"redis\"}}package adapter{{end}}")}},
+	}
+	project, err := NewProject(pack, "api", "example.com/api", []string{"http"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	files, err := pack.Render(project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := files["adapter.go"]; ok {
+		t.Fatal("disabled adapter was emitted")
+	}
+	pack.Format = 1
+	files, err = pack.Render(project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := files["adapter.go"]; !ok {
+		t.Fatal("format 1 must retain its original empty file")
 	}
 }

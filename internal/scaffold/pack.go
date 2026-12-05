@@ -90,7 +90,7 @@ func parseManifest(data []byte) (Manifest, map[string]fs.FileMode, error) {
 	if dec.Decode(new(any)) != io.EOF {
 		return m, nil, fmt.Errorf("manifest.json: trailing data")
 	}
-	if m.Format != 1 {
+	if m.Format != 1 && m.Format != 2 {
 		return m, nil, fmt.Errorf("unsupported template pack format %d", m.Format)
 	}
 	if !exactTag(m.Version) || !isHex(m.AppCommit, 40) {
