@@ -276,7 +276,7 @@ func applyChanges(ctx context.Context, root string, c ChangeSet, validate func(c
 		if err := sameSnapshot(copied, now); err != nil {
 			return err
 		}
-		return commitAdd(ctx, r, writes)
+		return commitAdd(ctx, r, writes, copied)
 	})
 }
 
@@ -322,7 +322,7 @@ func syncDir(r *os.Root, name string) error {
 	return f.Sync()
 }
 
-func commitAdd(ctx context.Context, r *os.Root, writes map[string]replacement) error {
+func commitAdd(ctx context.Context, r *os.Root, writes map[string]replacement, inputs map[string]fingerprint) error {
 	if len(writes) == 0 {
 		return nil
 	}
@@ -376,9 +376,20 @@ func commitAdd(ctx context.Context, r *os.Root, writes map[string]replacement) e
 	if err != nil {
 		return errors.Join(err, recoverJournal(r))
 	}
+	expected := maps.Clone(inputs)
 	for i, x := range journal.Files {
 		if err = ctx.Err(); err != nil {
 			break
+		}
+		if x.Path == recordPath {
+			now, e := snapshot(ctx, r, nil)
+			if e != nil {
+				err = e
+				break
+			}
+			if err = sameSnapshot(expected, now); err != nil {
+				break
+			}
 		}
 		state, e := readState(r, x.Path)
 		if e != nil {
@@ -400,6 +411,11 @@ func commitAdd(ctx context.Context, r *os.Root, writes map[string]replacement) e
 		}
 		if err = replaceState(r, x.Path, x.Before, x.After); err != nil {
 			break
+		}
+		if x.After.Present {
+			expected[x.Path] = fingerprint{sha256.Sum256(x.After.Data), x.After.Mode}
+		} else {
+			delete(expected, x.Path)
 		}
 	}
 	if err != nil {
@@ -463,6 +479,13 @@ func recoverJournal(r *os.Root) error {
 	if err != nil {
 		return err
 	}
+	p, err := readProject(r)
+	if err != nil {
+		return err
+	}
+	if err := validateLock(p.Template); err != nil {
+		return err
+	}
 	if !info.IsDir() {
 		return fmt.Errorf("%s: expected add journal directory", journalPath)
 	}
@@ -490,6 +513,14 @@ func recoverJournal(r *os.Root) error {
 	var txn addJournal
 	if json.Unmarshal(data, &txn) != nil || txn.Format != 1 || len(txn.Files) == 0 || txn.Files[len(txn.Files)-1].Path != recordPath {
 		return fmt.Errorf("invalid %s manifest", journalPath)
+	}
+	current, err := readState(r, recordPath)
+	if err != nil {
+		return err
+	}
+	rec := txn.Files[len(txn.Files)-1]
+	if !current.equal(rec.Before) && !current.equal(rec.After) {
+		return fmt.Errorf("%s: project record differs from the interrupted add", recordPath)
 	}
 	for _, f := range txn.Files {
 		if !fs.ValidPath(f.Path) || f.Path == "." || privateInput(f.Path) {

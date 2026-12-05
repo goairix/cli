@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"go/format"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -198,8 +199,12 @@ func mergeYAML(path string, base, local, target []byte) ([]byte, []string, error
 		}
 		var doc yaml.Node
 		var value any
-		if err := yaml.Unmarshal(input, &doc); err != nil || len(doc.Content) != 1 || doc.Content[0].Decode(&value) != nil {
+		dec := yaml.NewDecoder(bytes.NewReader(input))
+		if err := dec.Decode(&doc); err != nil || len(doc.Content) != 1 || doc.Content[0].Decode(&value) != nil {
 			return nil, nil, fmt.Errorf("%s: invalid YAML", path)
+		}
+		if dec.Decode(new(yaml.Node)) != io.EOF {
+			return nil, nil, fmt.Errorf("%s: add requires a single YAML document", path)
 		}
 		nodes[i] = doc.Content[0]
 	}

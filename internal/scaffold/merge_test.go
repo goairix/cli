@@ -153,3 +153,10 @@ func TestMergeIndependentStructFields(t *testing.T) {
 		t.Fatalf("%s: %v", result, err)
 	}
 }
+
+func TestAddPreservesMultipleYAMLDocuments(t *testing.T) {
+	_, _, err := mergeContent("configs/config.yaml", []byte("http: {}\n"), []byte("http: {}\n---\nprivate: deployed\n"), []byte("http: {}\nredis: {}\n"))
+	if err == nil || strings.Contains(err.Error(), "deployed") {
+		t.Fatalf("preview accepted a lossy merge: %v", err)
+	}
+}
