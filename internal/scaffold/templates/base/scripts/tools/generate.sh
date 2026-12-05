@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")/../.."
-export GOWORK=off
+export GOWORK=off GOTOOLCHAIN=go1.26.11
 case "${1:-all}" in
 all|proto)
  if [ -f api/buf.gen.yaml ]; then

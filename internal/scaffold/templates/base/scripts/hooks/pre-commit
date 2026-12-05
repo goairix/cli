@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-export GOWORK=off
+export GOWORK=off GOTOOLCHAIN=go1.26.11
 root=$(git rev-parse --show-toplevel)
 cd "$root"
 goimports=""
