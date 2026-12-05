@@ -4,11 +4,13 @@ package main
 import (
 	"context"
 	"fmt"
-	"github.com/goairix/cli/internal/cli"
-	"golang.org/x/term"
 	"os"
 	"os/signal"
 	"syscall"
+
+	"golang.org/x/term"
+
+	"github.com/goairix/cli/internal/cli"
 )
 
 func main() {
