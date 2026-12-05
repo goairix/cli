@@ -83,9 +83,9 @@ func trackedAndUntracked(t *testing.T, dir string) map[string]compatEntry {
 func TestReleaseBinary(t *testing.T) {
 	env := releaseEnv(t)
 	out := t.TempDir()
-	cli := filepath.Join(out, "goairix")
+	cli := filepath.Join(out, "cli")
 	asset := filepath.Join(out, "goairix-templates.zip")
-	releaseCmd(t, env, true, "../..", "go", "build", "-o", cli, "./cmd/goairix")
+	releaseCmd(t, append(env, "GOBIN="+out), true, "../..", "go", "install", "github.com/goairix/cli")
 	releaseCmd(t, env, true, "../..", "go", "run", "./cmd/templatepack", "-o", asset)
 	sum := fmt.Sprintf("%x", sha256.Sum256(fileBytes(t, asset)))
 	if !strings.Contains(releaseCmd(t, env, true, out, cli, "version"), sum) {
