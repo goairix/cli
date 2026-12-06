@@ -2,6 +2,7 @@ package scaffold
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -33,47 +34,164 @@ func Create(ctx context.Context, parent string, project Project) error {
 	if err != nil {
 		return err
 	}
-	target := filepath.Join(parent, project.Name)
-	if _, err = os.Lstat(target); err == nil {
-		return fmt.Errorf("target already exists: %s", target)
+	r, err := os.OpenRoot(parent)
+	if err != nil {
+		return err
+	}
+	defer r.Close()
+	if _, err = r.Lstat(project.Name); err == nil {
+		return fmt.Errorf("target already exists: %s", filepath.Join(parent, project.Name))
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
+	}
+	name := ".goairix-new-" + rand.Text()
+	if err = r.Mkdir(name, 0700); err != nil {
+		return err
+	}
+	dir, err := r.OpenRoot(name)
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	work := func() error {
+		if err := generate(ctx, dir, pack, project); err != nil {
+			return err
+		}
+		info, err := r.Stat(".")
+		if err != nil {
+			return err
+		}
+		now, err := os.Stat(parent)
+		if err != nil {
+			return err
+		}
+		if !os.SameFile(info, now) {
+			return fmt.Errorf("project parent changed: %s", parent)
+		}
+		return PublishCandidate(r, dir, name, project.Name)
+	}
+	if err = work(); err != nil {
+		return errors.Join(err, RemoveCandidate(r, dir, name))
+	}
+	return nil
+}
+
+// GenerateCandidate runs the normal generation pipeline in an empty, open directory.
+func GenerateCandidate(ctx context.Context, dir *os.Root, project Project) error {
+	pack, err := EmbeddedPack()
+	if err != nil {
+		return err
+	}
+	return generate(ctx, dir, pack, project)
+}
+
+func generate(ctx context.Context, dir *os.Root, pack *Pack, project Project) error {
+	list, err := fs.ReadDir(dir.FS(), ".")
+	if err != nil {
+		return err
+	}
+	if len(list) != 0 {
+		return errors.New("candidate directory must be empty")
 	}
 	files, err := pack.Render(project)
 	if err != nil {
 		return err
 	}
-	dir, err := os.MkdirTemp(parent, ".goairix-new-")
+	for path, file := range files {
+		if err := dir.MkdirAll(filepath.Dir(path), 0755); err != nil {
+			return err
+		}
+		if err := dir.WriteFile(path, file.Data, file.Mode.Perm()); err != nil {
+			return err
+		}
+		if err := dir.Chmod(path, file.Mode.Perm()); err != nil {
+			return err
+		}
+	}
+	f, err := dir.Open(".")
 	if err != nil {
 		return err
 	}
-	defer func() { _ = os.RemoveAll(dir) }()
-	for path, file := range files {
-		if err = writePackFile(dir, path, file); err != nil {
-			return err
-		}
+	defer f.Close()
+	cwd, err := anchoredPath(f)
+	if err != nil {
+		return err
 	}
-	if err = pack.prepare(ctx, dir); err != nil {
+	if err := pack.prepare(ctx, cwd); err != nil {
 		return err
 	}
 	if _, ok := files["api/go.mod"]; ok {
-		if err := runChild(ctx, filepath.Join(dir, "api"), "go", "build", "-mod=readonly", "./..."); err != nil {
+		if err := runChild(ctx, filepath.Join(cwd, "api"), "go", "build", "-mod=readonly", "./..."); err != nil {
 			return err
 		}
 	}
-	if err = runChild(ctx, dir, "go", "build", "./..."); err != nil {
+	if err := runChild(ctx, cwd, "go", "build", "./..."); err != nil {
 		return err
 	}
-	if err = runChild(ctx, dir, "git", "init", "-b", "main"); err != nil {
+	if err := runChild(ctx, cwd, "git", "init", "-b", "main"); err != nil {
 		return err
 	}
-	if err = runChild(ctx, dir, "./scripts/install-hooks.sh"); err != nil {
+	if err := runChild(ctx, cwd, "./scripts/install-hooks.sh"); err != nil {
 		return err
 	}
-	if err = os.Chmod(dir, 0755); err != nil {
+	return f.Chmod(0755)
+}
+
+func verifyEntry(parent, dir *os.Root, name string) error {
+	if filepath.Base(name) != name || !filepath.IsLocal(name) || name == "." {
+		return fmt.Errorf("invalid directory name %q", name)
+	}
+	entry, err := parent.Lstat(name)
+	if err != nil {
 		return err
 	}
-	return publish(dir, target)
+	info, err := dir.Stat(".")
+	if err != nil {
+		return err
+	}
+	if !os.SameFile(entry, info) {
+		return fmt.Errorf("candidate directory %s changed; inspect it before retrying", name)
+	}
+	return nil
+}
+
+// RemoveCandidate only removes contents through the held directory, even if an ancestor moves.
+func RemoveCandidate(parent, dir *os.Root, name string) error {
+	if err := verifyEntry(parent, dir, name); err != nil {
+		return err
+	}
+	entries, err := fs.ReadDir(dir.FS(), ".")
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		if err := dir.RemoveAll(entry.Name()); err != nil {
+			return err
+		}
+	}
+	if err := verifyEntry(parent, dir, name); err != nil {
+		return err
+	}
+	return parent.Remove(name)
+}
+
+// PublishCandidate cannot replace an existing entry, including an empty directory.
+func PublishCandidate(parent, dir *os.Root, name, target string) error {
+	if filepath.Base(target) != target || !filepath.IsLocal(target) || target == "." {
+		return fmt.Errorf("invalid destination %q", target)
+	}
+	if err := verifyEntry(parent, dir, name); err != nil {
+		return err
+	}
+	f, err := parent.Open(".")
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	if err := publish(f, name, target); err != nil {
+		return err
+	}
+	return f.Sync()
 }
 
 func writePackFile(dir, path string, file File) error {
@@ -115,9 +233,10 @@ func (p *Pack) prepare(ctx context.Context, dir string) error {
 func runChild(ctx context.Context, dir, name string, args ...string) error {
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.Dir = dir
-	// Remove inherited repository overrides before initializing the child's own .git.
+	// Let the child derive PWD from its actual working directory (volfs paths are not shell paths).
+	// Inherited repository overrides must not redirect Git into another repository.
 	cmd.Env = cmd.Environ()
-	for _, key := range []string{"GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_COMMON_DIR", "GIT_ALTERNATE_OBJECT_DIRECTORIES"} {
+	for _, key := range []string{"PWD", "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_COMMON_DIR", "GIT_ALTERNATE_OBJECT_DIRECTORIES"} {
 		prefix := key + "="
 		cmd.Env = slices.DeleteFunc(cmd.Env, func(env string) bool { return strings.HasPrefix(env, prefix) })
 	}

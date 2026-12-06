@@ -1,0 +1,272 @@
+package stack
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"io/fs"
+	"maps"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/goairix/cli/internal/scaffold"
+)
+
+func createFixtureCandidate(_ context.Context, dir *os.Root, p scaffold.Project) error {
+	pack, err := scaffold.EmbeddedPack()
+	if err != nil {
+		return err
+	}
+	files, err := pack.Render(p)
+	if err != nil {
+		return err
+	}
+	for _, name := range []string{".goairix.yaml", "go.mod", "main.go", "configs/config.yaml"} {
+		if err := dir.MkdirAll(filepath.Dir(name), 0755); err != nil {
+			return err
+		}
+		if err := dir.WriteFile(name, files[name].Data, 0644); err != nil {
+			return err
+		}
+	}
+	return dir.Mkdir(".git", 0700)
+}
+
+func TestStackServiceNewRecovery(t *testing.T) {
+	fresh := func(t *testing.T) (string, string) {
+		base := t.TempDir()
+		root := filepath.Join(base, "stack")
+		writeTestFile(t, filepath.Join(root, ManifestFile), "schemaVersion: 1\nname: test-dev\n")
+		return root, filepath.Join(base, "store project")
+	}
+	for _, stage := range []string{"prepared", "published", "registered", "unmarked"} {
+		t.Run(stage, func(t *testing.T) {
+			root, path := fresh(t)
+			stop := errors.New("interrupt")
+			c := serviceCreator{generate: createFixtureCandidate, checkpoint: func(s string) error {
+				if s == stage {
+					return stop
+				}
+				return nil
+			}}
+			run := func(dry bool) error {
+				return c.run(t.Context(), root, "store", "example.com/store", path, []string{"http"}, dry)
+			}
+			if err := run(false); !errors.Is(err, stop) {
+				t.Fatalf("interruption = %v", err)
+			}
+			if stage != "prepared" {
+				writeTestFile(t, filepath.Join(path, "local"), "user edit")
+			}
+			c.checkpoint = nil
+			before := snapshotService(t, filepath.Dir(root))
+			if err := run(true); err != nil {
+				t.Fatal(err)
+			}
+			if !maps.Equal(before, snapshotService(t, filepath.Dir(root))) {
+				t.Fatal("recovery preview mutated state")
+			}
+			if err := run(false); err != nil {
+				t.Fatal(err)
+			}
+			m, err := Load(root)
+			if err != nil || m.Services["store"].Path != "../store project" {
+				t.Fatalf("missing registration %v %v", m, err)
+			}
+			if _, err := os.Lstat(filepath.Join(path, ".git", "goairix-stack-operation")); !errors.Is(err, fs.ErrNotExist) {
+				t.Fatalf("marker: %v", err)
+			}
+			if stage != "prepared" {
+				b, err := os.ReadFile(filepath.Join(path, "local"))
+				if err != nil || string(b) != "user edit" {
+					t.Fatalf("user edit: %q %v", b, err)
+				}
+			}
+		})
+	}
+	for _, copyMarker := range []bool{true, false} {
+		root, path := fresh(t)
+		stop := errors.New("interrupt")
+		c := serviceCreator{generate: createFixtureCandidate, checkpoint: func(s string) error {
+			if s == "published" {
+				return stop
+			}
+			return nil
+		}}
+		run := func() error {
+			return c.run(t.Context(), root, "store", "example.com/store", path, []string{"http"}, false)
+		}
+		if err := run(); !errors.Is(err, stop) {
+			t.Fatal(err)
+		}
+		original := path + ".original"
+		if err := os.Rename(path, original); err != nil {
+			t.Fatal(err)
+		}
+		serviceFixture(t, path, "store", "example.com/store")
+		if copyMarker {
+			b, err := os.ReadFile(filepath.Join(original, ".git/goairix-stack-operation"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			writeTestFile(t, filepath.Join(path, ".git/goairix-stack-operation"), string(b))
+		}
+		before := snapshotService(t, path)
+		if err := run(); err == nil {
+			t.Fatal("adopted replacement")
+		}
+		if !maps.Equal(before, snapshotService(t, path)) {
+			t.Fatal("modified replacement")
+		}
+		m, _ := Load(root)
+		if len(m.Services) != 0 {
+			t.Fatal("registered replacement")
+		}
+	}
+	t.Run("ConflictBeforeGeneration", func(t *testing.T) {
+		root, path := fresh(t)
+		other := filepath.Join(filepath.Dir(path), "existing")
+		serviceFixture(t, other, "other", "example.com/other")
+		if err := AddService(t.Context(), root, other, "", false); err != nil {
+			t.Fatal(err)
+		}
+		before := snapshotService(t, filepath.Dir(root))
+		c := serviceCreator{generate: func(context.Context, *os.Root, scaffold.Project) error { t.Fatal("generator called"); return nil }}
+		for _, tc := range [][]string{{"other", "example.com/store"}, {"store", "example.com/other"}} {
+			for _, dry := range []bool{true, false} {
+				if err := c.run(t.Context(), root, tc[0], tc[1], path, []string{"http"}, dry); err == nil {
+					t.Fatal("conflict accepted")
+				}
+			}
+		}
+		if !maps.Equal(before, snapshotService(t, filepath.Dir(root))) {
+			t.Fatal("conflict wrote files")
+		}
+	})
+	t.Run("ParentReplacedDuringBuild", func(t *testing.T) {
+		root, path := fresh(t)
+		parent := filepath.Join(filepath.Dir(path), "repos")
+		if err := os.Mkdir(parent, 0755); err != nil {
+			t.Fatal(err)
+		}
+		target := filepath.Join(parent, "store")
+		var replaced map[string]string
+		c := serviceCreator{generate: func(ctx context.Context, dir *os.Root, p scaffold.Project) error {
+			entries, err := os.ReadDir(parent)
+			if err != nil || len(entries) != 1 {
+				t.Fatalf("candidate %v %v", entries, err)
+			}
+			if err := os.Rename(parent, parent+".moved"); err != nil {
+				t.Fatal(err)
+			}
+			bait := filepath.Join(parent, entries[0].Name())
+			writeTestFile(t, filepath.Join(bait, ".git", "HEAD"), "user repo")
+			writeTestFile(t, filepath.Join(bait, "private"), "untracked")
+			replaced = snapshotService(t, parent)
+			if err := dir.WriteFile("generated", []byte("during build"), 0644); err != nil {
+				t.Fatal(err)
+			}
+			return errors.New("build failed")
+		}}
+		if err := c.run(t.Context(), root, "store", "example.com/store", target, []string{"http"}, false); err == nil {
+			t.Fatal("expected failure")
+		}
+		if !maps.Equal(replaced, snapshotService(t, parent)) {
+			t.Fatal("build touched replacement parent")
+		}
+	})
+	t.Run("OccupiedAtPublish", func(t *testing.T) {
+		root, path := fresh(t)
+		c := serviceCreator{generate: createFixtureCandidate, checkpoint: func(s string) error {
+			if s == "prepared" {
+				writeTestFile(t, filepath.Join(path, "user"), "occupied")
+			}
+			return nil
+		}}
+		if err := c.run(t.Context(), root, "store", "example.com/store", path, []string{"http"}, false); err == nil {
+			t.Fatal("replaced occupied target")
+		}
+		b, err := os.ReadFile(filepath.Join(path, "user"))
+		if err != nil || !bytes.Equal(b, []byte("occupied")) {
+			t.Fatal("lost original target")
+		}
+	})
+}
+
+func TestScaffoldCandidatePinned(t *testing.T) {
+	dir := t.TempDir()
+	old := filepath.Join(dir, "candidate")
+	if err := os.Mkdir(old, 0700); err != nil {
+		t.Fatal(err)
+	}
+	candidate, err := os.OpenRoot(old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer candidate.Close()
+	if err := os.Rename(old, old+".original"); err != nil {
+		t.Fatal(err)
+	}
+	writeTestFile(t, filepath.Join(old, ".git", "HEAD"), "user repo")
+	before := snapshotService(t, old)
+	pack, _ := scaffold.EmbeddedPack()
+	p, err := scaffold.NewProject(pack, "test", "example.com/test", []string{"http"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Fail the first tool after recording where its actual working directory is.
+	bin := t.TempDir()
+	tool := filepath.Join(bin, "go")
+	writeTestFile(t, tool, "#!/bin/sh\necho checkpoint > .child-workdir\nexit 1\n")
+	if err := os.Chmod(tool, 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	if err := scaffold.GenerateCandidate(t.Context(), candidate, p); err == nil {
+		t.Fatal("expected build failure")
+	}
+	if !maps.Equal(before, snapshotService(t, old)) {
+		t.Fatal("generation wrote to a replacement")
+	}
+	b, err := os.ReadFile(filepath.Join(old+".original", ".child-workdir"))
+	if err != nil || strings.TrimSpace(string(b)) != "checkpoint" {
+		t.Fatalf("child working directory %v %q", err, b)
+	}
+}
+
+func TestStackServiceNewRecoveryDamagedMarker(t *testing.T) {
+	base := t.TempDir()
+	root := filepath.Join(base, "stack")
+	path := filepath.Join(base, "store")
+	writeTestFile(t, filepath.Join(root, ManifestFile), "schemaVersion: 1\nname: test-dev\n")
+	stop := errors.New("interrupt")
+	c := serviceCreator{generate: createFixtureCandidate, checkpoint: func(s string) error {
+		if s == "prepared" {
+			return stop
+		}
+		return nil
+	}}
+	run := func(dry bool) error {
+		return c.run(t.Context(), root, "store", "example.com/store", path, []string{"http"}, dry)
+	}
+	if err := run(false); !errors.Is(err, stop) {
+		t.Fatal(err)
+	}
+	candidates, err := filepath.Glob(filepath.Join(base, ".goairix-new-*"))
+	if err != nil || len(candidates) != 1 {
+		t.Fatal(candidates, err)
+	}
+	marker := filepath.Join(candidates[0], ".git", operationMarker)
+	writeTestFile(t, marker, "different")
+	before := snapshotService(t, base)
+	for _, dry := range []bool{true, false} {
+		if err := run(dry); err == nil {
+			t.Errorf("accepted wrong marker, dry=%v", dry)
+		}
+	}
+	if !maps.Equal(before, snapshotService(t, base)) {
+		t.Fatal("changed interrupted candidate")
+	}
+}

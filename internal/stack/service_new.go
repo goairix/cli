@@ -1,0 +1,528 @@
+package stack
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"reflect"
+	"slices"
+
+	"github.com/goairix/cli/internal/scaffold"
+)
+
+const serviceJournal = "service-new.json"
+const operationMarker = "goairix-stack-operation"
+
+type serviceOperation struct {
+	ID, Target, Alias, Module, ManifestDigest, ParentID, CandidateID, Stage string
+	Components                                                              []string
+	Entry                                                                   Service
+}
+
+type serviceCreator struct {
+	generate   func(context.Context, *os.Root, scaffold.Project) error
+	checkpoint func(string) error
+}
+
+func (c serviceCreator) point(stage string) error {
+	if c.checkpoint != nil {
+		return c.checkpoint(stage)
+	}
+	return nil
+}
+
+// NewService publishes a verified candidate and resumes only its recorded directory identity.
+func NewService(ctx context.Context, root, name, module, dir string, components []string, dry bool) error {
+	return (serviceCreator{generate: scaffold.GenerateCandidate}).run(ctx, root, name, module, dir, components, dry)
+}
+
+func stateDirectory(r *os.Root, create bool) (*os.Root, error) {
+	info, err := r.Lstat(".goairix")
+	if errors.Is(err, os.ErrNotExist) && create {
+		if err = r.Mkdir(".goairix", 0700); err != nil {
+			return nil, err
+		}
+		if err = syncDirectory(r, "."); err != nil {
+			return nil, err
+		}
+		info, err = r.Lstat(".goairix")
+	}
+	if err != nil {
+		return nil, err
+	}
+	if !info.IsDir() {
+		return nil, errors.New(".goairix must be a directory")
+	}
+	return r.OpenRoot(".goairix")
+}
+
+func openCandidate(parent *os.Root, name, id string) (*os.Root, error) {
+	info, err := parent.Lstat(name)
+	if err != nil {
+		return nil, err
+	}
+	if !info.IsDir() {
+		return nil, fmt.Errorf("%s is not the operation directory", name)
+	}
+	d, err := parent.OpenRoot(name)
+	if err != nil {
+		return nil, err
+	}
+	actual, err := directoryID(d)
+	if err != nil || id == "" || actual != id {
+		_ = d.Close()
+		return nil, fmt.Errorf("directory identity differs from operation log at %s; inspect it before retrying", name)
+	}
+	return d, nil
+}
+
+func markerDirectory(d *os.Root) (*os.Root, error) {
+	info, err := d.Lstat(".git")
+	if err != nil {
+		return nil, err
+	}
+	if !info.IsDir() {
+		return nil, errors.New("operation requires original .git directory")
+	}
+	return d.OpenRoot(".git")
+}
+
+// A creation spans two filesystems. Keep each open root and the original manifest until both commits finish.
+type creation struct {
+	serviceCreator
+	ctx                                   context.Context
+	stack, parent, state                  *os.Root
+	root, rootArg, dest, target, parentID string
+	project                               scaffold.Project
+	manifest                              Manifest
+	original, journal                     []byte
+	op                                    serviceOperation
+	registered                            bool
+}
+
+func (c serviceCreator) run(ctx context.Context, rootArg, name, module, dir string, components []string, dry bool) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	root, err := checkStackDirectory(rootArg)
+	if err != nil {
+		return err
+	}
+	pack, err := scaffold.EmbeddedPack()
+	if err != nil {
+		return err
+	}
+	p, err := scaffold.NewProject(pack, name, module, components)
+	if err != nil {
+		return err
+	}
+	if !validName(name) {
+		return fmt.Errorf("invalid stack service alias %s", name)
+	}
+	if dir == "" {
+		dir = filepath.Join("..", name)
+	}
+	dest := servicePath(root, dir)
+	target, err := canonicalPath(dest)
+	if err != nil {
+		return err
+	}
+	parent, err := os.OpenRoot(filepath.Dir(target))
+	if err != nil {
+		return err
+	}
+	defer parent.Close()
+	parentID, err := directoryID(parent)
+	if err != nil {
+		return err
+	}
+	stack, err := os.OpenRoot(root)
+	if err != nil {
+		return err
+	}
+	defer stack.Close()
+	req := creation{serviceCreator: c, ctx: ctx, stack: stack, parent: parent, root: root, rootArg: rootArg, dest: dest, target: target, parentID: parentID, project: p}
+	if err := req.execute(true); err != nil || dry {
+		return err
+	}
+	return scaffold.WithDirectoryLock(ctx, root, func(r *os.Root) error {
+		if err := checkOpenPath(r, rootArg); err != nil {
+			return err
+		}
+		return req.execute(false)
+	})
+}
+
+func (t *creation) checkPaths() error {
+	if err := t.ctx.Err(); err != nil {
+		return err
+	}
+	if err := checkOpenPath(t.stack, t.rootArg); err != nil {
+		return err
+	}
+	if _, err := checkStackDirectory(t.rootArg); err != nil {
+		return err
+	}
+	if err := checkOpenPath(t.parent, filepath.Dir(t.dest)); err != nil {
+		return err
+	}
+	real, err := canonicalPath(t.dest)
+	if err != nil {
+		return err
+	}
+	if real != t.target {
+		return fmt.Errorf("target path changed: %s", t.dest)
+	}
+	return rejectProjectAncestors(filepath.Dir(real))
+}
+
+// execute takes a copy so a lock acquired after preview reloads all mutable inputs.
+func (t creation) execute(preview bool) error {
+	if err := t.checkPaths(); err != nil {
+		return err
+	}
+	var err error
+	t.manifest, t.original, err = readManifestSnapshot(t.stack, t.root)
+	if err != nil {
+		return err
+	}
+	var entry Service
+	entry, t.registered, err = checkRegistration(t.root, t.target, t.project.Name, t.project.Module, t.manifest)
+	if err != nil {
+		return err
+	}
+	t.state, err = stateDirectory(t.stack, false)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if t.state != nil {
+		defer t.state.Close()
+		t.journal, err = regularFile(t.state, serviceJournal)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
+	hash := sha256.Sum256(t.original)
+	digest := hex.EncodeToString(hash[:])
+	if t.journal == nil {
+		if err := CheckNewDirectory(t.dest); err != nil {
+			return err
+		}
+		if t.registered {
+			return fmt.Errorf("service %s already registered", t.project.Name)
+		}
+		if _, err := BuildPlan(t.root, t.manifest); err != nil {
+			return err
+		}
+		if preview {
+			return nil
+		}
+		if t.state == nil {
+			t.state, err = stateDirectory(t.stack, true)
+			if err != nil {
+				return err
+			}
+			defer t.state.Close()
+		}
+		t.op = serviceOperation{ID: rand.Text(), Target: t.target, Alias: t.project.Name, Module: t.project.Module, Components: t.project.Components, ManifestDigest: digest, ParentID: t.parentID, Entry: entry, Stage: "building"}
+		if err := t.save(); err != nil {
+			return err
+		}
+	} else if err := t.resume(entry, digest); err != nil {
+		return err
+	}
+
+	_, err = t.parent.Lstat(filepath.Base(t.target))
+	if errors.Is(err, os.ErrNotExist) {
+		if t.registered || t.op.Stage == "registered" {
+			return fmt.Errorf("registered target disappeared: %s", t.target)
+		}
+		if err := CheckNewDirectory(t.dest); err != nil {
+			return err
+		}
+		if err := t.prepareAndPublish(preview); err != nil || preview {
+			return err
+		}
+	} else if err != nil {
+		return err
+	}
+	return t.finish(preview)
+}
+
+func (t *creation) resume(entry Service, digest string) error {
+	if err := json.Unmarshal(t.journal, &t.op); err != nil {
+		return fmt.Errorf("invalid service creation journal: %w", err)
+	}
+	o := t.op
+	if !filepath.IsLocal(o.ID) || filepath.Base(o.ID) != o.ID || len(o.ID) < 16 || o.Target != t.target || o.Alias != t.project.Name || o.Module != t.project.Module || !slices.Equal(o.Components, t.project.Components) || o.ParentID != t.parentID {
+		return errors.New("pending service creation belongs to another request or directory; inspect .goairix/service-new.json")
+	}
+	if o.Stage != "building" && o.Stage != "prepared" && o.Stage != "registered" {
+		return errors.New("invalid service creation stage")
+	}
+	if (!t.registered && o.ManifestDigest != digest) || !reflect.DeepEqual(entry, o.Entry) {
+		return fmt.Errorf("%s changed after service creation began", ManifestFile)
+	}
+	return nil
+}
+
+func (t *creation) save() error {
+	next, err := json.Marshal(t.op)
+	if err != nil {
+		return err
+	}
+	if err := replaceFile(t.state, serviceJournal, t.journal, next, 0600); err != nil {
+		return err
+	}
+	t.journal = next
+	return nil
+}
+
+func (t *creation) checkJournal() error {
+	now, err := regularFile(t.state, serviceJournal)
+	if err != nil {
+		return err
+	}
+	if !bytes.Equal(now, t.journal) {
+		return errors.New("operation journal changed")
+	}
+	return nil
+}
+
+func (t *creation) clear() error {
+	if err := t.checkJournal(); err != nil {
+		return err
+	}
+	if err := t.state.Remove(serviceJournal); err != nil {
+		return err
+	}
+	return syncDirectory(t.state, ".")
+}
+
+func (t *creation) checkProject(d *os.Root) error {
+	p, err := scaffold.ReadProject(d)
+	if err != nil {
+		return err
+	}
+	if p.Module != t.project.Module || p.Name != t.project.Name {
+		return errors.New("project identity differs from operation journal")
+	}
+	return nil
+}
+
+func (t *creation) checkMarker(git *os.Root) (bool, error) {
+	marker, err := regularFile(git, operationMarker)
+	if errors.Is(err, os.ErrNotExist) && t.op.Stage == "registered" && t.registered {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if string(marker) != t.op.ID {
+		return false, fmt.Errorf("operation marker mismatch for %s", t.target)
+	}
+	return true, nil
+}
+
+func (t *creation) prepareAndPublish(preview bool) error {
+	name := ".goairix-new-" + t.op.ID
+	stage, err := openCandidate(t.parent, name, t.op.CandidateID)
+	if err != nil && (!errors.Is(err, os.ErrNotExist) || t.op.Stage != "building") {
+		return err
+	}
+	if stage != nil {
+		defer stage.Close()
+		if t.op.Stage == "building" {
+			if preview {
+				return nil
+			}
+			if err := t.checkJournal(); err != nil {
+				return err
+			}
+			if err := scaffold.RemoveCandidate(t.parent, stage, name); err != nil {
+				return err
+			}
+			stage = nil
+		}
+	}
+	if stage == nil {
+		if preview {
+			return nil
+		}
+		if err := t.checkPaths(); err != nil {
+			return err
+		}
+		if err := t.parent.Mkdir(name, 0700); err != nil {
+			return err
+		}
+		stage, err = t.parent.OpenRoot(name)
+		if err != nil {
+			return err
+		}
+		defer stage.Close()
+		if err := t.generateAndMark(stage, name); err != nil {
+			return err
+		}
+	}
+	if err := t.checkPaths(); err != nil {
+		return err
+	}
+	if err := t.checkJournal(); err != nil {
+		return err
+	}
+	now, err := regularFile(t.stack, ManifestFile)
+	if err != nil {
+		return err
+	}
+	if !bytes.Equal(now, t.original) {
+		return errors.New("manifest changed before service publication")
+	}
+	if err := t.checkProject(stage); err != nil {
+		return err
+	}
+	git, err := markerDirectory(stage)
+	if err != nil {
+		return err
+	}
+	defer git.Close()
+	if _, err := t.checkMarker(git); err != nil {
+		return err
+	}
+	// Validate the generated configuration and actual registration names before publication.
+	candidateEntry := t.op.Entry
+	candidateEntry.Path = filepath.Join(filepath.Dir(t.target), name)
+	if err := validateRegistration(t.root, t.project.Name, candidateEntry, t.manifest); err != nil {
+		return err
+	}
+	if preview {
+		return nil
+	}
+	if err := t.checkPaths(); err != nil {
+		return err
+	}
+	if err := scaffold.PublishCandidate(t.parent, stage, name, filepath.Base(t.target)); err != nil {
+		return err
+	}
+	return t.point("published")
+}
+
+func (t *creation) generateAndMark(stage *os.Root, name string) error {
+	var err error
+	t.op.CandidateID, err = directoryID(stage)
+	if err != nil {
+		return err
+	}
+	if err := syncDirectory(t.parent, "."); err != nil {
+		return err
+	}
+	if err := t.save(); err != nil {
+		return err
+	}
+	if err := t.generate(t.ctx, stage, t.project); err != nil {
+		if e := t.checkPaths(); e != nil {
+			return errors.Join(err, e)
+		}
+		if e := t.checkJournal(); e != nil {
+			return errors.Join(err, e)
+		}
+		if e := scaffold.RemoveCandidate(t.parent, stage, name); e != nil {
+			return errors.Join(err, e)
+		}
+		return errors.Join(err, t.clear())
+	}
+	if err := t.checkPaths(); err != nil {
+		return err
+	}
+	git, err := markerDirectory(stage)
+	if err != nil {
+		return err
+	}
+	defer git.Close()
+	if err := replaceFile(git, operationMarker, nil, []byte(t.op.ID), 0600); err != nil {
+		return err
+	}
+	t.op.Stage = "prepared"
+	if err := t.save(); err != nil {
+		return err
+	}
+	return t.point("prepared")
+}
+
+func (t *creation) finish(preview bool) error {
+	if t.op.Stage == "building" {
+		return fmt.Errorf("target already exists without completed publication: %s", t.target)
+	}
+	if err := t.checkPaths(); err != nil {
+		return err
+	}
+	published, err := openCandidate(t.parent, filepath.Base(t.target), t.op.CandidateID)
+	if err != nil {
+		return err
+	}
+	defer published.Close()
+	git, err := markerDirectory(published)
+	if err != nil {
+		return err
+	}
+	defer git.Close()
+	marker, err := t.checkMarker(git)
+	if err != nil {
+		return err
+	}
+	if !t.registered {
+		if t.op.Stage == "registered" {
+			return errors.New("registered manifest entry disappeared")
+		}
+		if err := t.checkProject(published); err != nil {
+			return err
+		}
+		if err := validateRegistration(t.root, t.project.Name, t.op.Entry, t.manifest); err != nil {
+			return err
+		}
+	}
+	if preview {
+		return nil
+	}
+	if err := t.checkPaths(); err != nil {
+		return err
+	}
+	if err := checkOpenPath(published, t.dest); err != nil {
+		return err
+	}
+	if err := t.checkJournal(); err != nil {
+		return err
+	}
+	if !t.registered {
+		if err := registerService(t.stack, t.original, t.op.Alias, t.op.Entry); err != nil {
+			return err
+		}
+		if err := t.point("registered"); err != nil {
+			return err
+		}
+	}
+	if t.op.Stage != "registered" {
+		t.op.Stage = "registered"
+		if err := t.save(); err != nil {
+			return err
+		}
+	}
+	if marker {
+		if err := git.Remove(operationMarker); err != nil {
+			return err
+		}
+		if err := syncDirectory(git, "."); err != nil {
+			return err
+		}
+	}
+	if err := t.point("unmarked"); err != nil {
+		return err
+	}
+	return t.clear()
+}
