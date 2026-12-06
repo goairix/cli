@@ -24,6 +24,7 @@ var syntax = map[string]locale.Message{
 	"stack service new":    {En: "goairix stack service new <name> [--go-module <module>] [--components <list>] [--dir path] [--repo <url> --branch <branch>] [--dry-run]", Zh: "goairix stack service new <名称> [--go-module <模块路径>] [--components <组件列表>] [--dir <目录>] [--repo <仓库地址> --branch <分支>] [--dry-run]"},
 	"stack config":         {En: "goairix stack config publish <alias> --file <yaml>", Zh: "goairix stack config publish <服务别名> --file <配置文件>"},
 	"stack config publish": {En: "goairix stack config publish <alias> --file <yaml>", Zh: "goairix stack config publish <服务别名> --file <配置文件>"},
+	"stack dev":            {En: "goairix stack dev <alias>", Zh: "goairix stack dev <服务别名>"},
 	"stack up":             {En: "goairix stack up [--bootstrap]", Zh: "goairix stack up [--bootstrap]"},
 	"stack down":           {En: "goairix stack down", Zh: "goairix stack down"},
 	"stack status":         {En: "goairix stack status", Zh: "goairix stack status"},
@@ -48,7 +49,7 @@ func helpCommand(args []string) string {
 			return cmd
 		}
 		switch cmd {
-		case "add", "module add", "stack init", "stack up":
+		case "add", "module add", "stack init", "stack up", "stack dev":
 			if isHelp(args[len(args)-1]) && !slices.Contains(args[n:], "--") {
 				return cmd
 			}

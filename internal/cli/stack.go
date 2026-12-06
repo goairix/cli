@@ -20,11 +20,12 @@ const stackHelpZH = `用法：goairix stack <命令>
   service new <名称>  创建服务并登记
   plan               预览部署计划
   up [--bootstrap]   启动部署环境
+  dev <服务别名>      构建并重载指定服务
   status             查看运行状态
   config publish     发布服务配置
   down               停止部署环境`
 
-const stackUsage = "goairix stack init <name> | service add|new | plan | up [--bootstrap] | status | config publish | down"
+const stackUsage = "goairix stack init <name> | service add|new | plan | up [--bootstrap] | dev <alias> | status | config publish | down"
 
 func stackCommand(ctx context.Context, lang locale.Language, root string, args []string, in io.Reader, out io.Writer, tty bool) error {
 	help := lang.Text(stackUsage, stackHelpZH)
@@ -131,6 +132,11 @@ func stackCommand(ctx context.Context, lang locale.Language, root string, args [
 		}
 		_, err := fmt.Fprintf(out, lang.Text("Registered service %s in %s\n", "已将服务 %s 登记到 %s\n"), args[2], stack.ManifestFile)
 		return err
+	case "dev":
+		if len(args) != 2 {
+			return errors.New(commandUsage(lang, "stack dev"))
+		}
+		return stack.Dev(ctx, root, args[1], lang, out)
 	case "up":
 		if len(args) > 2 || len(args) == 2 && args[1] != "--bootstrap" {
 			return errors.New(commandUsage(lang, "stack up"))

@@ -107,7 +107,7 @@ func statusStage(lang locale.Language, stage string) string {
 		return "已停止"
 	}
 	for _, p := range []struct{ prefix, label string }{
-		{"creating network ", "正在创建网络 "}, {"creating ", "正在创建 "}, {"created ", "已创建 "},
+		{"dev ", "服务重载未完成："}, {"creating network ", "正在创建网络 "}, {"creating ", "正在创建 "}, {"created ", "已创建 "},
 		{"removing ", "正在移除 "}, {"removed ", "已移除 "}, {"withdrawn ", "已注销 "},
 	} {
 		if name, ok := strings.CutPrefix(stage, p.prefix); ok {

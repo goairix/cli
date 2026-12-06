@@ -28,7 +28,14 @@ const etcdTag = "quay.io/coreos/etcd:v3.5.21"
 func digest(data []byte) string { d := sha256.Sum256(data); return hex.EncodeToString(d[:]) }
 
 func docker(ctx context.Context, args ...string) (string, error) {
+	return dockerEnv(ctx, nil, args...)
+}
+
+func dockerEnv(ctx context.Context, env []string, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, "docker", args...)
+	if len(env) > 0 {
+		cmd.Env = append(os.Environ(), env...)
+	}
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()

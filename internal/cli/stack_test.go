@@ -259,3 +259,16 @@ func TestStackServiceCheckoutFlags(t *testing.T) {
 		t.Fatal(m.Services, err)
 	}
 }
+
+func TestStackDevUsage(t *testing.T) {
+	for _, args := range [][]string{{"stack", "dev"}, {"stack", "dev", "one", "two"}} {
+		err := Run(t.Context(), t.TempDir(), args, nil, &bytes.Buffer{}, false)
+		if err == nil || !strings.Contains(err.Error(), "stack dev <alias>") {
+			t.Fatalf("%v: %v", args, err)
+		}
+	}
+	var out bytes.Buffer
+	if err := Run(t.Context(), t.TempDir(), []string{"stack", "dev", "--help", "--lang=zh"}, nil, &out, false); err != nil || !strings.Contains(out.String(), "服务别名") {
+		t.Fatalf("%s: %v", out.String(), err)
+	}
+}

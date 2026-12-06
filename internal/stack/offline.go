@@ -15,6 +15,10 @@ import (
 )
 
 func checkPlanLock(root string) (bool, error) {
+	return readPlanLock(root, new(imageLock))
+}
+
+func readPlanLock(root string, l *imageLock) (bool, error) {
 	const name = "goairix.stack.lock"
 	path := filepath.Join(root, name)
 	info, err := os.Lstat(path)
@@ -34,8 +38,7 @@ func checkPlanLock(root string) (bool, error) {
 	defer func() { _ = file.Close() }()
 	d := yaml.NewDecoder(file)
 	d.KnownFields(true)
-	var l imageLock
-	if err := d.Decode(&l); err != nil {
+	if err := d.Decode(l); err != nil {
 		return false, fmt.Errorf("%s: %w", name, err)
 	}
 	if err := d.Decode(new(yaml.Node)); !errors.Is(err, io.EOF) {

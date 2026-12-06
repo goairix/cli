@@ -14,6 +14,7 @@ import (
 )
 
 type composeFile struct {
+	previous *composeSnapshot
 	Name     string                    `yaml:"name"`
 	Services map[string]map[string]any `yaml:"services"`
 	Networks map[string]any            `yaml:"networks"`
@@ -183,40 +184,58 @@ func (r *runtimeState) render(ctx context.Context, p Plan, l imageLock, clusters
 		}
 	}
 	for _, s := range p.Services {
-		if _, ok := doc.Services[s.Alias]; ok {
-			return nil, fmt.Errorf("reserved service alias %s", s.Alias)
+		if err := r.renderService(doc, p.Manifest, s, l); err != nil {
+			return nil, err
 		}
-		b, err := renderBusiness(r.root, r.dir, r.Owner, l, s, p.Manifest.Services)
-		if err != nil {
-			return nil, fmt.Errorf("%s build: %w", s.Alias, err)
-		}
-		if dynamicPublisher(p.Manifest, s) {
-			key := "ns-" + s.Alias
-			if _, ok := p.Manifest.Services[key]; ok {
-				return nil, fmt.Errorf("namespace holder alias conflict: %s", key)
-			}
-			holder := map[string]any{"image": l.Builder, "command": []string{"sleep", "infinity"}}
-			if ports, ok := b["ports"]; ok {
-				holder["ports"] = ports
-				delete(b, "ports")
-			}
-			netAliases := map[string]any{"aliases": []string{s.Alias}}
-			networks := map[string]any{"default": netAliases}
-			if ext := p.Manifest.Network.External; ext != r.Network {
-				doc.Networks["edge"] = map[string]any{"name": ext, "external": true}
-				networks["edge"] = netAliases
-			}
-			holder["networks"] = networks
-			doc.Services[key] = holder
-			b["network_mode"] = "service:" + key
-		}
-		doc.Services[s.Alias] = b
 	}
 	return doc, nil
 }
 
+func (r *runtimeState) renderService(doc *composeFile, m Manifest, s ServicePlan, l imageLock) error {
+	if _, ok := doc.Services[s.Alias]; ok {
+		return fmt.Errorf("reserved service alias %s", s.Alias)
+	}
+	b, err := renderBusiness(r.root, r.dir, r.Owner, l, s, m.Services)
+	if err != nil {
+		return fmt.Errorf("%s build: %w", s.Alias, err)
+	}
+	if dynamicPublisher(m, s) {
+		key := "ns-" + s.Alias
+		if _, ok := m.Services[key]; ok {
+			return fmt.Errorf("namespace holder alias conflict: %s", key)
+		}
+		holder := map[string]any{"image": l.Builder, "command": []string{"sleep", "infinity"}}
+		if ports, ok := b["ports"]; ok {
+			holder["ports"] = ports
+			delete(b, "ports")
+		}
+		netAliases := map[string]any{"aliases": []string{s.Alias}}
+		networks := map[string]any{"default": netAliases}
+		if ext := m.Network.External; ext != r.Network {
+			doc.Networks["edge"] = map[string]any{"name": ext, "external": true}
+			networks["edge"] = netAliases
+		}
+		holder["networks"] = networks
+		doc.Services[key] = holder
+		b["network_mode"] = "service:" + key
+	}
+	doc.Services[s.Alias] = b
+	return nil
+}
+
+func (r *runtimeState) composePath() string {
+	if r.composeOverride != "" {
+		return r.composeOverride
+	}
+	return filepath.Join(r.dir, "compose.yaml")
+}
+
 func (r *runtimeState) compose(ctx context.Context, args ...string) (string, error) {
-	cmd := []string{"compose", "--env-file", os.DevNull, "--project-directory", r.dir, "--project-name", r.Project, "--file", filepath.Join(r.dir, "compose.yaml")}
+	cmd := []string{"compose", "--env-file", os.DevNull, "--project-directory", r.dir, "--project-name", r.Project, "--file", r.composePath()}
+	if r.composeOverride != "" {
+		// A scoped Compose project shares its name with the running stack.
+		return dockerEnv(ctx, []string{"COMPOSE_REMOVE_ORPHANS=false", "COMPOSE_IGNORE_ORPHANS=true"}, append(cmd, args...)...)
+	}
 	return docker(ctx, append(cmd, args...)...)
 }
 
@@ -244,11 +263,25 @@ func (r *runtimeState) writeCompose(doc *composeFile) error {
 		}
 	}
 	escape(&node, false)
-	b, err := yaml.Marshal(&node)
+	var document any = &node
+	if doc.previous != nil {
+		var changes composeSnapshot
+		if err := node.Decode(&changes); err != nil {
+			return err
+		}
+		for name, service := range changes.Services {
+			if _, ok := doc.previous.Services[name]; !ok {
+				return fmt.Errorf("service %s missing from applied Compose file", name)
+			}
+			doc.previous.Services[name] = service
+		}
+		document = doc.previous
+	}
+	b, err := yaml.Marshal(document)
 	if err != nil {
 		return err
 	}
-	return saveFile(filepath.Join(r.dir, "compose.yaml"), b)
+	return saveFile(r.composePath(), b)
 }
 
 func objectDigest(v any) string {

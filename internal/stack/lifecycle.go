@@ -49,7 +49,7 @@ type runtimeState struct {
 	Applied                                []string
 	Services                               []serviceObservation
 	Managed                                map[string]Backend
-	root, dir, history                     string
+	root, dir, history, composeOverride    string
 }
 type actualResource struct {
 	ID     string
@@ -507,24 +507,7 @@ func (r *runtimeState) apply(ctx context.Context, bootstrap bool) error {
 	r.ObservedManifest = m
 	for i := range p.Services {
 		s := &p.Services[i]
-		nsID := ""
-		if dynamicPublisher(m, *s) {
-			nsID, err = r.admitPublisher(ctx, doc, p, s, l)
-			if err != nil {
-				return err
-			}
-		}
-		if _, err = r.start(ctx, doc, s.Alias); err != nil {
-			return err
-		}
-		id := r.Resources[r.Project+"-"+s.Alias][0].ID
-		if err = waitListening(ctx, l.Builder, id, observations(Plan{Manifest: m, Services: []ServicePlan{*s}})[0]); err != nil {
-			return err
-		}
-		if err = waitStackPublisher(ctx, r.root, p, *s, r.Network, l.Builder, nsID); err != nil {
-			return err
-		}
-		if err = r.captureRegistrations(ctx, m, observations(Plan{Manifest: m, Services: []ServicePlan{*s}})[0], id); err != nil {
+		if err := r.startBusiness(ctx, doc, p, s, l); err != nil {
 			return err
 		}
 	}
@@ -553,6 +536,30 @@ func (r *runtimeState) apply(ctx context.Context, bootstrap bool) error {
 	r.Managed = managed
 	r.Services = observations(p)
 	return r.save("applied")
+}
+
+// startBusiness uses the same listener and registration checks for deployment and local reloads.
+func (r *runtimeState) startBusiness(ctx context.Context, doc *composeFile, p Plan, s *ServicePlan, l imageLock) error {
+	var err error
+	nsID := ""
+	if dynamicPublisher(p.Manifest, *s) {
+		nsID, err = r.admitPublisher(ctx, doc, p, s, l)
+		if err != nil {
+			return err
+		}
+	}
+	if _, err = r.start(ctx, doc, s.Alias); err != nil {
+		return err
+	}
+	id := r.Resources[r.Project+"-"+s.Alias][0].ID
+	obs := observations(Plan{Manifest: p.Manifest, Services: []ServicePlan{*s}})[0]
+	if err = waitListening(ctx, l.Builder, id, obs); err != nil {
+		return err
+	}
+	if err = waitStackPublisher(ctx, r.root, p, *s, r.Network, l.Builder, nsID); err != nil {
+		return err
+	}
+	return r.captureRegistrations(ctx, p.Manifest, obs, id)
 }
 
 func (r *runtimeState) admitPublisher(ctx context.Context, doc *composeFile, p Plan, s *ServicePlan, l imageLock) (string, error) {

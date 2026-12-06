@@ -1,0 +1,169 @@
+package stack
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"reflect"
+	"slices"
+	"time"
+
+	"gopkg.in/yaml.v3"
+
+	"github.com/goairix/cli/internal/locale"
+)
+
+// Keep unrelated Compose entries in their already-escaped form when recording a successful reload.
+type composeSnapshot struct {
+	Services map[string]yaml.Node `yaml:"services"`
+	Other    map[string]yaml.Node `yaml:",inline"`
+}
+
+func (r *runtimeState) devCompose(alias string) (*composeFile, error) {
+	b, err := os.ReadFile(r.composePath())
+	if err != nil {
+		return nil, err
+	}
+	var previous composeSnapshot
+	if err := yaml.Unmarshal(b, &previous); err != nil {
+		return nil, err
+	}
+	if _, ok := previous.Services[alias]; !ok {
+		return nil, fmt.Errorf("service %s missing from applied Compose file", alias)
+	}
+	return &composeFile{
+		Name:     r.Project,
+		previous: &previous,
+		Services: map[string]map[string]any{},
+		Networks: map[string]any{"default": map[string]any{"name": r.Network, "external": true}},
+	}, nil
+}
+
+// Dev applies the selected working tree once. Only an explicit invocation starts a build.
+func Dev(ctx context.Context, root, alias string, lang locale.Language, out io.Writer) error {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Minute)
+	defer cancel()
+	err := withRuntime(ctx, root, func(r *runtimeState) error {
+		return r.reloadDev(ctx, alias, lang, out)
+	})
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintf(out, lang.Text("Applied service %s\n", "已应用服务 %s\n"), alias)
+	return err
+}
+
+func (r *runtimeState) reloadDev(ctx context.Context, alias string, lang locale.Language, out io.Writer) (retErr error) {
+	m, err := Load(r.root)
+	if err != nil {
+		return err
+	}
+	binding, ok := m.Services[alias]
+	if !ok {
+		return locale.Errorf("unknown stack service %q", "stack 中没有服务 %q", alias)
+	}
+	i := slices.IndexFunc(r.Services, func(o serviceObservation) bool { return o.Alias == alias })
+	if i < 0 || (r.Stage != "applied" && r.Stage != "dev "+alias) || !reflect.DeepEqual(m, r.AppliedManifest) {
+		return locale.Errorf("apply the stack manifest with stack up before running stack dev %s", "请先用 stack up 部署当前清单，再运行 stack dev %s", alias)
+	}
+	s, err := resolveService(r.root, alias, binding, m)
+	if err != nil {
+		return err
+	}
+	var lock imageLock
+	if exists, err := readPlanLock(r.root, &lock); err != nil {
+		return err
+	} else if !exists {
+		return locale.Errorf("missing image lock; run stack up first", "缺少镜像锁文件，请先运行 stack up")
+	}
+	doc, err := r.devCompose(alias)
+	if err != nil {
+		return err
+	}
+	if err := checkDevTopology(doc.previous.Services[alias], m, s, r.Services[i]); err != nil {
+		return err
+	}
+	// Build with just this service's Compose inputs, including its own namespace holder when required.
+	previous := doc.previous
+	doc.previous = nil
+	if err := r.renderService(doc, m, s, lock); err != nil {
+		return err
+	}
+	if err := r.checkDevNetworks(ctx, doc); err != nil {
+		return err
+	}
+	for name, body := range doc.Services {
+		body["container_name"] = r.Project + "-" + name
+	}
+	file, err := os.CreateTemp(r.dir, "compose-dev-*.yaml")
+	if err != nil {
+		return err
+	}
+	r.composeOverride = file.Name()
+	defer func() { _ = os.Remove(file.Name()) }()
+	if err := file.Close(); err != nil {
+		return err
+	}
+	if err := r.writeCompose(doc); err != nil {
+		return err
+	}
+	if _, err := fmt.Fprintf(out, lang.Text("Building %s…\n", "正在构建 %s…\n"), alias); err != nil {
+		return err
+	}
+	if _, err := r.compose(ctx, "build", alias); err != nil {
+		return err
+	}
+	p := Plan{Manifest: m, Services: []ServicePlan{s}}
+	// Keep a failed activation retryable, including failures while recording its Compose file.
+	defer func() {
+		if retErr != nil {
+			retErr = errors.Join(retErr, r.save("dev "+alias))
+		}
+	}()
+	if err := r.startBusiness(ctx, doc, p, &s, lock); err != nil {
+		return err
+	}
+	r.composeOverride = ""
+	doc.previous = previous
+	for name, body := range doc.Services {
+		key := r.Project + "-" + name
+		record := r.Resources[key][0]
+		r.AppliedResources[key] = record
+		body["labels"] = resourceLabels(r.Owner, record)
+	}
+	if err := r.writeCompose(doc); err != nil {
+		return err
+	}
+	r.Services[i] = observations(Plan{Manifest: m, Services: []ServicePlan{s}})[0]
+	return r.save("applied")
+}
+
+// Confirm Compose will attach the service to the networks recorded by the last deployment.
+func (r *runtimeState) checkDevNetworks(ctx context.Context, doc *composeFile) error {
+	for _, key := range keys(doc.Networks) {
+		name := doc.Networks[key].(map[string]any)["name"].(string)
+		actual, err := inspectResource(ctx, "network", name)
+		if err != nil {
+			return err
+		}
+		if actual.ID == "" || actual.ID != r.Networks[key] {
+			return locale.Errorf("Docker network %s changed; run stack up", "Docker 网络 %s 已变更，请运行 stack up", name)
+		}
+	}
+	return nil
+}
+
+func checkDevTopology(node yaml.Node, m Manifest, s ServicePlan, previous serviceObservation) error {
+	var body struct{ Environment map[string]string }
+	if err := node.Decode(&body); err != nil {
+		return err
+	}
+	// Routes and upstreams derived from these fields belong to the deployed gateway.
+	if body.Environment["APP_NAME"] != s.Name || (m.Gateway != nil && m.Gateway.Mode == "managed" && m.Gateway.Discovery == "static" &&
+		s.Binding.HTTP != nil && s.Binding.HTTP.Route != nil && previous.HTTP != s.HTTPPort) {
+		return locale.Errorf("service identity or static gateway upstream changed; use stack up", "服务标识或静态网关上游发生变化，请运行 stack up")
+	}
+	return nil
+}
