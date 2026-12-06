@@ -2,6 +2,8 @@ package contracts
 
 // Serializer 序列化处理器接口
 type Serializer[T any] interface {
+	// Format identifies the wire format shared by compatible readers and writers.
+	Format() string
 	Encode(v T) ([]byte, error)
 	Decode(b []byte) (T, error)
 }

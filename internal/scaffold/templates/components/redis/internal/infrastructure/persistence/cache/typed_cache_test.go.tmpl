@@ -12,6 +12,7 @@ import (
 	"github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/require"
 
+	"{{.Module}}/internal/infrastructure/config"
 	"{{.Module}}/internal/infrastructure/persistence/cache/contracts"
 	"{{.Module}}/internal/infrastructure/persistence/cache/driver"
 )
@@ -129,4 +130,52 @@ func TestTagLookupUsesRequestContext(t *testing.T) {
 	require.Same(t, ctx, <-store.tagContext)
 	cancel()
 	require.ErrorIs(t, <-result, context.Canceled)
+}
+
+func TestRollingSerializerChange(t *testing.T) {
+	ctx := t.Context()
+	store := driver.NewMemoryCache()
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+	previous := config.Current()
+	t.Cleanup(func() { config.Publish(previous) })
+
+	config.Publish(&config.Config{Cache: config.Cache{Serializer: "json"}})
+	older := NewTypedCache[string]("hello", store)
+	require.NoError(t, older.Set(ctx, "greeting", "json instance", time.Minute))
+	config.Publish(&config.Config{Cache: config.Cache{Serializer: "msgpack"}})
+	newer := NewTypedCache[string]("hello", store)
+	got, err := newer.GetOrLoad(ctx, "greeting", time.Minute, func(context.Context) (string, error) {
+		return "msgpack instance", nil
+	})
+	require.NoError(t, err)
+	require.Equal(t, "msgpack instance", got)
+	for cache, want := range map[*TypedCache[string]]string{older: "json instance", newer: "msgpack instance"} {
+		got, hit, err := cache.Get(ctx, "greeting")
+		require.NoError(t, err)
+		require.True(t, hit)
+		require.Equal(t, want, got)
+	}
+}
+
+func TestGetOrLoadRepairsUndecodableValue(t *testing.T) {
+	ctx := t.Context()
+	store := driver.NewMemoryCache()
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+	cache := NewTypedCache[string]("hello", store)
+	key, err := cache.buildKey(ctx, "greeting", nil)
+	require.NoError(t, err)
+	require.NoError(t, store.Set(ctx, key, []byte{0xc1}, time.Minute))
+	_, hit, err := cache.Get(ctx, "greeting")
+	require.Error(t, err)
+	require.False(t, hit)
+
+	got, err := cache.GetOrLoad(ctx, "greeting", time.Minute, func(context.Context) (string, error) {
+		return "from source", nil
+	})
+	require.NoError(t, err)
+	require.Equal(t, "from source", got)
+	got, hit, err = cache.Get(ctx, "greeting")
+	require.NoError(t, err)
+	require.True(t, hit)
+	require.Equal(t, "from source", got)
 }

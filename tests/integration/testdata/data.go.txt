@@ -106,7 +106,7 @@ func TestRealAdapters(t *testing.T) {
 	req, err := resolveComponents(cfg)
 	require.NoError(t, err)
 	store := provideGreetingCache(cfg, req, clients, owner)
-	key := cfg.Redis.Cache.KeyPrefix + ":ns:hello|k:greeting"
+	key := cfg.Redis.Cache.KeyPrefix + ":ns:hello|fmt:msgpack|k:greeting"
 	for _, source := range []transactions.TransactionManager{nil, tx} {
 		repo := cache.NewCachedHelloRepository(source, store)
 		if err = clients.cache.Del(t.Context(), key).Err(); err != nil {
@@ -174,7 +174,7 @@ func TestRealAdapters(t *testing.T) {
 	if v, e := memoryRepo.Greeting(t.Context()); e != nil || v != "Hello, {name}!" {
 		t.Fatalf("memory greeting read from Redis: %q, %v", v, e)
 	}
-	raw, err := memoryCache.Get(t.Context(), "ns:hello|k:greeting")
+	raw, err := memoryCache.Get(t.Context(), "ns:hello|fmt:msgpack|k:greeting")
 	require.NoError(t, err)
 	var pattern string
 	require.NoError(t, msgpack.Unmarshal(raw, &pattern))

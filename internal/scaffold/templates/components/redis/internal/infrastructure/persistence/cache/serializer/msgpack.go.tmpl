@@ -12,6 +12,8 @@ func NewMsgpackSerializer[T any]() contracts.Serializer[T] {
 	return &msgpackSerializer[T]{}
 }
 
+func (msgpackSerializer[T]) Format() string { return "msgpack" }
+
 func (c msgpackSerializer[T]) Encode(v T) ([]byte, error) {
 	return msgpack.Marshal(v)
 }

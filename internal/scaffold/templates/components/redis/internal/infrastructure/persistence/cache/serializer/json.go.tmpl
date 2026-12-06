@@ -12,6 +12,8 @@ func NewJSONSerializer[T any]() contracts.Serializer[T] {
 	return &jsonSerializer[T]{}
 }
 
+func (jsonSerializer[T]) Format() string { return "json" }
+
 func (c jsonSerializer[T]) Encode(v T) ([]byte, error) {
 	return sonic.Marshal(v)
 }

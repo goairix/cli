@@ -68,7 +68,7 @@ func (c *TypedCache[T]) buildKey(ctx context.Context, base string, tags []string
 	// 标签顺序不影响缓存键，也不修改调用者传入的切片。
 	tags = slices.Clone(tags)
 	slices.Sort(tags)
-	parts := []string{fmt.Sprintf("ns:%s", c.ns), fmt.Sprintf("k:%s", base)}
+	parts := []string{"ns:" + c.ns, "fmt:" + c.serializer.Format(), "k:" + base}
 	for _, tag := range tags {
 		version, err := c.cache.TagVersion(ctx, c.versionKey(tag), newTagVersion(), tagVersionTTL)
 		if err != nil {
@@ -86,6 +86,10 @@ func (c *TypedCache[T]) Get(ctx context.Context, base string, tags ...string) (T
 		var zero T
 		return zero, false, err
 	}
+	return c.get(ctx, key)
+}
+
+func (c *TypedCache[T]) get(ctx context.Context, key string) (T, bool, error) {
 	b, err := c.cache.Get(ctx, key)
 	if err != nil || len(b) == 0 {
 		var zero T
@@ -168,15 +172,15 @@ func (c *TypedCache[T]) GetOrLoad(
 	}
 
 	// 先读缓存
-	if raw, readErr := c.cache.Get(ctx, key); readErr == nil && len(raw) > 0 {
-		return c.serializer.Decode(raw)
+	if v, hit, _ := c.get(ctx, key); hit {
+		return v, nil
 	}
 
 	// singleflight 防击穿
 	val, err := c.sf.Do(ctx, key, func() (T, error) {
 		// 双检：避免并发间隙重复加载
-		if raw, e := c.cache.Get(ctx, key); e == nil && len(raw) > 0 {
-			return c.serializer.Decode(raw)
+		if v, hit, _ := c.get(ctx, key); hit {
+			return v, nil
 		}
 
 		// 真正加载

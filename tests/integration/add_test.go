@@ -142,7 +142,7 @@ func TestAddOnEditedProject(t *testing.T) {
 		_ = l.Close()
 		start(t, "SERVER_HTTP_PORT="+strconv.Itoa(servicePort), "REDIS_ENABLED=true", "CACHE_REDIS_HOST="+host, "CACHE_REDIS_PORT="+redisPort, "CACHE_REDIS_DB=1")
 		fetchAddedRoute(t, endpoint, "Hello, Goairix!")
-		key := "edited:ns:hello|k:greeting"
+		key := "edited:ns:hello|fmt:json|k:greeting"
 		if pat := runAt(t, root, "docker", "exec", id, "redis-cli", "-n", "1", "get", key); !strings.Contains(pat, "{name}") {
 			t.Fatalf("missing cached greeting %q", pat)
 		}
