@@ -17,10 +17,7 @@ type helloHandler struct{ application *handler.GreetedHandler }
 // NewHelloRecorder 为应用处理器提供记录问候事件的回调。
 func NewHelloRecorder(log *zap.Logger) func(context.Context, helloEvent.Greeted) {
 	return func(ctx context.Context, e helloEvent.Greeted) {
-		fields := append(logger.TraceFields(ctx),
-			zap.String("request_id", e.RequestID),
-			zap.String("served_by", e.ServedBy),
-		)
+		fields := append(logger.TraceFields(ctx), zap.String("served_by", e.ServedBy))
 		log.Info("hello event consumed", fields...)
 	}
 }

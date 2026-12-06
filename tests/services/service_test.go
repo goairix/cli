@@ -2,6 +2,7 @@ package services_test
 
 import (
 	"bytes"
+	"encoding/hex"
 	"encoding/json"
 	"io"
 	"net"
@@ -84,9 +85,15 @@ func TestNewHTTP(t *testing.T) {
 		var body struct {
 			Code    *int   `json:"code"`
 			Message string `json:"message"`
+			TraceID string `json:"trace_id"`
 		}
 		err = json.NewDecoder(resp.Body).Decode(&body)
 		_ = resp.Body.Close()
+		headerID := resp.Header.Get("X-Trace-Id")
+		id, idErr := hex.DecodeString(body.TraceID)
+		if idErr != nil || len(id) != 16 || [16]byte(id) == [16]byte{} || headerID != body.TraceID {
+			t.Errorf("%s: trace_id=%q, X-Trace-Id=%q", tc.path, body.TraceID, headerID)
+		}
 		if err != nil || resp.StatusCode != http.StatusOK || body.Code == nil || *body.Code != tc.code || (tc.message != "" && body.Message != tc.message) {
 			t.Errorf("%s: expected HTTP 200 and business code %d, got HTTP %d, body %+v: %v", tc.path, tc.code, resp.StatusCode, body, err)
 		}

@@ -164,10 +164,10 @@ func TestConsumeHelloJSON(t *testing.T) {
 		payload string
 		valid   bool
 	}{
-		{"raw", `{"request_id":"r1","served_by":"greeter"}`, true},
-		{"wrapped", `{"type":"hello.greeted.v1","data":{"request_id":"r1","served_by":"greeter"}}`, true},
-		{"incomplete", `{"request_id":"r1"}`, false},
-		{"bad json", `{"request_id":`, false},
+		{"raw", `{"served_by":"greeter"}`, true},
+		{"wrapped", `{"type":"hello.greeted.v1","data":{"served_by":"greeter"}}`, true},
+		{"incomplete", `{}`, false},
+		{"bad json", `{"served_by":`, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			msg, err := mqv2.NewMessage("hello.greeted.v1", []byte(tc.payload))
@@ -200,7 +200,7 @@ func TestRawPayloadRequiresHandlerOptIn(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	msg, err := mqv2.NewMessage("hello.greeted.v1", []byte(`{"request_id":"r2","served_by":"greeter"}`))
+	msg, err := mqv2.NewMessage("hello.greeted.v1", []byte(`{"served_by":"greeter"}`))
 	if err != nil {
 		t.Fatal(err)
 	}

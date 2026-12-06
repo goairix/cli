@@ -26,14 +26,16 @@ GOWORK=off go run .
 
 ```sh
 curl 'http://localhost:8080/v1/hello?name=Goairix'
-# {"code":200,"data":{"greeting":"Hello, Goairix!"},"message":"success","trace_id":""}
+# {"code":200,"data":{"greeting":"Hello, Goairix!"},"message":"success","trace_id":"0123456789abcdef0123456789abcdef"}
 ```
+
+每次请求都会生成或接续有效的 `trace_id`。上面的 ID 仅为示例。即使未选择可观测性组件，或运行时关闭 `monitor.enabled`，也可以通过响应中的 ID 查询同次请求的本地日志。
 
 `new` 会初始化 Git 的 `main` 分支并安装提交钩子。运行配置在 `configs/config.yaml`。将 `.goairix.yaml` 随代码提交，它记录组件选择、模板版本、摘要和 app 基线。检出服务后执行 `make init` 可准备开发工具、安装钩子并从示例创建本地 `.env`。将 Go 可执行目录加入 `PATH` 后，`make run` 会重新生成 Wire 装配，随后通过 Fresh 监听源码变化并重启服务。
 
 ## 生成项目的结构
 
-当前模板以 `goairix/app@6392c87` 为基线。业务目录只包含 `hello`，从接口层调用应用用例、领域服务和仓储。Wire 在 `internal/di/wire.go` 中通过一个 `initApp` 装配整个服务。所选组件的启停由生成项目的配置控制。
+当前模板以 `goairix/app@5893996` 为基线。业务目录只包含 `hello`，从接口层调用应用用例、领域服务和仓储。Wire 在 `internal/di/wire.go` 中通过一个 `initApp` 装配整个服务。所选组件的启停由生成项目的配置控制。
 
 | 路径 | 在项目中的职责 |
 | --- | --- |

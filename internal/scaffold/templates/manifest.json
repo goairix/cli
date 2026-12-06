@@ -1,7 +1,7 @@
 {
   "format": 3,
   "version": "v0.3.0",
-  "app_commit": "6392c87ea7f21f549281fc4df0ea7591ed67b642",
+  "app_commit": "5893996e1a64852f45ae20b6871c43b9f356f449",
   "catalog": {
     "components": {
       "config-center": {
@@ -38,7 +38,9 @@
         "since": "v0.1.0",
         "modules": {
           "github.com/goairix/rpc": "v0.3.4",
-          "google.golang.org/grpc": "v1.84.0"
+          "google.golang.org/grpc": "v1.84.0",
+          "go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc": "v0.70.0",
+          "go.opentelemetry.io/otel/metric": "v1.47.0"
         }
       },
       "grpc-server": {
@@ -46,7 +48,9 @@
         "modules": {
           "google.golang.org/grpc": "v1.84.0",
           "google.golang.org/protobuf": "v1.36.12",
-          "github.com/goairix/rpc": "v0.3.4"
+          "github.com/goairix/rpc": "v0.3.4",
+          "go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc": "v0.70.0",
+          "go.opentelemetry.io/otel/metric": "v1.47.0"
         }
       },
       "http": {
@@ -65,16 +69,16 @@
           "github.com/rabbitmq/amqp091-go": "v1.17.0",
           "github.com/goairix/mq/v2": "v2.0.0",
           "github.com/goairix/mq/adapters/memory/v2": "v2.0.0",
-          "github.com/goairix/mq/adapters/rabbitmq/v2": "v2.1.0"
+          "github.com/goairix/mq/adapters/rabbitmq/v2": "v2.1.0",
+          "github.com/goairix/mq/observability/otel/v2": "v2.0.0",
+          "go.opentelemetry.io/otel/metric": "v1.47.0"
         }
       },
       "observability": {
         "since": "v0.1.0",
         "modules": {
           "github.com/goairix/observability": "v0.1.2",
-          "go.opentelemetry.io/otel": "v1.47.0",
           "go.opentelemetry.io/otel/log": "v1.47.0",
-          "go.opentelemetry.io/otel/trace": "v1.47.0",
           "go.opentelemetry.io/otel/metric": "v1.47.0",
           "go.opentelemetry.io/otel/log/logtest": "v0.23.0"
         }
@@ -158,33 +162,6 @@
       ],
       "modules": {
         "go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp": "v0.70.0"
-      }
-    },
-    {
-      "requires": [
-        "grpc-client",
-        "observability"
-      ],
-      "modules": {
-        "go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc": "v0.70.0"
-      }
-    },
-    {
-      "requires": [
-        "observability",
-        "grpc-server"
-      ],
-      "modules": {
-        "go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc": "v0.70.0"
-      }
-    },
-    {
-      "requires": [
-        "mq",
-        "observability"
-      ],
-      "modules": {
-        "github.com/goairix/mq/observability/otel/v2": "v2.0.0"
       }
     },
     {
@@ -600,6 +577,12 @@
     {
       "source": "base/internal/infrastructure/pkg/logger/zap.go.tmpl",
       "target": "internal/infrastructure/pkg/logger/zap.go",
+      "component": "base",
+      "mode": 420
+    },
+    {
+      "source": "base/internal/infrastructure/pkg/telemetry/trace/tracer.go.tmpl",
+      "target": "internal/infrastructure/pkg/telemetry/trace/tracer.go",
       "component": "base",
       "mode": 420
     },
@@ -1284,12 +1267,6 @@
     {
       "source": "components/observability/internal/infrastructure/pkg/telemetry/trace/error.go.tmpl",
       "target": "internal/infrastructure/pkg/telemetry/trace/error.go",
-      "component": "observability",
-      "mode": 420
-    },
-    {
-      "source": "components/observability/internal/infrastructure/pkg/telemetry/trace/tracer.go.tmpl",
-      "target": "internal/infrastructure/pkg/telemetry/trace/tracer.go",
       "component": "observability",
       "mode": 420
     },

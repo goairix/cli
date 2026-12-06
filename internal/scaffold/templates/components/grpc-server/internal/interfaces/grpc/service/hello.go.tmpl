@@ -68,10 +68,7 @@ func (h *HelloService) Metadata(context.Context, *commonv1.MetadataRequest) (*co
 }
 
 func (h *HelloService) SayHello(ctx context.Context, req *v1.SayHelloRequest) (*v1.SayHelloResponse, error) {
-	out, err := h.hello.SayHello(ctx, &command.SayHelloCommand{
-		Name:      req.GetName(),
-		RequestID: req.GetRequestId(),
-	})
+	out, err := h.hello.SayHello(ctx, &command.SayHelloCommand{Name: req.GetName()})
 	if errors.Is(err, domainErrors.ErrInvalidName) {
 		return nil, status.Error(codes.InvalidArgument, err.Error())
 	}
@@ -79,11 +76,10 @@ func (h *HelloService) SayHello(ctx context.Context, req *v1.SayHelloRequest) (*
 		h.log.Error("hello failed", append(logger.TraceFields(ctx), zap.Error(err))...)
 		return nil, status.Error(codes.Internal, "hello failed")
 	}
-	fields := append(logger.TraceFields(ctx), zap.String("served_by", h.instance), zap.String("request_id", out.RequestID))
+	fields := append(logger.TraceFields(ctx), zap.String("served_by", h.instance))
 	h.log.Info("hello served", fields...)
 	return &v1.SayHelloResponse{
-		Greeting:  out.Greeting,
-		RequestId: out.RequestID,
-		ServedBy:  h.instance,
+		Greeting: out.Greeting,
+		ServedBy: h.instance,
 	}, nil
 }

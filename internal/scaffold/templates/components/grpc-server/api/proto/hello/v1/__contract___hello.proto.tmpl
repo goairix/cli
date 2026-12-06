@@ -13,12 +13,16 @@ service HelloService {
 }
 
 message SayHelloRequest {
+  reserved 2;
+  reserved "request_id";
+
   string name = 1;
-  string request_id = 2;
 }
 
 message SayHelloResponse {
+  reserved 3;
+  reserved "request_id";
+
   string greeting = 1;
   string served_by = 2;
-  string request_id = 3;
 }

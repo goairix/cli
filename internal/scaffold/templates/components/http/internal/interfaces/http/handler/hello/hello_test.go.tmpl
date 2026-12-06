@@ -14,17 +14,18 @@ import (
 {{- if .Has "observability"}}
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 {{- end}}
+	"go.opentelemetry.io/otel/trace"
 	"go.uber.org/zap"
 	"go.uber.org/zap/zaptest/observer"
 
 	"{{.Module}}/internal/application/hello/dto/command"
 	"{{.Module}}/internal/application/hello/dto/response"
 	domainErrors "{{.Module}}/internal/domain/hello/errors"
+	apptrace "{{.Module}}/internal/infrastructure/pkg/telemetry/trace"
 	"{{.Module}}/internal/interfaces/http/dto/response/api"
+	httpHello "{{.Module}}/internal/interfaces/http/dto/response/hello"
 	"{{.Module}}/internal/interfaces/http/handler/hello"
-{{- if .Has "observability"}}
 	"{{.Module}}/internal/interfaces/http/middleware"
-{{- end}}
 )
 
 type helloService struct{ err error }
@@ -37,6 +38,8 @@ func TestSayHelloResponseAndLog(t *testing.T) {
 {{- if .Has "observability"}}
 	tracer := sdktrace.NewTracerProvider()
 	t.Cleanup(func() { require.NoError(t, tracer.Shutdown(context.Background())) })
+{{- else}}
+	tracer := apptrace.PropagationProvider()
 {{- end}}
 	for _, tc := range []struct {
 		name string
@@ -71,16 +74,10 @@ func TestSayHelloResponseAndLog(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			core, logs := observer.New(zap.DebugLevel)
 			engine := gin.New()
-{{- if .Has "observability"}}
 			handler := middleware.TraceHandler(engine, tracer, "hello")
 			const traceID = "0123456789abcdef0123456789abcdef"
-{{- else}}
-			handler := engine
-			const traceID = ""
-{{- end}}
 			engine.GET("/hello", hello.NewHandler(helloService{err: tc.err}, zap.New(core)).SayHello)
 			req := httptest.NewRequest(http.MethodGet, "/hello?name=Ada", nil)
-			req.Header.Set("X-Request-ID", "business-id")
 			req.Header.Set("traceparent", "00-0123456789abcdef0123456789abcdef-1122334455667788-01")
 			rec := httptest.NewRecorder()
 			handler.ServeHTTP(rec, req)
@@ -95,11 +92,20 @@ func TestSayHelloResponseAndLog(t *testing.T) {
 				"trace_id": traceID,
 			}, body)
 			require.Equal(t, 1, logs.Len())
-{{- if .Has "observability"}}
 			require.Equal(t, traceID, logs.All()[0].ContextMap()["trace_id"])
-{{- else}}
-			require.NotContains(t, logs.All()[0].ContextMap(), "trace_id")
-{{- end}}
 		})
 	}
+}
+
+func TestSayHelloStartsTrace(t *testing.T) {
+	engine := gin.New()
+	handler := middleware.TraceHandler(engine, apptrace.PropagationProvider(), "hello")
+	engine.GET("/hello", hello.NewHandler(helloService{}, zap.NewNop()).SayHello)
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/hello?name=Ada", nil))
+	require.Equal(t, http.StatusOK, rec.Code)
+	var envelope api.Response[httpHello.HelloResponse]
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &envelope))
+	_, err := trace.TraceIDFromHex(envelope.TraceID)
+	require.NoError(t, err)
 }

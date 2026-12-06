@@ -6,6 +6,8 @@ import (
 {{/* Third-party imports. */}}
 {{- if .Has "observability"}}
 	"github.com/goairix/observability/otelzap"
+{{- else}}
+	"go.opentelemetry.io/otel/trace"
 {{- end}}
 	"go.uber.org/zap"
 	"go.uber.org/zap/zapcore"
@@ -51,7 +53,7 @@ func InitLogger(cfg *config.Config) (func() error, error) {
 	return closeLog, nil
 }
 
-func (l *logger) log({{if .Has "observability"}}ctx context.Context, {{end}}level zapcore.Level, message string, fields ...Field) {
+func (l *logger) log(ctx context.Context, level zapcore.Level, message string, fields ...Field) {
 	// logger 未初始化时降级到标准库日志
 	if l == nil {
 		if level == zapcore.FatalLevel {
@@ -74,13 +76,20 @@ func (l *logger) log({{if .Has "observability"}}ctx context.Context, {{end}}leve
 		}
 	}
 
-	{{if .Has "observability"}}zapFields = otelzap.AppendTraceFields(ctx, zapFields, l.exportLogs){{end}}
+	{{if .Has "observability"}}zapFields = otelzap.AppendTraceFields(ctx, zapFields, l.exportLogs){{else}}zapFields = append(zapFields, TraceFields(ctx)...){{end}}
 	check.Write(zapFields...)
 }
 
 // TraceFields associates a Zap entry with the active span on both outputs.
 func TraceFields(ctx context.Context) []zap.Field {
-	{{if .Has "observability"}}return otelzap.AppendTraceFields(ctx, nil, _logger != nil && _logger.exportLogs){{else}}return nil{{end}}
+	{{if .Has "observability"}}return otelzap.AppendTraceFields(ctx, nil, _logger != nil && _logger.exportLogs){{else}}sc := trace.SpanContextFromContext(ctx)
+	if !sc.IsValid() {
+		return nil
+	}
+	return []zap.Field{
+		zap.String("trace_id", sc.TraceID().String()),
+		zap.String("span_id", sc.SpanID().String()),
+	}{{end}}
 }
 
 // fieldsToArgs 将 Field 切片转为适合标准库日志输出的参数
@@ -93,27 +102,27 @@ func fieldsToArgs(fields []Field) []any {
 }
 
 func Debug(ctx context.Context, message string, fields ...Field) {
-	_logger.log({{if .Has "observability"}}ctx, {{end}}zapcore.DebugLevel, message, fields...)
+	_logger.log(ctx, zapcore.DebugLevel, message, fields...)
 }
 
 func Info(ctx context.Context, message string, fields ...Field) {
-	_logger.log({{if .Has "observability"}}ctx, {{end}}zapcore.InfoLevel, message, fields...)
+	_logger.log(ctx, zapcore.InfoLevel, message, fields...)
 }
 
 func Warn(ctx context.Context, message string, fields ...Field) {
-	_logger.log({{if .Has "observability"}}ctx, {{end}}zapcore.WarnLevel, message, fields...)
+	_logger.log(ctx, zapcore.WarnLevel, message, fields...)
 }
 
 func Error(ctx context.Context, message string, fields ...Field) {
-	_logger.log({{if .Has "observability"}}ctx, {{end}}zapcore.ErrorLevel, message, fields...)
+	_logger.log(ctx, zapcore.ErrorLevel, message, fields...)
 }
 
 func Fatal(ctx context.Context, message string, fields ...Field) {
-	_logger.log({{if .Has "observability"}}ctx, {{end}}zapcore.FatalLevel, message, fields...)
+	_logger.log(ctx, zapcore.FatalLevel, message, fields...)
 }
 
 func Panic(ctx context.Context, message string, fields ...Field) {
-	_logger.log({{if .Has "observability"}}ctx, {{end}}zapcore.PanicLevel, message, fields...)
+	_logger.log(ctx, zapcore.PanicLevel, message, fields...)
 }
 
 func WithOptions(opts ...zap.Option) *zap.Logger {

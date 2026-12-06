@@ -22,9 +22,9 @@ func TestSayHelloUsesCurrentLimitAndGreeting(t *testing.T) {
 	limit := 2
 	repo := &greetings{}
 	svc := service.NewHelloApplicationService(domain.NewHelloDomainService(repo), func() int { return limit })
-	cmd := &command.SayHelloCommand{Name: "  你好 ", RequestID: "one"}
+	cmd := &command.SayHelloCommand{Name: "  你好 "}
 	result, err := svc.SayHello(t.Context(), cmd)
-	if err != nil || result.Greeting != "Welcome, 你好!" || result.RequestID != "one" {
+	if err != nil || result.Greeting != "Welcome, 你好!" {
 		t.Fatalf("SayHello returned %+v, %v", result, err)
 	}
 	limit = 1

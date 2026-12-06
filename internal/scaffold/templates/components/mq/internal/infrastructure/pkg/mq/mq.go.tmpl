@@ -13,12 +13,12 @@ import (
 {{- if .Has "redis"}}
 	redisadapter "github.com/goairix/mq/adapters/redis/v2"
 {{- end}}
-{{- if .Has "observability"}}
 	otelmq "github.com/goairix/mq/observability/otel/v2"
-{{- end}}
 	mqv2 "github.com/goairix/mq/v2"
+	"go.opentelemetry.io/otel/metric/noop"
 
 	"{{.Module}}/internal/infrastructure/config"
+	"{{.Module}}/internal/infrastructure/pkg/telemetry/trace"
 )
 
 type backend interface {
@@ -34,17 +34,21 @@ type Client struct {
 	closeConnection func() error
 }
 
-func newClient(backend backend, closeConnection func() error{{if .Has "observability"}}, monitorEnabled bool{{end}}) {{if .Has "observability"}}(*Client, error){{else}}*Client{{end}} {
+func newClient(backend backend, closeConnection func() error{{if .Has "observability"}}, monitorEnabled bool{{end}}) (*Client, error) {
 	client := &Client{
 		backend: backend,
-		publisher: backend,
-		subscriber: backend,
 		closeConnection: closeConnection,
 	}
-	{{if .Has "observability"}}if !monitorEnabled {
-		return client, nil
+	options := otelmq.Options{
+		TracerProvider: trace.PropagationProvider(),
+		MeterProvider:  noop.NewMeterProvider(),
 	}
-	instrumentation, err := otelmq.New(otelmq.Options{})
+{{- if .Has "observability"}}
+	if monitorEnabled {
+		options = otelmq.Options{} // Use the providers installed at startup.
+	}
+{{- end}}
+	instrumentation, err := otelmq.New(options)
 	if err != nil {
 		return nil, errors.Join(
 			fmt.Errorf("initialize MQ telemetry: %w", err),
@@ -52,8 +56,8 @@ func newClient(backend backend, closeConnection func() error{{if .Has "observabi
 		)
 	}
 	client.publisher = instrumentation.Publisher(backend)
-	client.subscriber = instrumentation.Subscriber(backend){{end}}
-	return client{{if .Has "observability"}}, nil{{end}}
+	client.subscriber = instrumentation.Subscriber(backend)
+	return client, nil
 }
 
 // Init creates the configured MQ v2 adapter, returning nil when the queue is disabled.
@@ -79,7 +83,7 @@ func Open(ctx context.Context, cfg *config.Config, monitorEnabled bool) (*Client
 		if err != nil {
 			return nil, fmt.Errorf("create memory MQ: %w", err)
 		}
-		return newClient(broker, nil{{if .Has "observability"}}, monitorEnabled{{end}}){{if not (.Has "observability")}}, nil{{end}}
+		return newClient(broker, nil{{if .Has "observability"}}, monitorEnabled{{end}})
 	case "redis":
 {{- if .Has "redis"}}
 		if cfg.Redis.Enabled != nil && !*cfg.Redis.Enabled {
@@ -98,7 +102,7 @@ func Open(ctx context.Context, cfg *config.Config, monitorEnabled bool) (*Client
 		if err != nil {
 			return nil, errors.Join(fmt.Errorf("create Redis MQ adapter: %w", err), broker.Close())
 		}
-		return newClient(adapter, broker.Close{{if .Has "observability"}}, monitorEnabled{{end}}){{if not (.Has "observability")}}, nil{{end}}
+		return newClient(adapter, broker.Close{{if .Has "observability"}}, monitorEnabled{{end}})
 {{- else}}
 		return nil, errors.New("message_queue.driver=redis requires the redis component")
 {{- end}}
@@ -111,7 +115,7 @@ func Open(ctx context.Context, cfg *config.Config, monitorEnabled bool) (*Client
 		if err != nil {
 			return nil, err
 		}
-		return newClient(adapter, nil{{if .Has "observability"}}, monitorEnabled{{end}}){{if not (.Has "observability")}}, nil{{end}}
+		return newClient(adapter, nil{{if .Has "observability"}}, monitorEnabled{{end}})
 	default:
 		return nil, fmt.Errorf("unsupported MQ driver %q", cfg.MessageQueue.Driver)
 	}

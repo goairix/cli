@@ -109,7 +109,7 @@ func main() {
 	conn, err := grpc.NewClient(os.Args[1], grpc.WithTransportCredentials(insecure.NewCredentials()))
 	if err != nil { panic(err) }
 	defer conn.Close()
-	out, err := pb.NewHelloServiceClient(conn).SayHello(ctx, &pb.SayHelloRequest{Name: "Ada", RequestId: "abc"}, grpc.WaitForReady(true))
+	out, err := pb.NewHelloServiceClient(conn).SayHello(ctx, &pb.SayHelloRequest{Name: "Ada"}, grpc.WaitForReady(true))
 	if err != nil { panic(err) }
 	helloMeta, err := pb.NewHelloServiceClient(conn).Metadata(ctx, &common.MetadataRequest{})
 	if err != nil { panic(err) }
@@ -119,7 +119,7 @@ func main() {
 		commonMeta.GetMetadata().GetServiceName() != helloMeta.GetMetadata().GetServiceName() {
 		panic(fmt.Sprintf("unexpected metadata: %v, %v", helloMeta, commonMeta))
 	}
-	fmt.Println(out.GetGreeting(), out.GetRequestId())
+	fmt.Println(out.GetGreeting(), out.GetServedBy())
 }
 `))
 	runAt(t, client, "go", "mod", "tidy")
@@ -140,7 +140,7 @@ func main() {
 	ctx, stop := context.WithCancel(t.Context())
 	cmd := exec.CommandContext(ctx, server)
 	cmd.Dir = root
-	cmd.Env = append(os.Environ(), "SERVER_HTTP_ENABLED=false", "SERVER_GRPC_ENABLED=true", "SERVER_GRPC_PORT="+port)
+	cmd.Env = append(os.Environ(), "INSTANCE_ID=greeter-one", "SERVER_HTTP_ENABLED=false", "SERVER_GRPC_ENABLED=true", "SERVER_GRPC_PORT="+port)
 	var logs bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &logs, &logs
 	if err := cmd.Start(); err != nil {
@@ -154,7 +154,7 @@ func main() {
 			t.Log(logs.String())
 		}
 	})
-	if got := strings.TrimSpace(runAt(t, client, "go", "run", ".", addr)); got != "Hello, Ada! abc" {
+	if got := strings.TrimSpace(runAt(t, client, "go", "run", ".", addr)); got != "Hello, Ada! greeter-one" {
 		t.Fatalf("external caller received %q", got)
 	}
 }

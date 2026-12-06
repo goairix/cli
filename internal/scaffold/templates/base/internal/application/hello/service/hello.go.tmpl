@@ -38,8 +38,5 @@ func (s *helloApplicationService) SayHello(
 	if err != nil {
 		return nil, err
 	}
-	return &response.HelloResponse{
-		Greeting: greeting.Text(),
-		RequestID: cmd.RequestID,
-	}, nil
+	return &response.HelloResponse{Greeting: greeting.Text()}, nil
 }

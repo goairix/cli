@@ -71,10 +71,10 @@ svc := service.NewHelloApplicationService(
 6. 使用结构体字面量初始化多个字段时，左花括号后换行，每个字段独占一行并以逗号结尾，右花括号另起一行。字段值由 `gofmt` 对齐。此规则同样适用于赋值、函数传参和直接返回。
 
 ```go
-return &response.HelloResponse{
-    Greeting:  greeting.Text(),
-    RequestID: cmd.RequestID,
-}, nil
+return &helloApplicationService{
+    domain: domain,
+    limit:  limit,
+}
 ```
 
 ## Go 代码注释

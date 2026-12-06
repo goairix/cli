@@ -26,11 +26,11 @@ go run .
 {{end}}{{if .Has "http"}}
 ### HTTP
 
-问候接口的路径为 `/v1/hello`，已有调用方也可以继续使用 `/hello`。两条路由使用 `internal/interfaces/http/dto/response/api` 的统一响应。{{if .Has "observability"}}启用 `monitor.enabled` 后，可以用响应中的 `trace_id` 查询同次请求的业务日志和链路。下面的 `traceparent` 演示如何延续上游链路。关闭监控时，普通请求的 `trace_id` 为空字符串。{{else}}当前项目未选择可观测性组件，响应保留 `trace_id` 字段，其值为空字符串。{{end}}
+问候接口的路径为 `/v1/hello`，已有调用方也可以继续使用 `/hello`。两条路由的成功和错误响应都包含顶层 `trace_id`，可据此查询同次调用的日志。服务延续有效的上游 W3C `traceparent`，缺少有效上下文时生成新的 trace ID。
 
 ```sh
-curl -sS {{if .Has "observability"}}-H 'traceparent: 00-0123456789abcdef0123456789abcdef-1122334455667788-01' {{end}}'http://127.0.0.1:8080/v1/hello?name=Goairix'
-# {"code":200,"data":{"greeting":"Hello, Goairix!"},"message":"success","trace_id":"{{if .Has "observability"}}0123456789abcdef0123456789abcdef{{end}}"}
+curl -sS -H 'traceparent: 00-0123456789abcdef0123456789abcdef-1122334455667788-01' 'http://127.0.0.1:8080/v1/hello?name=Goairix'
+# {"code":200,"data":{"greeting":"Hello, Goairix!"},"message":"success","trace_id":"0123456789abcdef0123456789abcdef"}
 curl -sS http://127.0.0.1:8080/health
 # {"status":"ok"}
 ```
@@ -43,11 +43,11 @@ curl -sS http://127.0.0.1:8080/health
 
 ```sh
 grpcurl -plaintext -import-path api -proto proto/hello/v1/{{.ProtoFilePrefix}}_hello.proto \
-  -d '{"name":"Goairix","requestId":"demo-1"}' 127.0.0.1:3000 \
+  -d '{"name":"Goairix"}' 127.0.0.1:3000 \
   {{.ProtoNamespace}}.hello.v1.HelloService/SayHello
 ```
 
-响应包含问候语、请求 ID 和处理请求的实例名。`INSTANCE_ID` 可区分同一服务的多个实例，缺省取 `app.name`。客户端导入、协议生成、兼容性检查和独立模块发布见 [gRPC 契约说明](api/README.md)。
+响应包含问候语和处理请求的实例名。`INSTANCE_ID` 可区分同一服务的多个实例，缺省取 `app.name`。客户端导入、协议生成、兼容性检查和独立模块发布见 [gRPC 契约说明](api/README.md)。
 {{end}}{{if .Has "websocket"}}
 ### WebSocket
 
@@ -59,7 +59,7 @@ WebSocket 使用独立端口，默认地址为 `ws://127.0.0.1:4000/ws`。将 `S
 
 `server.event.enabled` 控制 Hello 消费者，`message_queue.enabled` 控制收发所用的队列。默认使用 RabbitMQ，地址和凭据在 `message_queue.amqp` 中。{{if .Has "redis"}}选择 `message_queue.driver: redis` 时，连接使用 `redis.mq`。{{end}}同一进程内联调可使用 `memory` 驱动，跨进程联调使用共享的消息代理和相同的 `message_queue.prefix`。
 
-启动消费者后，向逻辑主题 `hello.greeted.v1` 发布 JSON 消息，例如 `{"request_id":"demo-1","served_by":"{{.Name}}"}`。消费者记录 `hello event consumed` 及两个字段。内存收发与事件处理可单独验证。
+启动消费者后，向逻辑主题 `hello.greeted.v1` 发布 JSON 消息，例如 `{"served_by":"{{.Name}}"}`。消费者记录 `hello event consumed` 和 `served_by`。内存收发与事件处理可单独验证。
 
 ```sh
 go test ./internal/infrastructure/pkg/mq -run TestEnabledQueueRoundTrip
@@ -119,7 +119,7 @@ nc 127.0.0.1 5000
 
 Zap 将 JSON 日志写入 `var/logs/`，当前日志可通过 `var/logs/<app.name>.log` 读取。日志按日轮转，保留 30 天。`APP_DEBUG=true` 时同时向标准输出写日志并启用 Debug 级别。
 {{if .Has "observability"}}
-`monitor.enabled` 控制 OpenTelemetry。追踪、指标和日志分别在 `monitor.tracer`、`monitor.metrics` 和 `monitor.log` 下配置，三个 OTLP 导出器默认关闭。要将追踪发送到本机 Collector 的 HTTP 接收器，在 `.env` 中设置以下值并重启。
+`monitor.enabled` 控制 OpenTelemetry 监控的启用。链路上下文始终随请求传递。追踪、指标和日志分别在 `monitor.tracer`、`monitor.metrics` 和 `monitor.log` 下配置，三个 OTLP 导出器默认关闭。要将追踪发送到本机 Collector 的 HTTP 接收器，在 `.env` 中设置以下值并重启。
 
 ```dotenv
 MONITOR_TRACER_OTLP_ENABLED=true

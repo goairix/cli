@@ -16,8 +16,8 @@ func NewGreetedHandler(record func(context.Context, event.Greeted)) *GreetedHand
 }
 
 func (h *GreetedHandler) Handle(ctx context.Context, e event.Greeted) error {
-	if e.RequestID == "" || e.ServedBy == "" {
-		return errors.New("hello event requires request_id and served_by")
+	if e.ServedBy == "" {
+		return errors.New("hello event requires served_by")
 	}
 	h.record(ctx, e)
 	return nil

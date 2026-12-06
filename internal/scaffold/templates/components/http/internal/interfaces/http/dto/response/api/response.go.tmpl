@@ -3,7 +3,7 @@ package api
 import (
 	"context"
 
-{{if .Has "observability"}}	"{{.Module}}/internal/infrastructure/pkg/telemetry/trace"{{end}}
+	"{{.Module}}/internal/infrastructure/pkg/telemetry/trace"
 )
 
 // Response api 响应数据结构
@@ -30,7 +30,7 @@ func Success[T any](ctx context.Context, result T) Response[T] {
 		Code:    CodeOk,
 		Data:    result,
 		Message: "success",
-{{if .Has "observability"}}		TraceID: trace.ParseContextTraceId(ctx),{{end}}
+		TraceID: trace.ParseContextTraceId(ctx),
 	}
 }
 
@@ -40,6 +40,6 @@ func Fail(ctx context.Context, message string, code Code) Response[any] {
 		Code:    code,
 		Data:    nil,
 		Message: message,
-{{if .Has "observability"}}		TraceID: trace.ParseContextTraceId(ctx),{{end}}
+		TraceID: trace.ParseContextTraceId(ctx),
 	}
 }

@@ -48,10 +48,7 @@ func (h *Handler) SayHello(c *gin.Context) {
 		c.JSON(http.StatusOK, api.Fail(ctx, validator.TransError(err), api.CodeFail))
 		return
 	}
-	out, err := h.hello.SayHello(ctx, &command.SayHelloCommand{
-		Name:      req.Name,
-		RequestID: c.GetHeader("X-Request-ID"),
-	})
+	out, err := h.hello.SayHello(ctx, &command.SayHelloCommand{Name: req.Name})
 	if errors.Is(err, domainErrors.ErrInvalidName) {
 		h.log.Warn("invalid hello request", append(fields, zap.Error(err))...)
 		c.JSON(http.StatusOK, api.Fail(ctx, domainErrors.ErrInvalidName.Error(), api.CodeFail))
