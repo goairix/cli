@@ -171,6 +171,22 @@ func configFromContainerNetwork(t *testing.T) {
 	}
 	save()
 	cfg := fixturePrivateFile(t, "doc.yaml", []byte("sensitive: foo"))
+	if err := stack.VerifyStackEtcd(ctx, root, m, rt); err == nil || !strings.Contains(err.Error(), "missing external route key") {
+		t.Fatalf("managed gateway admitted without external routes: %v", err)
+	}
+	routeBinding := stack.EndpointBinding{Root: root, BackendName: "alias", Purpose: "gateway routes", Key: "/config/routes", Backend: b, Runtime: rt}
+	if _, found, err := stack.ReadRouteTargets(ctx, routeBinding); err != nil || found {
+		t.Fatalf("missing external route: %v %v", found, err)
+	}
+	operatorDoc := "routes: [{prefix: /api, service: order, strip_prefix: true}]"
+	installed, err := f.Client.Put(ctx, "/config/routes", operatorDoc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	routesFound, found, err := stack.ReadRouteTargets(ctx, routeBinding)
+	if err != nil || !found || routesFound["/api"].Service != "order" {
+		t.Fatalf("external routes: %v %v", found, err)
+	}
 	if err := stack.VerifyStackEtcd(ctx, root, m, rt); err != nil {
 		t.Fatal(err)
 	}
@@ -178,7 +194,7 @@ func configFromContainerNetwork(t *testing.T) {
 		t.Fatal(err)
 	}
 	entire, err := f.Client.Get(ctx, "", clientv3.WithFromKey())
-	if err != nil || len(entire.Kvs) != 0 {
+	if err != nil || len(entire.Kvs) != 1 || entire.Kvs[0].ModRevision != installed.Header.Revision || string(entire.Kvs[0].Value) != operatorDoc {
 		t.Fatal("external startup wrote to etcd")
 	}
 	var rev int64
@@ -220,6 +236,9 @@ func configFromContainerNetwork(t *testing.T) {
 	m.Backends = map[string]stack.Backend{"primary": {Driver: "etcd", Mode: "managed", Members: 1}}
 	rt.Backends = map[string]stack.Backend{"primary": b}
 	m.Gateway.RoutesFrom.Backend = "primary"
+	if _, err := f.Client.Delete(ctx, "/config/routes"); err != nil {
+		t.Fatal(err)
+	}
 	routeBytes := []byte("routes: [{prefix: /demo, service: order}]")
 	if err := stack.SeedStackDocuments(ctx, root, m, rt, routeBytes); err != nil {
 		t.Fatal(err)

@@ -1,6 +1,8 @@
 package stack
 
 import (
+	"strings"
+
 	"bytes"
 	"context"
 	"os"
@@ -64,6 +66,19 @@ func TestStackExternalEtcdHelperBuild(t *testing.T) {
 	for pkg, ver := range mods(dir) {
 		if host[pkg] != ver {
 			t.Errorf("%s: host %s, helper %s", pkg, host[pkg], ver)
+		}
+	}
+}
+
+func TestStackRouteTargets(t *testing.T) {
+	doc := []byte("auth_schemes: {jwt: {secret: private}}\nroutes:\n  - {prefix: /api, service: orders, strip_prefix: true, metadata: {sensitive: private}}")
+	routes, err := wire.RouteTargets(doc)
+	if err != nil || len(routes) != 1 || routes["/api"].Service != "orders" || !routes["/api"].StripPrefix {
+		t.Fatalf("invalid projection: %v %v", routes, err)
+	}
+	for _, invalid := range []string{"", "routes: [secret-value]", "routes: []\n---\n{}", "routes: [{prefix: /api, service: orders}, {prefix: /api, service: other}]"} {
+		if _, err := wire.RouteTargets([]byte(invalid)); err == nil || strings.Contains(err.Error(), "secret-value") {
+			t.Fatal("unredacted or missing route validation error")
 		}
 	}
 }

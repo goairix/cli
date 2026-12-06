@@ -36,6 +36,7 @@ type Endpoint struct {
 	Prefix, Found                bool
 }
 type Result struct {
+	Routes    map[string]RouteTarget
 	Instances []PoolInstance
 	Endpoints []Endpoint
 	Revision  int64
@@ -52,7 +53,7 @@ func validate(r Request) (uint64, error) {
 		return 0, errors.New("incomplete etcd credentials")
 	}
 	switch r.Operation {
-	case "instances", "pool", "verify", "preview", "publish", "seed":
+	case "routes", "instances", "pool", "verify", "preview", "publish", "seed":
 	default:
 		return 0, errors.New("unknown etcd operation")
 	}
@@ -118,7 +119,7 @@ func Execute(ctx context.Context, r Request) (Result, error) {
 		if r.Prefix {
 			opts = append(opts, clientv3.WithPrefix(), clientv3.WithLimit(1))
 		}
-		if r.Operation != "preview" {
+		if r.Operation != "preview" && r.Operation != "routes" {
 			opts = append(opts, clientv3.WithKeysOnly())
 		}
 		reply, err := c.Get(check, r.Key, opts...)
@@ -181,6 +182,10 @@ func Execute(ctx context.Context, r Request) (Result, error) {
 				return result, err
 			}
 			result.Instances = append(result.Instances, row)
+		}
+	case "routes":
+		if result.Revision != 0 {
+			result.Routes, err = RouteTargets(current)
 		}
 	case "preview":
 		result.Diff = redactedDiff(current, r.Document)

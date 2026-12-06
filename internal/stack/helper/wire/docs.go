@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"io"
 	"reflect"
 	"strings"
 
@@ -83,4 +84,35 @@ func redactedDiff(before, after []byte) string {
 		}
 	}
 	return fmt.Sprintf("%d top-level fields added, %d changed, %d removed (%d -> %d bytes)", added, changed, removed, len(before), len(after))
+}
+
+type RouteTarget struct {
+	Prefix      string `yaml:"prefix"`
+	Service     string `yaml:"service"`
+	StripPrefix bool   `yaml:"strip_prefix"`
+}
+
+// RouteTargets never returns the full gateway document, which may contain credentials.
+func RouteTargets(doc []byte) (map[string]RouteTarget, error) {
+	var cfg struct {
+		Routes []RouteTarget `yaml:"routes"`
+	}
+	d := yaml.NewDecoder(bytes.NewReader(doc))
+	if err := d.Decode(&cfg); err != nil || cfg.Routes == nil {
+		return nil, errors.New("invalid gateway routes document")
+	}
+	if err := d.Decode(new(yaml.Node)); !errors.Is(err, io.EOF) {
+		return nil, errors.New("expected exactly one gateway routes document")
+	}
+	byPrefix := make(map[string]RouteTarget, len(cfg.Routes))
+	for _, r := range cfg.Routes {
+		if !strings.HasPrefix(r.Prefix, "/") || r.Service == "" {
+			return nil, errors.New("invalid route prefix or service")
+		}
+		if _, ok := byPrefix[r.Prefix]; ok {
+			return nil, errors.New("duplicate gateway route prefix")
+		}
+		byPrefix[r.Prefix] = r
+	}
+	return byPrefix, nil
 }

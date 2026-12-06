@@ -229,6 +229,13 @@ func verifyStackEtcd(ctx context.Context, root string, m Manifest, r EtcdRuntime
 			return fmt.Errorf("%s: no verified endpoint", purpose)
 		}
 		ids[backend] = result[0].ClusterID
+		if purpose == "gateway route read" && m.Gateway.Mode == "managed" && b.Mode == "external" {
+			for _, ep := range result {
+				if !ep.Found {
+					return fmt.Errorf("%s: %s is missing external route key %q on cluster %s", purpose, ep.URL, key, ep.ClusterID)
+				}
+			}
+		}
 		return nil
 	}
 	for _, alias := range keys(m.Services) {
@@ -308,4 +315,13 @@ func ReadRegistryInstances(ctx context.Context, b EndpointBinding, protocol stri
 	b.CheckWrite = false
 	result, err := b.execute(ctx, wire.Request{Operation: "instances", Protocol: protocol})
 	return result.Instances, err
+}
+
+type RouteTarget = wire.RouteTarget
+
+func ReadRouteTargets(ctx context.Context, b EndpointBinding) (map[string]RouteTarget, bool, error) {
+	b.Prefix = false
+	b.CheckWrite = false
+	res, err := b.execute(ctx, wire.Request{Operation: "routes"})
+	return res.Routes, res.Revision != 0, err
 }
