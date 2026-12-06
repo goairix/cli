@@ -95,6 +95,14 @@ func main() {
 	defer conn.Close()
 	out, err := pb.NewHelloServiceClient(conn).SayHello(ctx, &pb.SayHelloRequest{Name: "Ada", RequestId: "abc"}, grpc.WaitForReady(true))
 	if err != nil { panic(err) }
+	helloMeta, err := pb.NewHelloServiceClient(conn).Metadata(ctx, &common.MetadataRequest{})
+	if err != nil { panic(err) }
+	commonMeta, err := common.NewMetadataServiceClient(conn).Metadata(ctx, &common.MetadataRequest{})
+	if err != nil { panic(err) }
+	if helloMeta.GetMetadata().GetServiceName() != "greeter.HelloService" ||
+		commonMeta.GetMetadata().GetServiceName() != helloMeta.GetMetadata().GetServiceName() {
+		panic(fmt.Sprintf("unexpected metadata: %v, %v", helloMeta, commonMeta))
+	}
 	fmt.Println(out.GetGreeting(), out.GetRequestId())
 }
 `))

@@ -2,10 +2,14 @@ syntax = "proto3";
 
 package {{.ProtoNamespace}}.hello.v1;
 
+import "proto/common/v1/{{.ProtoFilePrefix}}_metadata.proto";
+
 option go_package = "{{.APIModule}}/generated/go/proto/hello/v1;hellov1";
 
 service HelloService {
   rpc SayHello(SayHelloRequest) returns (SayHelloResponse);
+  // buf:lint:ignore RPC_REQUEST_RESPONSE_UNIQUE
+  rpc Metadata({{.ProtoNamespace}}.common.v1.MetadataRequest) returns ({{.ProtoNamespace}}.common.v1.MetadataResponse);
 }
 
 message SayHelloRequest {

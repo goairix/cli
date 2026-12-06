@@ -82,7 +82,7 @@ func (p *Publications) open({{if and (.Has "gateway") (.Has "registry") (.Has "g
 {{end}}
 
 {{if and (.Has "registry") (.Has "grpc-server")}}
-	if cfg.Server.GRPC.Enabled && (cfg.Etcd.GRPC.Enabled == nil || *cfg.Etcd.GRPC.Enabled) {
+	if cfg.PublishGRPC() {
 		b, err := grpcBackend(cfg)
 		if err != nil {
 			return err

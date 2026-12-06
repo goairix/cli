@@ -25,5 +25,6 @@ message Metadata {
 // MetadataService 服务元数据信息服务
 service MetadataService {
   // Metadata 获取服务元数据信息
+  // buf:lint:ignore RPC_REQUEST_RESPONSE_UNIQUE
   rpc Metadata(MetadataRequest) returns (MetadataResponse);
 }

@@ -16,7 +16,7 @@ func sayHello(ctx context.Context, conn grpc.ClientConnInterface, name string) (
 }
 ```
 
-Hello 的完整 RPC 方法名为 `/{{.ProtoNamespace}}.hello.v1.HelloService/SayHello`。协议文件名和 Protobuf 包名包含本服务的唯一前缀，以便调用方同时使用多个服务的契约。首次发布后保留此前缀。共享元数据契约的 Go 导入路径为 `{{.APIModule}}/generated/go/proto/common/v1`。
+Hello 的完整 RPC 方法名为 `/{{.ProtoNamespace}}.hello.v1.HelloService/SayHello`。协议文件名和 Protobuf 包名包含本服务的唯一前缀，以便调用方同时使用多个服务的契约。首次发布后保留此前缀。通过同一连接调用 `HelloServiceClient.Metadata` 或 `MetadataServiceClient.Metadata` 可查询当前 Hello 服务的注册名、版本和环境。两个 RPC 分别为 `/{{.ProtoNamespace}}.hello.v1.HelloService/Metadata` 和 `/{{.ProtoNamespace}}.common.v1.MetadataService/Metadata`，共用的请求、响应和元数据客户端的 Go 导入路径为 `{{.APIModule}}/generated/go/proto/common/v1`。
 
 ## 本地开发
 

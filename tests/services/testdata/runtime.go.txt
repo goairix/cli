@@ -26,6 +26,7 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/protobuf/proto"
 
+	commonpb "corp.example/platform/greeter/api/generated/go/proto/common/v1"
 	pb "corp.example/platform/greeter/api/generated/go/proto/hello/v1"
 	"corp.example/platform/greeter/v2/internal/di/provider"
 	"corp.example/platform/greeter/v2/internal/infrastructure/config"
@@ -155,7 +156,18 @@ func TestGRPCRolesAndHTTPPublication(t *testing.T) {
 			t.Fatal(err)
 		}
 		call, cancel := context.WithTimeout(ctx, 5*time.Second)
-		out, err := pb.NewHelloServiceClient(clients.Conn("downstream")).SayHello(call, &pb.SayHelloRequest{Name: "Go", RequestId: "r-1"}, grpc.WaitForReady(true))
+		conn := clients.Conn("downstream")
+		hello := pb.NewHelloServiceClient(conn)
+		out, err := hello.SayHello(call, &pb.SayHelloRequest{Name: "Go", RequestId: "r-1"}, grpc.WaitForReady(true))
+		meta, metaErr := hello.Metadata(call, &commonpb.MetadataRequest{})
+		commonMeta, commonErr := commonpb.NewMetadataServiceClient(conn).Metadata(call, &commonpb.MetadataRequest{})
+		if metaErr != nil || commonErr != nil || !proto.Equal(meta, commonMeta) {
+			t.Errorf("%s Metadata: hello=%v (%v), common=%v (%v)", mode, meta, metaErr, commonMeta, commonErr)
+		}
+		identity := meta.GetMetadata()
+		if meta.GetCode() != commonpb.Code_SUCCESS || identity.GetServiceName() != "greeter-test.HelloService" || identity.GetVersion() != "v2" {
+			t.Errorf("%s returned unexpected registration metadata: %v", mode, meta)
+		}
 		cancel()
 		clients.Close()
 		if err != nil || out.GetGreeting() != "Hello, Go!" || out.GetRequestId() != "r-1" {
@@ -164,6 +176,10 @@ func TestGRPCRolesAndHTTPPublication(t *testing.T) {
 	}
 	if pb.HelloService_SayHello_FullMethodName != "/corp_example.platform.greeter.hello.v1.HelloService/SayHello" {
 		t.Fatal(pb.HelloService_SayHello_FullMethodName)
+	}
+	if pb.HelloService_Metadata_FullMethodName != "/corp_example.platform.greeter.hello.v1.HelloService/Metadata" ||
+		commonpb.MetadataService_Metadata_FullMethodName != "/corp_example.platform.greeter.common.v1.MetadataService/Metadata" {
+		t.Fatal("metadata method names", pb.HelloService_Metadata_FullMethodName, commonpb.MetadataService_Metadata_FullMethodName)
 	}
 	put(prefix+"other", "hello: {max_name_runes: 1}")
 	put(key, "hello: {max_name_runes: 4}\ngateway: {enabled: false}")
