@@ -192,6 +192,7 @@ func PlanAdd(ctx context.Context, root string, requested []string) (ChangeSet, e
 		return c, err
 	}
 	hadPublication := p.Has("registry") && p.Has("grpc-server")
+	installed := p
 	p.Components = components
 	disableNewPublication := pack.Format >= 2 && !hadPublication && p.Has("registry") && p.Has("grpc-server")
 	targets, err := pack.Render(p)
@@ -230,13 +231,11 @@ func PlanAdd(ctx context.Context, root string, requested []string) (ChangeSet, e
 			}
 		}
 	}
-	manual := false
-	if helloUnavailable {
-		for k, v := range targets {
-			if _, existed := originals[k]; !existed && businessBinding(k, v.Data, p.Module) {
-				manual = true
-				break
-			}
+	var automatic map[string]File
+	if helloUnavailable && needsBusinessBinding(originals, targets, p.Module) {
+		automatic, err = independentBindings(pack, installed, originals, c.Added)
+		if err != nil {
+			return c, err
 		}
 	}
 	if helloChanged {
@@ -263,11 +262,17 @@ func PlanAdd(ctx context.Context, root string, requested []string) (ChangeSet, e
 		if privateInput(k) {
 			return c, fmt.Errorf("template attempts to modify private project path %s", k)
 		}
-		if manual && (businessBinding(k, after.Data, p.Module) ||
+		if automatic != nil && (businessBinding(k, after.Data, p.Module) ||
 			strings.HasPrefix(k, "internal/di/") && !strings.HasPrefix(k, "internal/di/provider/") ||
 			strings.HasPrefix(k, "cmd/app/") || !c.apiModule && strings.HasPrefix(k, "api/buf")) {
-			c.Notes = append(c.Notes, "Manual application binding: "+k+" (supply your own business port in internal/di).")
-			continue
+			binding, exists := automatic[k]
+			if exists != aok || binding.Mode != after.Mode || !bytes.Equal(binding.Data, after.Data) {
+				c.Notes = append(c.Notes, "Manual application binding: "+k+" (supply your own business port in internal/di).")
+				after, aok = binding, exists
+				if bok == aok && before.Mode == after.Mode && bytes.Equal(before.Data, after.Data) {
+					continue
+				}
+			}
 		}
 		actual, err := readState(dir, k)
 		if err != nil {
@@ -287,7 +292,9 @@ func PlanAdd(ctx context.Context, root string, requested []string) (ChangeSet, e
 			if !aok {
 				continue
 			}
-			if helloChanged && (strings.Contains(k, "/hello/") || strings.HasPrefix(k, "internal/di/")) {
+			independent, exists := automatic[k]
+			manualDI := strings.HasPrefix(k, "internal/di/") && exists && bytes.Equal(independent.Data, before.Data)
+			if helloChanged && (helloFile(k) || manualDI) {
 				c.Notes = append(c.Notes, "Bind the new component in place of the removed "+k)
 				continue
 			}
@@ -337,6 +344,41 @@ func PlanAdd(ctx context.Context, root string, requested []string) (ChangeSet, e
 	}
 	c.Regenerated, err = c.regeneratedPaths(dir)
 	return c, err
+}
+
+func needsBusinessBinding(originals, targets map[string]File, module string) bool {
+	for k, file := range targets {
+		if _, existed := originals[k]; !existed && businessBinding(k, file.Data, module) {
+			return true
+		}
+	}
+	return false
+}
+
+// independentBindings renders the changes that can still be wired when the project
+// has replaced Hello. Shared DI files can contain both those changes and manual bindings.
+func independentBindings(pack *Pack, installed Project, originals map[string]File, added []string) (map[string]File, error) {
+	automatic := originals
+	if len(added) == 1 {
+		return automatic, nil
+	}
+	for _, name := range added {
+		candidate := installed
+		components, err := pack.Catalog.Resolve(installed.Components, []string{name})
+		if err != nil {
+			// A prerequisite in the full selection may itself require a manual binding.
+			continue
+		}
+		candidate.Components = components
+		files, err := pack.Render(candidate)
+		if err != nil {
+			return nil, err
+		}
+		if !needsBusinessBinding(originals, files, installed.Module) {
+			installed, automatic = candidate, files
+		}
+	}
+	return automatic, nil
 }
 
 func declaresType(data []byte, name string) bool {
