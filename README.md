@@ -33,7 +33,7 @@ curl 'http://localhost:8080/v1/hello?name=Goairix'
 
 ## 生成项目的结构
 
-当前模板以 `goairix/app@326935d` 为基线。业务目录只包含 `hello`，从接口层调用应用用例、领域服务和仓储。Wire 在 `internal/di/wire.go` 中通过一个 `initApp` 装配整个服务。所选组件的启停由生成项目的配置控制。
+当前模板以 `goairix/app@b6d5a6a` 为基线。业务目录只包含 `hello`，从接口层调用应用用例、领域服务和仓储。Wire 在 `internal/di/wire.go` 中通过一个 `initApp` 装配整个服务。所选组件的启停由生成项目的配置控制。
 
 | 路径 | 在项目中的职责 |
 | --- | --- |

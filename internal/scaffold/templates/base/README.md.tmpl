@@ -105,7 +105,7 @@ nc 127.0.0.1 5000
 {{end}}{{if and (.Has "registry") (.Has "grpc-server")}}
 - **gRPC 发布** 随 `server.grpc.enabled` 开启，在 `etcd.grpc.addr` 注册逻辑名 `<app.name>.HelloService`，默认是 `{{.Name}}.HelloService`。`GRPC_ETCD_ENABLED=false` 可关闭发布，客户端仍可通过固定地址访问。{{if .Has "gateway"}}HTTP 和 gRPC 使用同一 etcd 集群时，两者前缀须彼此独立。默认分别为 `/services/` 和 `/app/`。{{end}}
 {{end}}{{if .Has "grpc-client"}}
-- **出站 gRPC 客户端** 在 `grpc_client.targets` 中按逻辑名声明下游，默认列表为空。例如 `greeter: {mode: fixed, address: "127.0.0.1:3000"}` 建立固定目标，业务代码可把 `App.GRPCClients.Conn("greeter")` 交给下游生成的客户端。{{if .Has "registry"}}动态发现使用 `mode: discovery`，并将 `service_name` 设为下游注册的逻辑名。通过 `etcd.grpc.addr` 和 `etcd.grpc.key_prefix` 与服务端对齐。{{end}}
+- **出站 gRPC 客户端** 在 `grpc_client.targets` 中按逻辑名声明下游，默认列表为空。例如用 `greeter: {mode: fixed, address: "127.0.0.1:3000"}` 配置固定地址。用例需要此目标时，在 `cmd/app` 的启动入口调用 `di.InitAppWithTargets(runCtx, []string{"greeter"}, configPath...)`，再将 `App.GRPCClients.Conn("greeter")` 交给下游生成的客户端。{{if .Has "registry"}}动态发现使用 `mode: discovery`，并将 `service_name` 设为下游注册的逻辑名。通过 `etcd.grpc.addr` 和 `etcd.grpc.key_prefix` 与服务端对齐。{{end}}
 {{end}}{{end}}{{if .Has "config-center"}}
 ## 配置中心
 

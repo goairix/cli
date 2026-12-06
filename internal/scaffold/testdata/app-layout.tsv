@@ -1,4 +1,4 @@
-# app 326935dc0b118db6dbd479ab77c619df75de084e
+# app b6d5a6ae255d022a7a91bfa55b948614708dbb83
 # git blob | selection (or reason for replacement) | comparison | app path
 2a4d5b182f7dd63ad8063df68da382b3349e2770	base	blob	.dockerignore
 c9770005fb731692ca8e3a613aa3fe0b22276b58	base	path	.env.example
@@ -48,8 +48,8 @@ f16456736fadf7892c16ed2f114f8f661ac391b2	hello-replaces	-	internal/application/p
 a39c21dfbebf9c02a5b6aaaf586e3171693c0af2	hello-replaces	-	internal/application/passport/service/passport.go
 7d92c4cda3b494b15658e159b77c568d0c76238d	app-tests	-	internal/application/passport/service/passport_test.go
 3a05d24c9cdcdcfce0b23a04f9f1e9eb3cb01077	hello-replaces	-	internal/application/passport/service/verifier.go
-888c81aad0500374f36de5ecf2334596e45f1754	base	path	internal/di/app.go
-22ff511a8cbbb1d69ae4da97d11c7d55da1f35c3	base	path	internal/di/app_test.go
+01484f9bc6e07dd07d5e4fd43ee092992d11bbc3	base	path	internal/di/app.go
+198f3673b227f287aed3ef1db583c5887369be67	base	path	internal/di/app_test.go
 9e5518094d78292958ad7f392119c7e70bc9befb	base	path	internal/di/components.go
 d13db2df433187888155a88644cbee7e0d6da6ea	database|storage|mq|redis	path	internal/di/components_test.go
 60da9e09156258ddde8909b4aa565a647f1cd49d	mq	path	internal/di/event/event.go
@@ -64,8 +64,8 @@ de3fa5a40fd33c7ba48096206f83647f4e57bd46	app-tests	-	internal/di/integration_tes
 59645ae104a4e79f0737994972b576c38a525ac0	gateway	blob	internal/di/provider/gateway.go
 2d9670f9ac76989359b31599d55b741078af892d	gateway	path	internal/di/provider/gateway_test.go
 019c9f51fe90cbb3c525fa1a74add4bebee9afe3	registry+grpc-server	path	internal/di/provider/grpc.go
-d8d5e5b70c88b2d8e6f0afdc34ffce26f74f9272	grpc-client	blob	internal/di/provider/grpc_clients.go
-b16c01726801abfec4d517296df9d7b494c1d771	grpc-client	full-blob	internal/di/provider/grpc_clients_test.go
+21de7d4854d71c905386411fbd7e3ef6ffec4710	grpc-client	blob	internal/di/provider/grpc_clients.go
+2b6da86888eada2334aeaa04d88c5156a9b9fbcb	grpc-client	full-blob	internal/di/provider/grpc_clients_test.go
 49217cc494ddce685bace076063212a04de0fce4	base	path	internal/di/provider/infrastructure.go
 15124c5e990770408b7b495f914b4ef505a60364	database|mq	path	internal/di/provider/port.go
 d89ecdb50e19f2416b87a0e9cdcb0e7177fda7bc	app-tests	-	internal/di/provider/publications_test.go

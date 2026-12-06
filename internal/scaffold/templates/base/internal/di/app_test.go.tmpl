@@ -3,11 +3,18 @@ package di
 import (
 	"context"
 	"errors"
+{{- if .Has "grpc-client"}}
+	"os"
+{{- end}}
 	"slices"
 {{- if .Has "mq"}}
 	"strings"
 {{- end}}
 	"testing"
+{{- if .Has "grpc-client"}}
+
+	"github.com/stretchr/testify/require"
+{{- end}}
 
 	"{{.Module}}/internal/application/hello/dto/command"
 	"{{.Module}}/internal/infrastructure/config"
@@ -84,5 +91,35 @@ func TestRedisBrokerRequiresRedis(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "message_queue.driver=redis") {
 		t.Fatalf("expected an entry dependency error for the Redis broker, got %v", err)
 	}
+}
+{{- end}}
+
+{{- if .Has "grpc-client"}}
+
+func TestInitAppSelectsOnlyRequiredDownstreams(t *testing.T) {
+	t.Chdir(t.TempDir())
+	previous := config.Current()
+	t.Cleanup(func() { config.Publish(previous) })
+	const settings = `app: {name: target-test}
+{{if .Has "observability"}}monitor: {enabled: false}
+{{end}}grpc_client:
+  targets:
+    idle: {mode: fixed, address: invalid}
+    required: {mode: fixed, address: '127.0.0.1:9000'}
+`
+	require.NoError(t, os.Mkdir("configs", 0700))
+	require.NoError(t, os.WriteFile("configs/config.yaml", []byte(settings), 0600))
+
+	app, err := InitApp(t.Context())
+	require.NoError(t, err)
+	require.Nil(t, app.GRPCClients)
+	require.NoError(t, app.CloseResources(t.Context()))
+
+	app, err = InitAppWithTargets(t.Context(), []string{"required"})
+	require.NoError(t, err)
+	defer func() { require.NoError(t, app.CloseResources(t.Context())) }()
+	require.NotNil(t, app.GRPCClients)
+	require.NotNil(t, app.GRPCClients.Conn("required"))
+	require.Nil(t, app.GRPCClients.Conn("idle"))
 }
 {{- end}}
