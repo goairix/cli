@@ -1,0 +1,54 @@
+package cache
+
+import (
+	"context"
+	"errors"
+	"sync/atomic"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/stretchr/testify/require"
+
+	persistCache "{{.Module}}/internal/infrastructure/persistence/cache"
+	"{{.Module}}/internal/infrastructure/persistence/cache/contracts"
+)
+
+type offlineStore struct{ contracts.Cache }
+
+func (offlineStore) Get(context.Context, string) ([]byte, error) { return nil, errors.New("offline") }
+
+func (offlineStore) Set(context.Context, string, []byte, time.Duration) error {
+	return errors.New("offline")
+}
+
+type greetingSource func(context.Context) (string, error)
+
+func (s greetingSource) Greeting(ctx context.Context) (string, error) { return s(ctx) }
+
+func TestConcurrentGreetingsShareLoadDuringCacheOutage(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var loads atomic.Int32
+		release := make(chan struct{})
+		repo := Greetings{
+			Cache: persistCache.NewTypedCache[string]("hello", offlineStore{}),
+			Source: greetingSource(func(context.Context) (string, error) {
+				loads.Add(1)
+				<-release
+				return "from source", nil
+			}),
+		}
+		for range 8 {
+			go func() {
+				pattern, err := repo.Greeting(t.Context())
+				if err != nil || pattern != "from source" {
+					t.Errorf("Greeting() = %q, %v", pattern, err)
+				}
+			}()
+		}
+		synctest.Wait()
+		close(release)
+		synctest.Wait()
+		require.EqualValues(t, 1, loads.Load())
+	})
+}

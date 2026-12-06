@@ -142,11 +142,11 @@ func TestAddOnEditedProject(t *testing.T) {
 		_ = l.Close()
 		start(t, "SERVER_HTTP_PORT="+strconv.Itoa(servicePort), "REDIS_ENABLED=true", "CACHE_REDIS_HOST="+host, "CACHE_REDIS_PORT="+redisPort, "CACHE_REDIS_DB=1")
 		fetchAddedRoute(t, endpoint, "Hello, Goairix!")
-		key := "edited:hello:greeting"
+		key := "edited:ns:hello|k:greeting"
 		if pat := runAt(t, root, "docker", "exec", id, "redis-cli", "-n", "1", "get", key); !strings.Contains(pat, "{name}") {
 			t.Fatalf("missing cached greeting %q", pat)
 		}
-		runAt(t, root, "docker", "exec", id, "redis-cli", "-n", "1", "set", key, "Cached, {name}!")
+		runAt(t, root, "docker", "exec", id, "redis-cli", "-n", "1", "set", key, `"Cached, {name}!"`)
 		fetchAddedRoute(t, endpoint, "Cached, Goairix!")
 	})
 }
@@ -214,7 +214,7 @@ func TestAddWithoutHello(t *testing.T) {
 		}
 	}
 	for p := range tree {
-		if strings.Contains(p, "/hello/") || strings.HasSuffix(p, "/hello.go") {
+		if strings.Contains(p, "/hello/") || strings.HasSuffix(p, "/hello.go") || strings.HasSuffix(p, "/hello_test.go") {
 			t.Fatalf("recreated Hello at %s", p)
 		}
 	}

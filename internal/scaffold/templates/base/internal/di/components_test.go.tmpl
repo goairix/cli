@@ -66,6 +66,10 @@ func TestMemoryGreetingCacheRequiresNoCacheConnection(t *testing.T) {
 	if req.cacheRedis{{if .Has "storage"}} || !req.mainRedis{{else}} || req.mainRedis{{end}} {
 		t.Fatalf("incorrect Redis roles for an in-memory greeting cache: %+v", req)
 	}
+	owner := &lifetime{}
+	if backend := provideGreetingCache(cfg, req, redisRoles{}, owner); backend != nil || len(owner.closers) != 0 {
+		t.Fatal("memory cache acquired without a greeting listener")
+	}
 }
 {{- end}}
 {{- end}}

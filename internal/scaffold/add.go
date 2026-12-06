@@ -347,10 +347,15 @@ func declaresType(data []byte, name string) bool {
 	return false
 }
 
+func helloFile(name string) bool {
+	base := path.Base(name)
+	return strings.Contains(name, "/hello/") || base == "hello.go" || base == "hello_test.go"
+}
+
 // A replaced business domain owns its entry points. Component config and standalone
 // clients still install; the project can bind those clients to its own ports.
 func businessBinding(k string, data []byte, module string) bool {
-	if strings.Contains(k, "/hello/") || path.Base(k) == "hello.go" || strings.HasPrefix(k, "internal/interfaces/") {
+	if helloFile(k) || strings.HasPrefix(k, "internal/interfaces/") {
 		return true
 	}
 	if !strings.HasSuffix(k, ".go") {

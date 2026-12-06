@@ -122,7 +122,7 @@ func TestPinnedAppTree(t *testing.T) {
 				if upstreamPaths[name] || name == recordPath {
 					continue
 				}
-				if strings.Contains(name, "/hello/") || path.Base(name) == "hello.go" {
+				if helloFile(name) {
 					continue
 				}
 				t.Errorf("unexpected path outside the app layout or Hello module: %s", name)

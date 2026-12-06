@@ -3,25 +3,23 @@ package hello
 import (
 	"context"
 
-	"gorm.io/gorm"
-
 	"{{.Module}}/internal/domain/hello/repository"
 	entity "{{.Module}}/internal/infrastructure/persistence/entity/hello"
 	"{{.Module}}/internal/infrastructure/persistence/transactions"
 )
 
-type Greetings struct{ DB *gorm.DB }
+type Greetings struct{ tx transactions.TransactionManager }
 
 // NewHelloSQLRepository uses the default greeting when the database is disabled.
-func NewHelloSQLRepository(ctx context.Context, tx transactions.TransactionManager) repository.HelloRepository {
+func NewHelloSQLRepository(tx transactions.TransactionManager) repository.HelloRepository {
 	if tx == nil {
 		return NewHelloMemoryRepository()
 	}
-	return Greetings{DB: tx.GetTx(ctx)}
+	return Greetings{tx: tx}
 }
 
 func (r Greetings) Greeting(ctx context.Context) (string, error) {
 	var row entity.HelloGreeting
-	err := r.DB.WithContext(ctx).First(&row, 1).Error
+	err := r.tx.GetTx(ctx).WithContext(ctx).First(&row, 1).Error
 	return row.Text, err
 }

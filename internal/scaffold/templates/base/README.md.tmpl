@@ -95,7 +95,7 @@ nc 127.0.0.1 5000
 {{if .Has "database"}}
 - **SQL 仓储** 使用 GORM，`database.driver` 支持 `postgres` 或 `mysql`。先创建目标数据库，填写 `MAIN_DB_HOST`、`MAIN_DB_PORT`、`MAIN_DB_DATABASE`、`MAIN_DB_USERNAME` 和 `MAIN_DB_PASSWORD`。默认在启动时执行迁移 `0001_hello_greeting`，创建 `hello_greeting` 表并为 ID 1 写入初始模板。后续启动会保留已有模板。关闭自动迁移时，需预先准备表和这条记录。
 {{end}}{{if .Has "redis"}}
-- **问候缓存** 通过 `redis.cache` 连接 Redis，`CACHE_REDIS_HOST`、`CACHE_REDIS_PORT` 和 `CACHE_REDIS_PASSWORD` 覆盖连接参数。默认缓存问候模板 1 分钟。按部署在 YAML 中选择 `standalone`、`cluster` 或 `sentinel`。
+- **问候缓存** 通过 `redis.cache` 连接 Redis，`CACHE_REDIS_HOST`、`CACHE_REDIS_PORT` 和 `CACHE_REDIS_PASSWORD` 覆盖连接参数。默认缓存问候模板 1 分钟，`cache.serializer` 可选 `json` 或 `msgpack`。事务内直接读仓储，缓存不可用时回源。按部署在 YAML 中选择 `standalone`、`cluster` 或 `sentinel`。
 {{end}}{{if .Has "storage"}}
 - **文件存储** 通过 `App.Storage` 提供给需要读写文件的用例。默认 `storage.driver: local` 将文件写入 `uploads/`。切换到 `minio` 时需填写对应的 endpoint、bucket、访问密钥等参数。多副本运行时，为需要跨实例读取的文件配置共享存储。
 {{end}}{{end}}{{if or (.Has "gateway") (.Has "grpc-client") (and (.Has "registry") (.Has "grpc-server"))}}

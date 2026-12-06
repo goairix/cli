@@ -1373,6 +1373,12 @@
       "mode": 420
     },
     {
+      "source": "components/redis/internal/infrastructure/persistence/repository/cache/hello_test.go.tmpl",
+      "target": "internal/infrastructure/persistence/repository/cache/hello_test.go",
+      "component": "redis",
+      "mode": 420
+    },
+    {
       "source": "components/redis/internal/infrastructure/pkg/cache/redis.go.raw",
       "target": "internal/infrastructure/pkg/cache/redis.go",
       "component": "redis",

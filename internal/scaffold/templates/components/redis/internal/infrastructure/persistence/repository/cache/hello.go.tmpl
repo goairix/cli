@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"{{.Module}}/internal/domain/hello/repository"
+	persistCache "{{.Module}}/internal/infrastructure/persistence/cache"
 	"{{.Module}}/internal/infrastructure/persistence/cache/contracts"
 	"{{.Module}}/internal/infrastructure/persistence/repository/hello"
 {{- if .Has "database"}}
@@ -14,20 +15,19 @@ import (
 
 // Greetings caches the pattern returned by the selected repository.
 type Greetings struct {
-	Cache contracts.Cache
+	Cache *persistCache.TypedCache[string]
 	Source repository.HelloRepository
 }
 
 // NewCachedHelloRepository wraps the selected repository when a cache is available.
 func NewCachedHelloRepository(
 {{- if .Has "database"}}
-	ctx context.Context,
 	tx transactions.TransactionManager,
 {{- end}}
 	store contracts.Cache,
 ) repository.HelloRepository {
 {{- if .Has "database"}}
-	source := hello.NewHelloSQLRepository(ctx, tx)
+	source := hello.NewHelloSQLRepository(tx)
 {{- else}}
 	source := hello.NewHelloMemoryRepository()
 {{- end}}
@@ -35,23 +35,16 @@ func NewCachedHelloRepository(
 		return source
 	}
 	return Greetings{
-		Cache:  store,
+		Cache:  persistCache.NewTypedCache[string]("hello", store),
 		Source: source,
 	}
 }
 
 func (r Greetings) Greeting(ctx context.Context) (string, error) {
-	const key = "hello:greeting"
-	cached, err := r.Cache.Get(ctx, key)
-	if err != nil {
-		return "", err
+{{- if .Has "database"}}
+	if ctx.Value(transactions.TxKey{}) != nil {
+		return r.Source.Greeting(ctx)
 	}
-	if cached != nil {
-		return string(cached), nil
-	}
-	pattern, err := r.Source.Greeting(ctx)
-	if err != nil {
-		return "", err
-	}
-	return pattern, r.Cache.Set(ctx, key, []byte(pattern), time.Minute)
+{{- end}}
+	return r.Cache.GetOrLoad(ctx, "greeting", time.Minute, r.Source.Greeting)
 }

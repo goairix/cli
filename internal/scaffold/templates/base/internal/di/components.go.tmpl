@@ -17,7 +17,7 @@ type requirements struct {
 	database bool
 {{- end}}
 {{- if .Has "redis"}}
-	mainRedis, cacheRedis bool
+	mainRedis, cacheRedis, memoryCache bool
 {{- end}}
 {{- if .Has "storage"}}
 	storage bool
@@ -70,6 +70,7 @@ func resolveComponents(cfg *config.Config{{if .Has "grpc-client"}}, targets []st
 	}
 {{- end}}
 {{- if .Has "redis"}}
+	req.memoryCache = inbound && cfg.Cache.Driver != "redis"
 	req.cacheRedis = cfg.Cache.Driver == "redis" && enabled(cfg.Redis.Enabled, inbound)
 {{- if .Has "storage"}}
 	req.mainRedis = req.storage && cfg.Storage.Driver == "local" && cfg.Storage.Local.MultipartStorage == "redis" && enabled(cfg.Redis.Enabled, true)

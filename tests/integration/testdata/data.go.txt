@@ -2,6 +2,7 @@ package di
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -15,6 +16,7 @@ import (
 	"github.com/goairix/fs"
 	mq "github.com/goairix/mq/v2"
 	"github.com/stretchr/testify/require"
+	"github.com/vmihailenco/msgpack/v5"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
@@ -83,7 +85,7 @@ func TestRealAdapters(t *testing.T) {
 		if !tx.GetTx(t.Context()).Migrator().HasTable("hello_greeting") {
 			t.Fatalf("%s did not preserve the hello_greeting table", driver)
 		}
-		base := cache.NewCachedHelloRepository(t.Context(), tx, nil)
+		base := cache.NewCachedHelloRepository(tx, nil)
 		if v, e := base.Greeting(t.Context()); e != nil || v != "Hello, {name}!" {
 			t.Fatal(driver, v, e)
 		}
@@ -97,10 +99,16 @@ func TestRealAdapters(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	store := provideGreetingCache(cfg, clients, owner)
-	key := cfg.Redis.Cache.KeyPrefix + ":hello:greeting"
+	cfg.Server.HTTP.Enabled = true
+	previous := config.Current()
+	t.Cleanup(func() { config.Publish(previous) })
+	config.Publish(&config.Config{Cache: config.Cache{Serializer: "msgpack"}})
+	req, err := resolveComponents(cfg)
+	require.NoError(t, err)
+	store := provideGreetingCache(cfg, req, clients, owner)
+	key := cfg.Redis.Cache.KeyPrefix + ":ns:hello|k:greeting"
 	for _, source := range []transactions.TransactionManager{nil, tx} {
-		repo := cache.NewCachedHelloRepository(t.Context(), source, store)
+		repo := cache.NewCachedHelloRepository(source, store)
 		if err = clients.cache.Del(t.Context(), key).Err(); err != nil {
 			t.Fatal(err)
 		}
@@ -110,12 +118,14 @@ func TestRealAdapters(t *testing.T) {
 		if v, e := repo.Greeting(t.Context()); e != nil || v != "Hello, {name}!" {
 			t.Fatal(v, e)
 		}
-		if v, e := clients.cache.Get(t.Context(), key).Result(); e != nil || v != "Hello, {name}!" {
-			t.Fatalf("greeting was not cached in redis.cache: %q, %v", v, e)
-		}
-		if err = clients.cache.Set(t.Context(), key, "cached", time.Minute).Err(); err != nil {
-			t.Fatal(err)
-		}
+		raw, err := clients.cache.Get(t.Context(), key).Bytes()
+		require.NoError(t, err)
+		var pattern string
+		require.NoError(t, msgpack.Unmarshal(raw, &pattern))
+		require.Equal(t, "Hello, {name}!", pattern)
+		raw, err = msgpack.Marshal("cached")
+		require.NoError(t, err)
+		require.NoError(t, clients.cache.Set(t.Context(), key, raw, time.Minute).Err())
 		if v, e := repo.Greeting(t.Context()); e != nil || v != "cached" {
 			t.Fatal(v, e)
 		}
@@ -123,15 +133,52 @@ func TestRealAdapters(t *testing.T) {
 			t.Fatalf("greeting modified redis.main: %q, %v", v, e)
 		}
 	}
+	sqlRepo := cache.NewCachedHelloRepository(tx, nil)
+	cachedRepo := cache.NewCachedHelloRepository(tx, store)
+	rollback := errors.New("roll back fixture greeting")
+	err = tx.Transaction(t.Context(), func(ctx context.Context) error {
+		if err := tx.GetTx(ctx).Table("hello_greeting").Where("id = ?", 1).Update("text", "uncommitted").Error; err != nil {
+			return err
+		}
+		v, err := sqlRepo.Greeting(ctx)
+		require.NoError(t, err)
+		require.Equal(t, "uncommitted", v)
+		v, err = cachedRepo.Greeting(ctx)
+		require.NoError(t, err)
+		require.Equal(t, "uncommitted", v)
+		require.NoError(t, clients.cache.Del(ctx, key).Err())
+		v, err = cachedRepo.Greeting(ctx)
+		require.NoError(t, err)
+		require.Equal(t, "uncommitted", v)
+		return rollback
+	})
+	require.ErrorIs(t, err, rollback)
+	v, err := cachedRepo.Greeting(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, "Hello, {name}!", v)
+
+	cacheOwner := &lifetime{}
+	cacheClients, err := provideRedis(t.Context(), cfg, requirements{cacheRedis: true}, cacheOwner)
+	require.NoError(t, err)
+	offline := cache.NewCachedHelloRepository(tx, provideGreetingCache(cfg, req, cacheClients, cacheOwner))
+	require.NoError(t, cacheOwner.closeOwned(t.Context()))
+	v, err = offline.Greeting(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, "Hello, {name}!", v)
+
 	cfg.Cache.Driver = "memory"
-	memoryCache := provideGreetingCache(cfg, clients, owner)
-	memoryRepo := cache.NewCachedHelloRepository(t.Context(), tx, memoryCache)
+	req, err = resolveComponents(cfg)
+	require.NoError(t, err)
+	memoryCache := provideGreetingCache(cfg, req, clients, owner)
+	memoryRepo := cache.NewCachedHelloRepository(tx, memoryCache)
 	if v, e := memoryRepo.Greeting(t.Context()); e != nil || v != "Hello, {name}!" {
 		t.Fatalf("memory greeting read from Redis: %q, %v", v, e)
 	}
-	if v, e := memoryCache.Get(t.Context(), "hello:greeting"); e != nil || string(v) != "Hello, {name}!" {
-		t.Fatalf("greeting was not cached in memory: %q, %v", v, e)
-	}
+	raw, err := memoryCache.Get(t.Context(), "ns:hello|k:greeting")
+	require.NoError(t, err)
+	var pattern string
+	require.NoError(t, msgpack.Unmarshal(raw, &pattern))
+	require.Equal(t, "Hello, {name}!", pattern)
 	cfg.Storage.Driver = "local"
 	cfg.Storage.Enabled = new(true)
 	cfg.Redis.Enabled = new(false)

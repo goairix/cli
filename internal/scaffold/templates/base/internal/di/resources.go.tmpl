@@ -98,12 +98,15 @@ func provideRedis(ctx context.Context, cfg *config.Config, req requirements, own
 	return clients, nil
 }
 
-func provideGreetingCache(cfg *config.Config, clients redisRoles, owner *lifetime) contracts.Cache {
+func provideGreetingCache(cfg *config.Config, req requirements, clients redisRoles, owner *lifetime) contracts.Cache {
 	if cfg.Cache.Driver == "redis" {
 		if clients.cache == nil {
 			return nil
 		}
 		return driver.NewRedisWithClient(clients.cache, cmp.Or(cfg.Redis.Cache.KeyPrefix, cfg.App.Name))
+	}
+	if !req.memoryCache {
+		return nil
 	}
 	memory := driver.NewMemoryCache()
 	owner.own(memory.Close)
