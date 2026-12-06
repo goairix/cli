@@ -19,7 +19,7 @@ import (
 
 const moduleUsage = "goairix module add <name> [--dry-run]"
 
-const usage = "goairix new <name> --go-module <path> --components <list> [--dry-run]\ngoairix add <component...> [--dry-run]\n" + moduleUsage + "\ngoairix version"
+const usage = "goairix new <name> --go-module <path> --components <list> [--dry-run]\ngoairix add <component...> [--dry-run]\n" + moduleUsage + "\n" + stackUsage + "\ngoairix version"
 
 // Run executes one command in root. Interactive prompts share flag validation.
 func Run(ctx context.Context, root string, args []string, in io.Reader, out io.Writer, tty bool) error {
@@ -32,6 +32,8 @@ func Run(ctx context.Context, root string, args []string, in io.Reader, out io.W
 			return err
 		}
 		return nil
+	case "stack":
+		return stackCommand(ctx, root, args[1:], in, out, tty)
 	case "version":
 		if len(args) != 1 {
 			return errors.New("usage: goairix version")
