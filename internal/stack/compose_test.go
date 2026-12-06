@@ -2,6 +2,7 @@ package stack
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -52,5 +53,69 @@ func TestCustomBuildRecipe(t *testing.T) {
 	})
 	if err != nil || !strings.Contains(string(got), "FROM "+expected+" AS build") || !strings.Contains(string(got), "FROM build AS copy") {
 		t.Fatalf("%s %v", got, err)
+	}
+}
+
+func TestRuntimeEnvFilesExcludedFromBuildContexts(t *testing.T) {
+	root := t.TempDir()
+	accounts := filepath.Join(root, "accounts")
+	orders := filepath.Join(root, "orders")
+	serviceFixture(t, accounts, "accounts", "example.com/accounts")
+	serviceFixture(t, orders, "orders", "example.com/orders")
+	writeTestFile(t, filepath.Join(accounts, "runtime", "database settings"), "DB_USER=fixture\n")
+	writeTestFile(t, filepath.Join(accounts, "#profile[1]"), "PROFILE=fixture\n")
+	writeTestFile(t, filepath.Join(accounts, "#profile1"), "keep")
+	writeTestFile(t, filepath.Join(accounts, "ci.Dockerfile"), "FROM scratch\nCOPY . /src/\n")
+	writeTestFile(t, filepath.Join(accounts, "ci.Dockerfile.dockerignore"), "!runtime/database settings\n")
+	if err := os.Symlink("accounts", filepath.Join(root, "linked")); err != nil {
+		t.Fatal(err)
+	}
+	source := "linked/runtime/database settings"
+	m := Manifest{SchemaVersion: 1, Name: "dao", Services: map[string]Service{
+		"accounts": {Path: "accounts", EnvFile: "accounts/#profile[1]", Build: &Build{Dockerfile: "ci.Dockerfile"}},
+		"orders":   {Path: "orders", EnvFile: source},
+	}}
+	p, err := BuildPlan(root, m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := runtimeState{root: root, dir: t.TempDir(), Owner: strings.Repeat("a", 32)}
+	doc, err := r.render(t.Context(), p, imageLock{}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, alias := range []string{"accounts", "orders"} {
+		data, err := os.ReadFile(filepath.Join(r.dir, alias+".Dockerfile.dockerignore"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		rule := "runtime/database settings"
+		got := strings.Split(strings.TrimSpace(string(data)), "\n")
+		if alias == "accounts" && (got[0] != "!"+rule || got[len(got)-1] != rule) {
+			t.Fatalf("missing final build exclusion for %s: %q", alias, data)
+		}
+		if alias == "orders" && strings.Contains(string(data), rule) {
+			t.Fatal("excluded an unrelated path in a different build context")
+		}
+	}
+	binding := doc.Services["orders"]["env_file"].([]any)[0].(map[string]any)
+	if binding["path"] != filepath.Join(root, source) {
+		t.Fatal("lost runtime env_file", binding)
+	}
+	if os.Getenv("GOAIRIX_STACK_E2E") == "1" {
+		out := t.TempDir()
+		cmd := exec.CommandContext(t.Context(), "docker", "build", "-f", filepath.Join(r.dir, "accounts.Dockerfile"),
+			"--output", "type=local,dest="+out, accounts)
+		if output, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("build: %v\n%s", err, output)
+		}
+		for _, name := range []string{"runtime/database settings", "#profile[1]"} {
+			if _, err := os.Stat(filepath.Join(out, "src", name)); !os.IsNotExist(err) {
+				t.Fatalf("export contains envFile %q: %v", name, err)
+			}
+		}
+		if _, err := os.Stat(filepath.Join(out, "src", "#profile1")); err != nil {
+			t.Fatalf("ignored unrelated file: %v", err)
+		}
 	}
 }

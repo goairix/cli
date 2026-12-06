@@ -65,7 +65,7 @@ const buildExclusions = `
 **/configs
 `
 
-func writeRecipe(dir string, s ServicePlan, lock imageLock) (map[string]any, error) {
+func writeRecipe(dir string, s ServicePlan, lock imageLock, envRules []string) (map[string]any, error) {
 	if err := checkLocalModules(s.Path); err != nil {
 		return nil, err
 	}
@@ -109,6 +109,9 @@ func writeRecipe(dir string, s ServicePlan, lock imageLock) (map[string]any, err
 		}
 		ignores = append(ignores, b+"\n"...)
 	}
+	for _, rule := range envRules {
+		ignores = append(ignores, rule+"\n"...)
+	}
 	path := filepath.Join(dir, s.Alias+".Dockerfile")
 	if err = saveFile(path, recipe); err != nil {
 		return nil, err
@@ -123,8 +126,12 @@ func dynamicPublisher(m Manifest, s ServicePlan) bool {
 	return m.Gateway != nil && m.Gateway.Mode == "external" && m.Gateway.Discovery == "registry" && s.Binding.HTTP != nil && s.Binding.HTTP.Route != nil
 }
 
-func renderBusiness(root, dir, owner string, lock imageLock, s ServicePlan) (map[string]any, error) {
-	build, err := writeRecipe(dir, s, lock)
+func renderBusiness(root, dir, owner string, lock imageLock, s ServicePlan, services map[string]Service) (map[string]any, error) {
+	envRules, err := buildEnvRules(root, s.Path, services)
+	if err != nil {
+		return nil, err
+	}
+	build, err := writeRecipe(dir, s, lock, envRules)
 	if err != nil {
 		return nil, err
 	}
@@ -179,7 +186,7 @@ func (r *runtimeState) render(ctx context.Context, p Plan, l imageLock, clusters
 		if _, ok := doc.Services[s.Alias]; ok {
 			return nil, fmt.Errorf("reserved service alias %s", s.Alias)
 		}
-		b, err := renderBusiness(r.root, r.dir, r.Owner, l, s)
+		b, err := renderBusiness(r.root, r.dir, r.Owner, l, s, p.Manifest.Services)
 		if err != nil {
 			return nil, fmt.Errorf("%s build: %w", s.Alias, err)
 		}

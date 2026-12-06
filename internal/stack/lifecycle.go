@@ -582,7 +582,7 @@ func (r *runtimeState) admitPublisher(ctx context.Context, doc *composeFile, p P
 	if _, err = pinStackAddress(ctx, p, s, r.Network, id); err != nil {
 		return "", err
 	}
-	body, err := renderBusiness(r.root, r.dir, r.Owner, l, *s)
+	body, err := renderBusiness(r.root, r.dir, r.Owner, l, *s, p.Manifest.Services)
 	if err != nil {
 		return "", err
 	}

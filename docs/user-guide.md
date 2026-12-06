@@ -209,6 +209,8 @@ goairix stack status
 | `.goairix/` | 本机生成的 Compose 配置、资源归属和运行记录，保留以便重启和停止 |
 | `local/` | 本机 env 文件、证书及业务配置等。与 `.goairix/` 一起由 stack 的 `.gitignore` 忽略 |
 
+服务的 `envFile` 在容器启动时加载。如果文件位于某个服务的源码目录，CLI 会按文件路径将它排除在该服务的 Docker 构建上下文之外，即使引用它的是另一个服务。
+
 ## 接入已有基础设施
 
 ### 使用已有 etcd
