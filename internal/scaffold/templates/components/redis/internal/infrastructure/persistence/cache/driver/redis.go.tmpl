@@ -7,9 +7,6 @@ import (
 	"time"
 
 	"github.com/redis/go-redis/v9"
-
-	"{{.Module}}/internal/infrastructure/config"
-	infraRedis "{{.Module}}/internal/infrastructure/pkg/redis"
 )
 
 // Redis redis驱动
@@ -18,12 +15,7 @@ type Redis struct {
 	keyPrefix string
 }
 
-// NewRedisCache borrows the clients opened explicitly by redis.Initialize.
-func NewRedisCache() *Redis {
-	return NewRedisWithClient(infraRedis.CacheClient(), config.Current().Redis.Cache.KeyPrefix)
-}
-
-// NewRedisWithClient binds profile caching to the acquired connection and startup key prefix.
+// NewRedisWithClient borrows the acquired connection and startup key prefix.
 func NewRedisWithClient(client redis.UniversalClient, prefix string) *Redis {
 	return &Redis{
 		client:    client,

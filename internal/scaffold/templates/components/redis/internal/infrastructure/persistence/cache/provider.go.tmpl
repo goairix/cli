@@ -1,39 +1,22 @@
 package cache
 
 import (
-	"io"
-	"time"
+	"strings"
 
+	"{{.Module}}/internal/infrastructure/config"
 	"{{.Module}}/internal/infrastructure/persistence/cache/contracts"
-	"{{.Module}}/internal/infrastructure/persistence/cache/driver"
+	"{{.Module}}/internal/infrastructure/persistence/cache/serializer"
 )
 
-// NewCacheDriver uses the initialized Redis pool or creates a private memory cache.
-func NewCacheDriver(driverName string) contracts.Cache {
-	if driverName == "redis" {
-		return driver.NewRedisCache()
+// NewTypedCache borrows the backend for the lifetime of this typed cache.
+func NewTypedCache[T any](namespace string, cache contracts.Cache) *TypedCache[T] {
+	s := serializer.NewJSONSerializer[T]()
+	if cfg := config.Current(); cfg != nil && cfg.Cache.Serializer == "msgpack" {
+		s = serializer.NewMsgpackSerializer[T]()
 	}
-	return driver.NewMemoryCache()
-}
-
-// NewTypedCacheWith constructs a private cache wrapper with an optional default TTL.
-// Call Close to stop the memory cache's expiry worker immediately.
-func NewTypedCacheWith[T any](driverName, namespace string, ttl time.Duration) *TypedCache[T] {
-	backend := NewCacheDriver(driverName)
-	c := NewTypedCache[T](namespace, backend)
-	if closer, ok := backend.(io.Closer); ok {
-		c.closeDriver = closer.Close
+	return &TypedCache[T]{
+		ns:         strings.TrimSpace(namespace),
+		cache:      cache,
+		serializer: s,
 	}
-	if ttl > 0 {
-		c.WithDefaultTTL(ttl)
-	}
-	return c
-}
-
-// Close releases a factory-owned driver. Drivers injected into NewTypedCache belong to the caller.
-func (c *TypedCache[T]) Close() error {
-	if c.closeDriver != nil {
-		return c.closeDriver()
-	}
-	return nil
 }

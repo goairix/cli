@@ -1342,7 +1342,7 @@
       "mode": 420
     },
     {
-      "source": "components/redis/internal/infrastructure/persistence/cache/provider_test.go.raw",
+      "source": "components/redis/internal/infrastructure/persistence/cache/provider_test.go.tmpl",
       "target": "internal/infrastructure/persistence/cache/provider_test.go",
       "component": "redis",
       "mode": 420
