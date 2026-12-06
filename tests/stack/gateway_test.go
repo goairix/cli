@@ -48,6 +48,42 @@ func waitGatewayGreeting(t *testing.T, addr, name, want string) {
 	t.Fatalf("gateway request for %s: expected %q, got %s (%v)", name, want, body, err)
 }
 
+// A healthy publisher must continue serving while the CLI reconciles the same inputs.
+func repeatUpUnderTraffic(t *testing.T, f runtimeFixture, addr string) {
+	t.Helper()
+	done := make(chan error, 1)
+	go func() {
+		out, err := localRun(f.root, nil, f.cli, "stack", "up")
+		if err != nil {
+			err = fmt.Errorf("repeat up: %w\n%s", err, out)
+		}
+		done <- err
+	}()
+	client := http.Client{Timeout: 2 * time.Second}
+	ticker := time.NewTicker(100 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		res, err := client.Get("http://" + addr + "/api/service/hello?name=Goairix")
+		if err != nil {
+			t.Errorf("request interrupted during repeat up: %v", err)
+		} else {
+			body, readErr := io.ReadAll(res.Body)
+			closeErr := res.Body.Close()
+			if readErr != nil || closeErr != nil || res.StatusCode != http.StatusOK || !strings.Contains(string(body), "Hello, Goairix!") {
+				t.Errorf("request during repeat up: HTTP %d, %s, %v", res.StatusCode, body, errors.Join(readErr, closeErr))
+			}
+		}
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Fatal(err)
+			}
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
 // Change the remote document between admission and Docker starting the publisher.
 // Killing this CLI while its Docker child is returning leaves the observed lease unrecorded.
 func interruptFirstPublication(t *testing.T, f runtimeFixture) {
@@ -251,8 +287,7 @@ func TestStackGatewayAdmission(t *testing.T) {
 		if err != nil || len(first.Kvs) != 1 || string(first.Kvs[0].Key) != obs.Key || first.Kvs[0].Lease != obs.Lease {
 			t.Fatalf("recovered lease mismatch: observed %+v, pool %v (%v)", obs, first, err)
 		}
-		f.run(f.cli, "stack", "up")
-		gatewayHello(t, addr)
+		repeatUpUnderTraffic(t, f, addr)
 		if got := f.run("docker", "inspect", "--format", "{{.Id}}", f.project+"-hello"); got != before {
 			t.Fatal("recreated a healthy publisher")
 		}
