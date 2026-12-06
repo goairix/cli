@@ -1,0 +1,251 @@
+package stack_test
+
+import (
+	"context"
+	"github.com/goairix/cli/internal/stack"
+	"gopkg.in/yaml.v3"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/goairix/cli/internal/stack/helper/wire"
+	clientv3 "go.etcd.io/etcd/client/v3"
+)
+
+func TestStackConfigTransactions(t *testing.T) {
+	requireEtcdE2E(t)
+	t.Run("ContainerNetwork", configFromContainerNetwork)
+	f := startEtcdFixture(t)
+	ctx := t.Context()
+	req := wire.Request{Operation: "seed", Endpoints: []string{f.URL}, ClusterID: f.ClusterID, Owner: "dev/shared", Document: []byte("secret: unpublished-in-logs")}
+	run := func() (wire.Result, error) { return wire.Execute(ctx, req) }
+	value := func(key string) (string, int64) {
+		t.Helper()
+		r, err := f.Client.Get(ctx, key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(r.Kvs) == 0 {
+			return "", 0
+		}
+		return string(r.Kvs[0].Value), r.Kvs[0].ModRevision
+	}
+	for _, key := range []string{"/config/order", "/routes/demo"} {
+		req.Key = key
+		if _, err := run(); err != nil {
+			t.Fatal(err)
+		}
+		v, rev := value(key)
+		if v != string(req.Document) || rev == 0 {
+			t.Fatal("seed missing")
+		}
+		_, mr := value(wire.Marker(req.Owner, key))
+		if rev != mr {
+			t.Fatal("seed was not atomic")
+		}
+		if _, err := run(); err != nil {
+			t.Fatal(err)
+		}
+		if _, r := value(key); r != rev {
+			t.Fatal("rewrote existing document")
+		}
+		if _, err := f.Client.Delete(ctx, key); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := run(); err != nil {
+			t.Fatal(err)
+		}
+		if _, r := value(key); r != 0 {
+			t.Fatal("restored deleted document")
+		}
+	}
+	req.Key = "/config/user"
+	existing, err := f.Client.Put(ctx, req.Key, "manual: content")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := run(); err != nil {
+		t.Fatal(err)
+	}
+	if _, r := value(req.Key); r != existing.Header.Revision {
+		t.Fatal("rewrote manual document")
+	}
+	req.Operation = "preview"
+	view, err := run()
+	if err != nil || strings.Contains(view.Diff, "manual") || strings.Contains(view.Diff, "secret") {
+		t.Fatalf("redaction: %v", err)
+	}
+	req.Operation = "publish"
+	req.Revision = view.Revision
+	advanced, err := f.Client.Put(ctx, req.Key, "another: writer")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := run(); err == nil {
+		t.Fatal("accepted stale revision")
+	}
+	if v, r := value(req.Key); r != advanced.Header.Revision || v != "another: writer" {
+		t.Fatal("changed new revision")
+	}
+	req.Revision = advanced.Header.Revision
+	if _, err := run(); err != nil {
+		t.Fatal(err)
+	}
+	if v, _ := value(req.Key); v != string(req.Document) {
+		t.Fatal("publish missing")
+	}
+	req.Key = "/config/new"
+	req.Revision = 0
+	if _, err := run(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := run(); err == nil {
+		t.Fatal("accepted stale create")
+	}
+	marks, err := f.Client.Get(ctx, wire.MarkerPrefix, clientv3.WithPrefix())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(marks.Kvs) != 3 {
+		t.Fatalf("markers: %d", len(marks.Kvs))
+	}
+	req.Operation = "seed"
+	req.Key = "/config/interrupted"
+	aborted, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, err := wire.Execute(aborted, req); err == nil {
+		t.Fatal("canceled seed unexpectedly committed")
+	}
+	if _, rev := value(wire.Marker(req.Owner, req.Key)); rev != 0 {
+		t.Fatal("marker after pre-commit interruption")
+	}
+	type outcome struct{ err error }
+	results := make(chan outcome, 2)
+	for _, doc := range []string{"one", "two"} {
+		next := req
+		next.Document = []byte(doc)
+		go func() { _, e := wire.Execute(ctx, next); results <- outcome{e} }()
+	}
+	for range 2 {
+		if e := (<-results).err; e != nil {
+			t.Fatal(e)
+		}
+	}
+	first, revision := value(req.Key)
+	_, marked := value(wire.Marker(req.Owner, req.Key))
+	if (first != "one" && first != "two") || revision == 0 || revision != marked {
+		t.Fatal("competing seed operations did not commit atomically")
+	}
+
+}
+
+func configFromContainerNetwork(t *testing.T) {
+	netID := privateStackNetwork(t)
+	f := startEtcdFixture(t, "--network", netID, "--network-alias", "owned-etcd")
+	ctx := t.Context()
+	root := t.TempDir()
+	rt := stack.EtcdRuntime{Network: netID, HelperImage: fixtureHelperImage(t)}
+	b := stack.Backend{Driver: "etcd", Mode: "external", Endpoints: []string{"http://owned-etcd:2379"}, ClusterID: f.ClusterID}
+	m := stack.Manifest{SchemaVersion: 1, Name: "fixture", Backends: map[string]stack.Backend{"primary": b, "alias": b}, ConfigCenter: &stack.ConfigCenter{Backend: "primary", KeyPrefix: "/config"}, Services: map[string]stack.Service{"order": {Path: "../order", ConfigKey: "/config/order"}}, Gateway: &stack.Gateway{Mode: "managed", Discovery: "static", Listen: "127.0.0.1:8080", RoutesFrom: stack.RoutesFrom{Type: "etcd", Backend: "alias", Key: "/config/routes"}}}
+	save := func() {
+		t.Helper()
+		doc, err := yaml.Marshal(m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, stack.ManifestFile), doc, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	snapshot := func() (string, int64) {
+		t.Helper()
+		resp, err := f.Client.Get(ctx, "/config/order")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(resp.Kvs) == 0 {
+			return "", 0
+		}
+		return string(resp.Kvs[0].Value), resp.Kvs[0].ModRevision
+	}
+	save()
+	cfg := fixturePrivateFile(t, "doc.yaml", []byte("sensitive: foo"))
+	if err := stack.VerifyStackEtcd(ctx, root, m, rt); err != nil {
+		t.Fatal(err)
+	}
+	if err := stack.SeedStackDocuments(ctx, root, m, rt, []byte("routes: []")); err != nil {
+		t.Fatal(err)
+	}
+	entire, err := f.Client.Get(ctx, "", clientv3.WithFromKey())
+	if err != nil || len(entire.Kvs) != 0 {
+		t.Fatal("external startup wrote to etcd")
+	}
+	var rev int64
+	err = stack.PublishStackConfig(ctx, root, "order", cfg, rt, func(view string) error {
+		if strings.Contains(view, "sensitive") || strings.Contains(view, "foo") || !strings.Contains(view, f.ClusterID) || !strings.Contains(view, "/config/order") {
+			t.Errorf("unexpected preview: %s", view)
+		}
+		put, e := f.Client.Put(ctx, "/config/order", "human: latest")
+		if e == nil {
+			rev = put.Header.Revision
+		}
+		return e
+	})
+	if err == nil || !strings.Contains(err.Error(), "preview again") {
+		t.Fatal(err)
+	}
+	if v, r := snapshot(); v != "human: latest" || rev != r {
+		t.Fatal("stale update replaced manual value")
+	}
+	m.Gateway.RoutesFrom.Key = "/config/order"
+	save()
+	err = stack.PublishStackConfig(ctx, root, "order", cfg, rt, func(string) error { t.Fatal("allowed reserved route preview"); return nil })
+	if err == nil || !strings.Contains(err.Error(), "routes") {
+		t.Fatal(err)
+	}
+	if _, r := snapshot(); r != rev {
+		t.Fatal("overwrote reserved route")
+	}
+	m.Gateway.RoutesFrom.Key = "/config/routes"
+	save()
+	if err := stack.PublishStackConfig(ctx, root, "order", cfg, rt, func(string) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if v, _ := snapshot(); v != "sensitive: foo" {
+		t.Fatal("publish wrote wrong bytes")
+	}
+
+	// A fresh runtime can recover exclusively from the owned cluster's durable markers.
+	m.Backends = map[string]stack.Backend{"primary": {Driver: "etcd", Mode: "managed", Members: 1}}
+	rt.Backends = map[string]stack.Backend{"primary": b}
+	m.Gateway.RoutesFrom.Backend = "primary"
+	routeBytes := []byte("routes: [{prefix: /demo, service: order}]")
+	if err := stack.SeedStackDocuments(ctx, root, m, rt, routeBytes); err != nil {
+		t.Fatal(err)
+	}
+	routes, err := f.Client.Get(ctx, "/config/routes")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(routes.Kvs) != 1 || string(routes.Kvs[0].Value) != string(routeBytes) {
+		t.Fatal("wrong route seed")
+	}
+	if _, err := f.Client.Delete(ctx, "/config/order"); err != nil {
+		t.Fatal(err)
+	}
+	m.Services["new"] = stack.Service{Path: "../new", ConfigKey: "/config/new", SeedFile: cfg}
+	if err := stack.SeedStackDocuments(ctx, t.TempDir(), m, rt, routeBytes); err != nil {
+		t.Fatal(err)
+	}
+	if _, rev := snapshot(); rev != 0 {
+		t.Fatal("restored deleted key after local state loss")
+	}
+	newKey, err := f.Client.Get(ctx, "/config/new")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(newKey.Kvs) != 1 || string(newKey.Kvs[0].Value) != "sensitive: foo" {
+		t.Fatal("wrong service seed")
+	}
+}
