@@ -170,6 +170,15 @@ func Status(ctx context.Context, root string, lang locale.Language) (string, err
 		if rec.Kind != "container" {
 			continue
 		}
+		alias, manager := strings.CutPrefix(rec.Service, "manager-")
+		alias, web := strings.CutSuffix(alias, "-web")
+		if _, managed := r.Managed[alias]; manager && web && managed && a.State == "running" {
+			addr, err := docker(ctx, "container", "port", a.ID, "80/tcp")
+			if err != nil {
+				return out.String(), err
+			}
+			fmt.Fprintf(&out, lang.Text("  etcd-manager %s: http://%s\n", "  etcd 管理端 %s：http://%s\n"), alias, addr)
+		}
 		for _, s := range r.Services {
 			if s.Alias != rec.Service {
 				continue

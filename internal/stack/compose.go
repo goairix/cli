@@ -177,6 +177,9 @@ func (r *runtimeState) render(ctx context.Context, p Plan, l imageLock, clusters
 	doc := &composeFile{Name: r.Project, Services: map[string]map[string]any{}, Networks: map[string]any{"default": map[string]any{"name": r.Network, "external": true}}, Volumes: map[string]any{}}
 	for _, c := range clusters {
 		c.compose(doc, l.Etcd)
+		if err := r.addManager(doc, p.Manifest, c.Alias); err != nil {
+			return nil, err
+		}
 	}
 	if g := p.Manifest.Gateway; g != nil && g.Mode == "managed" {
 		if err := addGatewayCompose(r.root, p, doc.Services, r.Network, l.Builder); err != nil {

@@ -53,6 +53,9 @@ func readPlanLock(root string, l *imageLock) (bool, error) {
 	if l.Etcd != "" && !lockMatchesImage(etcdTag, l.Etcd) {
 		return false, fmt.Errorf("%s: invalid locked etcd image", name)
 	}
+	if l.Manager != "" && l.Manager != managerCommit {
+		return false, fmt.Errorf("%s: unsupported etcd-manager commit", name)
+	}
 	if l.Gateway != "" && l.Gateway != gatewayCommit {
 		return false, fmt.Errorf("%s: unsupported gateway commit", name)
 	}
@@ -130,6 +133,11 @@ func planComposeServices(m Manifest) ([]string, error) {
 	for _, alias := range keys(m.Backends) {
 		b := m.Backends[alias]
 		if b.Mode == "managed" {
+			for _, role := range []string{"api", "web"} {
+				if err := add("manager-"+alias+"-"+role, "backends."+alias); err != nil {
+					return nil, err
+				}
+			}
 			for i := 1; i <= b.Members; i++ {
 				if err := add(fmt.Sprintf("etcd-%s-%d", alias, i), "backends."+alias); err != nil {
 					return nil, err

@@ -70,6 +70,7 @@ type imageLock struct {
 	Recipe  string            `yaml:"serviceRecipeSHA256"`
 	Builder string            `yaml:"builder"`
 	Etcd    string            `yaml:"etcd,omitempty"`
+	Manager string            `yaml:"etcdManagerCommit,omitempty"`
 	Gateway string            `yaml:"gatewayCommit,omitempty"`
 	Helper  string            `yaml:"helperSourcesSHA256,omitempty"`
 	Custom  map[string]string `yaml:"buildImages,omitempty"`
@@ -140,6 +141,10 @@ func lockImages(ctx context.Context, root string, m Manifest) (imageLock, error)
 	}
 	for _, b := range m.Backends {
 		if b.Mode == "managed" {
+			if l.Manager != "" && l.Manager != managerCommit {
+				return l, errors.New("unsupported locked etcd-manager commit")
+			}
+			l.Manager = managerCommit
 			l.Etcd, err = lockImage(ctx, etcdTag, l.Etcd)
 			if err != nil {
 				return l, err

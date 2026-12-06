@@ -14,6 +14,7 @@ import (
 )
 
 type clusterRecord struct {
+	ManagerInitialized                                     bool `json:",omitempty"`
 	online                                                 []string
 	Owner, Daemon, Project, Alias, Phase, Token, ClusterID string
 	Volumes, Members                                       map[string]string

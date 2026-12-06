@@ -381,6 +381,16 @@ func (r *runtimeState) apply(ctx context.Context, bootstrap bool) error {
 	if external {
 		r.Network = m.Network.External
 	}
+	if len(clusters) > 0 {
+		if err = buildManagerImages(ctx); err != nil {
+			return err
+		}
+	}
+	for _, alias := range keys(clusters) {
+		if err = initializeManager(ctx, r.dir, l.Builder, m, clusters[alias]); err != nil {
+			return fmt.Errorf("initialize etcd-manager %s: %w", alias, err)
+		}
+	}
 	doc, err := r.render(ctx, p, l, clusters)
 	if err != nil {
 		return err
@@ -509,6 +519,20 @@ func (r *runtimeState) apply(ctx context.Context, bootstrap bool) error {
 		s := &p.Services[i]
 		if err := r.startBusiness(ctx, doc, p, s, l); err != nil {
 			return err
+		}
+	}
+	for _, alias := range keys(clusters) {
+		c := clusters[alias]
+		if !c.ManagerInitialized {
+			c.ManagerInitialized = true
+			if err = c.save(r.history); err != nil {
+				return err
+			}
+		}
+		for _, role := range []string{"api", "web"} {
+			if _, err = r.start(ctx, doc, "manager-"+alias+"-"+role); err != nil {
+				return err
+			}
 		}
 	}
 	wanted := map[string]bool{}
