@@ -1,6 +1,7 @@
 package scaffold
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"errors"
@@ -222,6 +223,10 @@ func (p *Pack) prepare(ctx context.Context, dir string) error {
 		data, err := fs.ReadFile(p.FS, f.Source)
 		if err != nil {
 			return err
+		}
+		if p.Lock.SHA256 == legacy030Digest && f.Source == "tooling/generate.sh" {
+			// GNU find treats the braces in the legacy gofmt rule as a second file placeholder.
+			data = bytes.Replace(data, []byte("'interface{} -> any'"), []byte("'interface{ } -> any'"), 1)
 		}
 		if err := writePackFile(toolDir, f.Target, File{data, f.Mode}); err != nil {
 			return err

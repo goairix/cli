@@ -2,6 +2,7 @@ package scaffold
 
 import (
 	"context"
+	_ "embed"
 	"errors"
 	"fmt"
 	"io"
@@ -13,6 +14,12 @@ import (
 
 const releaseBase = "https://github.com/goairix/cli/releases/download/"
 const releaseAsset = "goairix-templates.zip"
+
+// The v0.3.0 release has no template asset. Preserve the published project lock offline.
+const legacy030Digest = "2b650b9c2f8c5fbacbe32f497da662fc4e9acae3ed23a34ccdcfc8bebb623081"
+
+//go:embed compat/templates-v0.3.0.zip
+var legacy030Archive []byte
 
 var releaseClient = &http.Client{
 	Timeout: 2 * time.Minute,
@@ -57,6 +64,9 @@ func ResolvePack(ctx context.Context, lock TemplateLock) (*Pack, error) {
 			return nil, fmt.Errorf("template %s: embedded archive metadata disagrees with project lock", lock.Version)
 		}
 		return p, nil
+	}
+	if lock.SHA256 == legacy030Digest {
+		return readPack(legacy030Archive, lock)
 	}
 	root, err := os.UserCacheDir()
 	if err != nil {

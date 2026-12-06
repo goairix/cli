@@ -72,6 +72,18 @@ func TestReleasePackIdentity(t *testing.T) {
 	}
 }
 
+func TestPublicV030ProjectLock(t *testing.T) {
+	lock := TemplateLock{Version: "v0.3.0", SHA256: legacy030Digest, AppCommit: "5893996e1a64852f45ae20b6871c43b9f356f449"}
+	p, err := ResolvePack(t.Context(), lock)
+	if err != nil || p.Lock != lock {
+		t.Fatalf("resolve published project lock: %v", err)
+	}
+	lock.AppCommit = strings.Repeat("0", 40)
+	if _, err := ResolvePack(t.Context(), lock); err == nil {
+		t.Fatal("accepted an incorrect app commit")
+	}
+}
+
 func TestEmbeddedFilesAndModes(t *testing.T) {
 	p, err := EmbeddedPack()
 	if err != nil {
