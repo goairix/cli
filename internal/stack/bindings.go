@@ -66,6 +66,27 @@ func backendURLs(m Manifest, name string) []string {
 	return urls
 }
 
+// Viper matches configuration keys case-insensitively and ignores empty environment values.
+func clearBackendAuth(doc map[string]any, group, section string) {
+	for k, v := range doc {
+		if !strings.EqualFold(k, group) {
+			continue
+		}
+		groups, _ := v.(map[string]any)
+		for sub, settings := range groups {
+			if !strings.EqualFold(sub, section) {
+				continue
+			}
+			fields, _ := settings.(map[string]any)
+			for field := range fields {
+				if strings.EqualFold(field, "username") || strings.EqualFold(field, "password") {
+					fields[field] = ""
+				}
+			}
+		}
+	}
+}
+
 func (s *ServicePlan) bindBackend(root string, m Manifest, name string, auth Auth, env string) error {
 	b := m.Backends[name]
 	if auth == (Auth{}) {
@@ -89,7 +110,7 @@ func (s *ServicePlan) bindBackend(root string, m Manifest, name string, auth Aut
 		if err != nil {
 			return err
 		}
-		if !info.Mode().IsRegular() || strings.ContainsAny(abs, ":\n") {
+		if !info.Mode().IsRegular() || info.Size() == 0 || strings.ContainsAny(abs, ":\n") {
 			return errors.New("invalid CA file")
 		}
 		mount := abs + ":/etc/goairix/certs/" + name + ".crt:ro"
@@ -147,6 +168,7 @@ func (s *ServicePlan) resolveBindings(root string, m Manifest, p scaffold.Projec
 		}
 	}
 	if wantsGateway {
+		clearBackendAuth(doc, "gateway", "etcd")
 		b := m.Registry.HTTP
 		urls := backendURLs(m, b.Backend)
 		if err := put(doc, "gateway.etcd.endpoints", urls); err != nil {
@@ -216,6 +238,7 @@ func (s *ServicePlan) resolveBindings(root string, m Manifest, p scaffold.Projec
 		}
 	}
 	if reg || discover {
+		clearBackendAuth(doc, "etcd", "grpc")
 		if !p.Has("registry") || m.Registry == nil || m.Registry.GRPC == nil {
 			return errors.New("gRPC discovery requires registry component and registry.grpc binding")
 		}
@@ -245,6 +268,7 @@ func (s *ServicePlan) resolveBindings(root string, m Manifest, p scaffold.Projec
 		}
 	}
 	if binding.ConfigKey != "" {
+		clearBackendAuth(doc, "config_center", "etcd")
 		if !p.Has("config-center") {
 			return errors.New("remote configuration requires goairix add config-center")
 		}

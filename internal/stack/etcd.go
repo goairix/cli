@@ -142,6 +142,9 @@ func (b EndpointBinding) execute(ctx context.Context, req wire.Request) (wire.Re
 	if a == (Auth{}) {
 		a = b.Backend.Auth
 	}
+	if err := wire.ValidateEndpointURLs(b.Backend.Endpoints, a != (Auth{}) || b.Backend.TLS.CAFile != ""); err != nil {
+		return res, fmt.Errorf("%s: %w", b.Purpose, err)
+	}
 	if a != (Auth{}) {
 		req.Username = os.Getenv(a.UsernameEnv)
 		req.Password = os.Getenv(a.PasswordEnv)
@@ -159,6 +162,9 @@ func (b EndpointBinding) execute(ctx context.Context, req wire.Request) (wire.Re
 		data, err := os.ReadFile(file)
 		if err != nil {
 			return res, fmt.Errorf("%s CA: %w", b.Purpose, err)
+		}
+		if len(bytes.TrimSpace(data)) == 0 {
+			return res, fmt.Errorf("%s: empty CA file", b.Purpose)
 		}
 		req.CA = data
 	}

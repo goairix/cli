@@ -66,14 +66,19 @@ func validate(r Request) (uint64, error) {
 }
 
 func ValidateEndpointURLs(endpoints []string, requireTLS bool) error {
+	scheme := ""
 	for i, ep := range endpoints {
 		u, err := url.Parse(ep)
-		if err != nil || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || (u.Path != "" && u.Path != "/") || (u.Scheme != "http" && u.Scheme != "https") {
+		if err != nil || !strings.HasPrefix(ep, u.Scheme+"://") || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || (u.Path != "" && u.Path != "/") || (u.Scheme != "http" && u.Scheme != "https") {
 			return fmt.Errorf("invalid etcd endpoint at index %d", i)
 		}
 		if u.Scheme != "https" && requireTLS {
 			return fmt.Errorf("%s requires TLS", u.Host)
 		}
+		if scheme != "" && scheme != u.Scheme {
+			return fmt.Errorf("mixed HTTP and HTTPS endpoints at index %d", i)
+		}
+		scheme = u.Scheme
 	}
 	return nil
 }
