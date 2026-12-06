@@ -213,14 +213,11 @@ func TestStackGatewayAdmission(t *testing.T) {
 	t.Run("ManagedRouteDocument", func(t *testing.T) {
 		f := newRuntimeFixture(t)
 		addr := freeAddr(t)
-		f.run(f.cli, "stack", "service", "new", "hello", "--go-module", "example.com/stack/hello", "--components", "http")
 		f.edit(func(m *stack.Manifest) {
 			m.Backends = map[string]stack.Backend{"routes": {Mode: "managed", Driver: "etcd", Members: 1}}
 			m.Gateway = &stack.Gateway{Mode: "managed", Listen: addr, Discovery: "static", RoutesFrom: stack.RoutesFrom{Type: "etcd", Backend: "routes", Key: "/dev/routes"}}
-			s := m.Services["hello"]
-			s.HTTP = &stack.HTTPBinding{Route: &stack.Route{Prefix: "/api/service", StripPrefix: true}}
-			m.Services["hello"] = s
 		})
+		f.run(f.cli, "stack", "service", "new", "service", "--go-module", "example.com/stack/service", "--components", "http")
 		f.run(f.cli, "stack", "up", "--bootstrap")
 		doc := f.run("docker", "exec", f.project+"-etcd-routes-1", "etcdctl", "get", "/dev/routes", "--print-value-only")
 		if !strings.Contains(doc, "strip_prefix: true") || !strings.Contains(doc, "prefix: /api/service") {

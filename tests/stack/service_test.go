@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -29,11 +30,45 @@ func TestStackServiceNew(t *testing.T) {
 	run(base, binary, "stack", "init", "demo")
 	root := filepath.Join(base, "demo")
 	dest := filepath.Join(base, "shop API")
-	run(root, binary, "stack", "service", "new", "inventory", "--go-module", "example.com/shop/inventory", "--components", "grpc-server", "--dir", dest)
-	m, err := stack.Load(root)
-	if err != nil || m.Services["inventory"].Path != "../shop API" {
-		t.Fatalf("registration = %+v, %v", m.Services, err)
+	// new and add should resolve the same bindings for the actual generated checkout.
+	const manifest = `schemaVersion: 1
+name: demo
+backends: {main: {mode: managed, driver: etcd, members: 1}}
+configCenter: {backend: main, keyPrefix: /demo/config}
+registry:
+  grpc: {backend: main, prefix: /demo/grpc}
+  http: {backend: main, prefix: /demo/http}
+gateway: {mode: managed, listen: '127.0.0.1:8080', discovery: registry, routesFrom: {type: file}}
+`
+	writeManifest := func(dir string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, stack.ManifestFile), []byte(manifest), 0600); err != nil {
+			t.Fatal(err)
+		}
 	}
+	writeManifest(root)
+	run(root, binary, "stack", "service", "new", "inventory", "--go-module", "example.com/shop/inventory",
+		"--components", "gateway,config-center,grpc-server,registry", "--dir", dest)
+	m, err := stack.Load(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := m.Services["inventory"]
+	if got.Path != "../shop API" || got.ConfigKey != "/demo/config/inventory" || got.HTTP == nil || got.HTTP.Route == nil ||
+		got.HTTP.Route.Prefix != "/api/inventory" || got.GRPC == nil || !got.GRPC.Register {
+		t.Fatalf("generated bindings: %+v", got)
+	}
+	other := filepath.Join(base, "second-stack")
+	if err := os.Mkdir(other, 0700); err != nil {
+		t.Fatal(err)
+	}
+	writeManifest(other)
+	run(other, binary, "stack", "service", "add", dest)
+	attached, err := stack.Load(other)
+	if err != nil || !reflect.DeepEqual(got, attached.Services["inventory"]) {
+		t.Fatalf("add and new disagree: %+v vs %+v (%v)", got, attached.Services["inventory"], err)
+	}
+
 	service, err := os.OpenRoot(dest)
 	if err != nil {
 		t.Fatal(err)
