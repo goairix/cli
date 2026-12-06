@@ -111,6 +111,101 @@ internal/
 
 领域服务和应用服务的构造函数返回接口。添加模块后，在对应接口中定义用例或领域规则，并在默认实现中实现方法。当前模板在 `internal/di/module.go` 的 `ModulesSet` 汇总业务集合。接入实际用例时，把 `modules.UserModuleSet` 加入集合，让对应入口的构造函数接收处理器，运行 `make wire`，再注册 HTTP 路由、RPC 方法或消息订阅。生成骨架本身不会对外开放新接口。
 
+## 用 Docker Compose 管理多个服务
+
+`goairix stack` 把部署清单放在独立目录。HTTP 客户端可以访问网关，网关再把请求转给服务。服务之间通过 gRPC 直连，固定地址和 etcd 服务发现都可选。单项目的代码生成仍在各自目录里用 `goairix add` 和 `goairix module add`。
+
+从各服务仓库的**上一级**执行下面的命令。交互终端可以在 `init` 向导里选网关、配置中心和注册发现，脚本中则先创建最小清单。
+
+```sh
+goairix stack init shop-dev
+cd shop-dev
+
+# 登记已有服务。--dry-run 先检查路径、模块与组件能力
+goairix stack service add ../example-order --as order --dry-run
+goairix stack service add ../example-order --as order
+goairix stack service add ../example-user --as user
+
+# 新服务默认生成在 ../greeter，可用 --dir 指定尚不存在的目录
+goairix stack service new greeter --go-module example.com/shop/greeter --components http
+goairix stack plan
+```
+
+`service add` 只读取已有项目的记录、Go module 和配置。部署时覆盖的值放在 stack 目录，包括 `goairix.stack.yaml`、镜像与构建输入锁 `goairix.stack.lock` 和本机的 `.goairix/`。前两份可纳入版本控制。实际口令由环境变量传入，服务专用的本地 env 文件可放到已忽略的 `local/`。
+
+### 本机启动网关和 etcd
+
+下面的清单片段使用三成员 etcd，网关读取本地路由配置。把 `services` 中的绑定合并到 `service add` 创建的对应条目。将 `members` 设为 `1` 可新建单成员开发集群。
+
+```yaml
+schemaVersion: 1
+name: shop-dev
+backends:
+  shared: {driver: etcd, mode: managed, members: 3}
+configCenter: {backend: shared, keyPrefix: /shop/config}
+registry:
+  http: {backend: shared, prefix: /shop/http}
+  grpc: {backend: shared, prefix: /shop/grpc}
+gateway:
+  mode: managed
+  listen: "127.0.0.1:8080"
+  routesFrom: {type: file}
+  discovery: registry
+services:
+  order:
+    path: ../example-order
+    envFile: local/rabbitmq.env
+    configKey: /shop/config/order
+    http: {route: {prefix: /api/order, stripPrefix: true}}
+    grpcClients:
+      user: {mode: discovery, serviceName: example-user.HelloService}
+  user:
+    path: ../example-user
+    envFile: local/rabbitmq.env
+    configKey: /shop/config/user
+    grpc: {register: true}
+```
+
+两个公开示例还需要可从业务容器访问的 RabbitMQ。在 `local/rabbitmq.env` 中设置两者共用的 `MQ_AMQP_HOST`、`MQ_AMQP_PORT`、`MQ_AMQP_USERNAME`、`MQ_AMQP_PASSWORD` 和 `MQ_AMQP_VHOST`。模板、数据库、消息队列的选择及业务代码由各服务仓库维护。
+
+```sh
+goairix stack plan
+goairix stack up --bootstrap
+goairix stack status
+curl 'http://127.0.0.1:8080/api/order/hello?name=Goairix'
+goairix stack config publish order --file ./local/order.yaml
+goairix stack down
+goairix stack up
+```
+
+首次分配托管卷需要 `--bootstrap`。日常重启使用 `up`，`down` 保留数据卷。端口冲突、卷丢失、成员数或集群身份变化时，根据命令报告的资源修复后重试。停止部署和回收自有容器时读取上次操作记录，即使服务源码已移走也能执行。生成文件使用现代 Compose Specification，运行命令为 `docker compose`。
+
+### 连接已有 etcd 和网关
+
+在 `backends` 声明已有集群，填入维护者提供的十六进制 cluster ID 和每个可从消费方容器访问的 URL。按用途引用同名后端即可共享集群，也可给配置、HTTP 发现和 gRPC 发现分别指定后端。
+
+```yaml
+backends:
+  shared:
+    driver: etcd
+    mode: external
+    clusterID: "替换为实际十六进制集群ID"
+    endpoints: ["https://etcd-1.internal:2379", "https://etcd-2.internal:2379"]
+    tls: {caFile: local/etcd-ca.pem}
+configCenter:
+  backend: shared
+  keyPrefix: /shop/config
+  auth: {usernameEnv: CONFIG_READER, passwordEnv: CONFIG_READER_PASSWORD}
+  publishAuth: {usernameEnv: CONFIG_WRITER, passwordEnv: CONFIG_WRITER_PASSWORD}
+```
+
+`up` 逐个核对端点和用途。托管后端按需初始化配置，已有集群由维护者管理。显式 `config publish` 只允许发布该服务绑定的业务 key，预览后的并发修改会导致发布失败。
+
+- **已有静态网关**。设置 `gateway.mode: external`、`baseURL`、`routesFrom` 和 `discovery: static`。为服务声明 `http.publish`，使用网关可达的宿主地址。启动后查看 `.goairix/gateway-routes.yaml`，由网关维护者部署路由和上游配置。
+- **已有动态网关**。设置 `discovery: registry`，在 `network.external` 填网关所在的 Docker 网络，`registry.http` 指向它已经订阅的 etcd 和前缀。为真实的 `app.name` 指定池策略，例如 `gateway.pools: {example-order: dedicated}`。专用池有其他实例时终止注册；显式选 `join` 允许加入共享池。加入前会核对已有路由的目标和前缀剥离设置。文件路由将维护方当前配置放在 stack 目录，并在 `routesFrom.file` 填写相对路径。etcd 路由直接读取声明的 key。业务进程启动前从网关网络验证其实际注册地址。网关的路由文档仍由维护者发布。
+- **验证转发**。在服务的 `http` 下可声明 `probe: {path: /api/order/version, contains: "order-service"}`。使用已有、只读且能识别上游的接口。`status` 核对 HTTP 状态和响应内容。受保护接口可用 `bearerEnv` 引用 HTTPS 探测凭据。
+- **服务直连**。普通 HTTP 服务只需 `http.publish`。gRPC 服务端通过 `grpc.register` 决定是否发布实例。调用方可声明 `grpcClients.user: {mode: fixed, address: "user:9090"}` 指向已有业务目标，或使用上例的发现名。
+
 ## 工具如何工作
 
 生成服务只需要安装 CLI、Go 和 Git。首次运行时需要能下载所选组件及其生成工具。服务提交了 Wire 代码和所选协议的 Go 绑定，其他开发者检出后可直接执行 `GOWORK=off go test ./...`。需要改装配或协议时，可在服务根目录运行以下命令。
