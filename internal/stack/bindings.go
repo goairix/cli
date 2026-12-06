@@ -361,7 +361,8 @@ func previewBindings(root string, p scaffold.Project, b Service, m Manifest) err
 
 // Viper Sub retains the parent path. Generated services also set that section as their
 // environment prefix, so AutomaticEnv checks e.g. SERVER_SERVER_HTTP_HOST before BindEnv.
-func pinSectionEnvironment(env map[string]string) {
+func (s *ServicePlan) pinSectionEnvironment() {
+	env := s.Environment
 	for _, key := range keys(env) {
 		var auto string
 		switch {
@@ -382,6 +383,9 @@ func pinSectionEnvironment(env map[string]string) {
 		}
 		if auto != "" {
 			env[auto] = env[key]
+			if ref, ok := s.SecretRefs[key]; ok {
+				s.SecretRefs[auto] = ref
+			}
 		}
 	}
 }
@@ -408,7 +412,7 @@ func prepareBindings(root string, p scaffold.Project, data []byte, s *ServicePla
 	if err = s.resolveBindings(root, m, p, doc); err != nil {
 		return err
 	}
-	pinSectionEnvironment(s.Environment)
+	s.pinSectionEnvironment()
 	if b.EnvFile != "" {
 		dir, err := os.OpenRoot(root)
 		if err != nil {

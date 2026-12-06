@@ -83,7 +83,11 @@ func TestStackBindingRoles(t *testing.T) {
 
 func TestPinViperSubsectionEnvironment(t *testing.T) {
 	env := map[string]string{"SERVER_HTTP_HOST": "10.1.0.1", "SERVER_GRPC_HOST": "10.2.0.1", "GRPC_CLIENT_TARGETS_USER_ADDRESS": "user:9000", "GRPC_ETCD_PREFIX": "/dev/grpc", "GATEWAY_ETCD_PASSWORD": "${MY_PASSWORD:?}", "APP_NAME": "orders"}
-	pinSectionEnvironment(env)
+	p := ServicePlan{Environment: env, SecretRefs: map[string]string{"GATEWAY_ETCD_PASSWORD": "MY_PASSWORD"}}
+	p.pinSectionEnvironment()
+	if p.SecretRefs["GATEWAY_GATEWAY_ETCD_PASSWORD"] != "MY_PASSWORD" {
+		t.Fatal("subsection credential reference missing")
+	}
 	for name, value := range map[string]string{"SERVER_SERVER_HTTP_HOST": "10.1.0.1", "SERVER_SERVER_GRPC_HOST": "10.2.0.1", "GRPC_CLIENT_GRPC_CLIENT_TARGETS_USER_ADDRESS": "user:9000", "ETCD_ETCD_GRPC_KEY_PREFIX": "/dev/grpc", "GATEWAY_GATEWAY_ETCD_PASSWORD": "${MY_PASSWORD:?}", "APP_APP_NAME": "orders"} {
 		if env[name] != value {
 			t.Errorf("%s not pinned", name)
