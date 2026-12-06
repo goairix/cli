@@ -47,6 +47,9 @@ func stackCommand(ctx context.Context, root string, args []string, in io.Reader,
 		f.SetOutput(out)
 		dry := f.Bool("dry-run", false, "validate without writing")
 		prompts := stackPrompts{reader: bufio.NewReader(in), output: out}
+		choose := func(a stack.ServiceAttachment) (stack.Service, error) {
+			return prompts.attachBindings(a, tty)
+		}
 		switch args[1] {
 		case "add":
 			as := f.String("as", "", "service alias")
@@ -56,9 +59,7 @@ func stackCommand(ctx context.Context, root string, args []string, in io.Reader,
 			if f.NArg() != 0 {
 				return errors.New("unexpected service add arguments")
 			}
-			choose := func(a stack.ServiceAttachment) (stack.Service, error) {
-				return prompts.attachBindings(a, tty)
-			}
+
 			if err := stack.AttachService(ctx, root, args[2], *as, choose, *dry); err != nil {
 				return err
 			}
@@ -91,19 +92,15 @@ func stackCommand(ctx context.Context, root string, args []string, in io.Reader,
 			for i := range choices {
 				choices[i] = strings.TrimSpace(choices[i])
 			}
-			requested, err := newServiceBindings(tty, &prompts, root, args[2])
-			if err != nil {
-				return err
-			}
 			if *dry {
-				message, err := stack.PreviewNewService(ctx, root, args[2], *module, *dir, choices, requested)
+				message, err := stack.PreviewNewService(ctx, root, args[2], *module, *dir, choices, choose)
 				if err != nil {
 					return err
 				}
 				_, err = fmt.Fprintln(out, message)
 				return err
 			}
-			if err := stack.ApplyNewService(ctx, root, args[2], *module, *dir, choices, requested, false); err != nil {
+			if err := stack.ApplyNewService(ctx, root, args[2], *module, *dir, choices, choose, false); err != nil {
 				return err
 			}
 		default:
@@ -218,40 +215,6 @@ func (p *stackPrompts) backend(m *stack.Manifest, purpose string) string {
 	}
 	m.Backends[name] = b
 	return name
-}
-
-// newServiceBindings collects bindings for a project that has not been generated yet.
-func newServiceBindings(tty bool, p *stackPrompts, root, alias string) (*stack.Service, error) {
-	if !tty {
-		return nil, nil
-	}
-	if p.ask("Configure deployment bindings now? (yes/no)", "no") != "yes" {
-		return nil, p.err
-	}
-	m, err := stack.Load(root)
-	if err != nil {
-		return nil, err
-	}
-	s := &stack.Service{}
-	if c := m.ConfigCenter; c != nil && p.ask("Read remote configuration? (yes/no)", "no") == "yes" {
-		s.ConfigKey = p.ask("Configuration key", strings.TrimRight(c.KeyPrefix, "/")+"/"+alias)
-	}
-	publish := p.ask("HTTP host:port to publish (empty to skip)", "")
-	var route *stack.Route
-	if m.Gateway != nil {
-		if prefix := p.ask("Gateway HTTP route prefix (empty to skip)", ""); prefix != "" {
-			route = &stack.Route{Prefix: prefix, StripPrefix: p.ask("Strip route prefix? (yes/no)", "yes") == "yes"}
-		}
-	}
-	if publish != "" || route != nil {
-		s.HTTP = &stack.HTTPBinding{Publish: publish, Route: route}
-	}
-	if m.Registry != nil && m.Registry.GRPC != nil && p.ask("Register the gRPC listener? (yes/no)", "no") == "yes" {
-		s.GRPC = &stack.GRPCBinding{Register: true}
-	}
-	p.grpcTargets(s)
-	s.EnvFile = p.ask("Environment file relative to stack (optional)", "")
-	return s, p.err
 }
 
 func (p *stackPrompts) grpcTargets(s *stack.Service) {

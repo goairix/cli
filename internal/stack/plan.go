@@ -27,6 +27,10 @@ type ServicePlan struct {
 
 // BuildPlan performs no network operations and never writes into a project.
 func BuildPlan(root string, m Manifest) (Plan, error) {
+	return buildPlan(root, m, resolveService)
+}
+
+func buildPlan(root string, m Manifest, resolve func(string, string, Service, Manifest) (ServicePlan, error)) (Plan, error) {
 	plan := Plan{Manifest: m}
 	if err := m.Validate(); err != nil {
 		return plan, err
@@ -50,12 +54,9 @@ func BuildPlan(root string, m Manifest) (Plan, error) {
 		return plan, err
 	}
 	for _, alias := range keys(m.Services) {
-		svc, err := resolveService(root, alias, m.Services[alias], m)
+		svc, err := resolve(root, alias, m.Services[alias], m)
 		if err != nil {
 			return plan, fmt.Errorf("services.%s: %w", alias, err)
-		}
-		if err := checkPlanBuild(svc); err != nil {
-			return plan, fmt.Errorf("services.%s build: %w", alias, err)
 		}
 		for _, existing := range plan.Services {
 			if overlaps(existing.Path, svc.Path) || existing.Module == svc.Module || existing.Name == svc.Name {

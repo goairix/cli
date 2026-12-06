@@ -133,9 +133,9 @@ goairix stack plan
 
 `service add` 只读取已有项目的记录、Go module 和配置。部署时覆盖的值放在 stack 目录，包括 `goairix.stack.yaml`、镜像与构建输入锁 `goairix.stack.lock` 和本机的 `.goairix/`。前两份可纳入版本控制。实际口令由环境变量传入，服务专用的本地 env 文件可放到已忽略的 `local/`。
 
-### 添加服务时的默认配置
+### 接入和创建服务时的默认配置
 
-`stack service add` 读取当前 stack 清单和服务自身的组件、监听开关。终端会先显示算出的绑定，回车即可接受，选 `yes` 可以逐项修改或关闭。脚本使用同一组默认值，`--dry-run` 可在写入前查看。指定 `--as order` 时使用别名 `order`，省略时取项目 `.goairix.yaml` 中的名称。
+`stack service add` 和 `stack service new` 共用当前 stack 的默认绑定。`add` 读取已有项目的组件和监听开关，`new` 读取所选组件渲染出的项目配置。终端会先显示算出的绑定，回车即可接受，选 `yes` 可以逐项修改或关闭。脚本使用同一组默认值，`--dry-run` 可在写入前查看。`new` 使用新服务名作为别名。`add` 可用 `--as order` 指定别名，省略时取项目 `.goairix.yaml` 中的名称。
 
 | 已有 stack 配置 | 添加服务时的默认行为 |
 | --- | --- |
@@ -144,7 +144,7 @@ goairix stack plan
 | 外部网关 | 动态模式按服务实际的 `app.name` 核对 `gateway.pools` 分配；静态模式需要填写网关可达的 `http.publish`。缺少这些接入条件时，预览会显示原因，服务可先独立登记。 |
 | `registry.grpc` | 具有 `registry` 组件且已开启 gRPC 监听的服务，默认使用该后端和前缀注册。出站 gRPC 调用目标由各服务单独指定。 |
 
-已登记的服务再次添加时沿用保存的条目，包括手工指定的 key、路由和已关闭的绑定。调整已登记服务时，编辑 `goairix.stack.yaml`，再用 `goairix stack plan` 检查。
+新建服务中断后，以原命令重试会沿用创建前确认的绑定。已登记的服务再次添加时沿用保存的条目，包括手工指定的 key、路由和已关闭的绑定。调整已登记服务时，编辑 `goairix.stack.yaml`，再用 `goairix stack plan` 检查。
 
 ### 本机启动网关和 etcd
 

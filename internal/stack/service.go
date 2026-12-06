@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -103,12 +104,18 @@ func checkRegistration(root, target, alias, module string, m Manifest) (Service,
 	return entry, same, nil
 }
 
-func validateRegistration(root, alias string, s Service, m Manifest) error {
+// withService builds the candidate manifest without mutating the snapshot used for publication.
+func (m Manifest) withService(alias string, s Service) Manifest {
+	m.Services = maps.Clone(m.Services)
 	if m.Services == nil {
 		m.Services = map[string]Service{}
 	}
 	m.Services[alias] = s
-	_, err := BuildPlan(root, m)
+	return m
+}
+
+func validateRegistration(root, alias string, s Service, m Manifest) error {
+	_, err := BuildPlan(root, m.withService(alias, s))
 	return err
 }
 
@@ -117,13 +124,40 @@ func AddService(ctx context.Context, root, path, alias string, dry bool) error {
 	return AttachService(ctx, root, path, alias, nil, dry)
 }
 
-// ServiceAttachment contains the deployment choices available for an existing checkout.
+// ServiceAttachment contains the deployment choices available for a service.
 type ServiceAttachment struct {
 	ServicePlan
 	Manifest      Manifest
 	Registered    bool
 	HasGRPCClient bool
 	GatewayNote   string
+}
+
+// BindingSelector optionally lets the caller customize a service's proposed deployment bindings.
+type BindingSelector func(ServiceAttachment) (Service, error)
+
+func (choose BindingSelector) selectFor(m Manifest, project scaffold.Project, base ServicePlan, registered bool) (Service, error) {
+	a := ServiceAttachment{
+		ServicePlan:   base,
+		Manifest:      m,
+		Registered:    registered,
+		HasGRPCClient: project.Has("grpc-client"),
+	}
+	if !registered {
+		a.setDefaults(project)
+	}
+	if choose == nil {
+		return a.Binding, nil
+	}
+	selected, err := choose(a)
+	selected.Path = base.Binding.Path
+	return selected, err
+}
+
+// Service entries are checked separately so unrelated registrations can finish during a prompt.
+func (m Manifest) deploymentSettings() Manifest {
+	m.Services = nil
+	return m
 }
 
 func (a *ServiceAttachment) setDefaults(project scaffold.Project) {
@@ -151,7 +185,7 @@ func (a *ServiceAttachment) setDefaults(project scaffold.Project) {
 }
 
 // AttachService selects bindings before taking the write lock. Repeated additions keep the saved entry.
-func AttachService(ctx context.Context, root, path, alias string, choose func(ServiceAttachment) (Service, error), dry bool) error {
+func AttachService(ctx context.Context, root, path, alias string, choose BindingSelector, dry bool) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -205,35 +239,20 @@ func AttachService(ctx context.Context, root, path, alias string, choose func(Se
 		if err != nil {
 			return err
 		}
-		// Other services can be added while the operator answers; BuildPlan rechecks them under the lock.
-		deployment := m
-		deployment.Services = nil
+		deployment := m.deploymentSettings()
 		if !write || choose == nil {
 			base, err := resolveService(root, alias, s, m)
 			if err != nil {
 				return err
 			}
-			attachment := ServiceAttachment{
-				ServicePlan:   base,
-				Manifest:      m,
-				Registered:    same,
-				HasGRPCClient: p.Has("grpc-client"),
-			}
-			if !same {
-				attachment.setDefaults(p)
-			}
-			selected = attachment.Binding
-			if choose != nil {
-				selected, err = choose(attachment)
-				if err != nil {
-					return err
-				}
+			selected, err = choose.selectFor(m, p, base, same)
+			if err != nil {
+				return err
 			}
 			preview = deployment
 		} else if !same && !reflect.DeepEqual(deployment, preview) {
 			return errors.New("stack manifest changed since the binding preview; retry service add")
 		}
-		selected.Path = s.Path
 		if same && !reflect.DeepEqual(s, selected) {
 			return fmt.Errorf("%s already registered; edit %s to change its bindings", alias, ManifestFile)
 		}

@@ -91,6 +91,104 @@ func TestStackServiceNewRecovery(t *testing.T) {
 			}
 		})
 	}
+	t.Run("KeepConfirmedBindings", func(t *testing.T) {
+		root, target := fresh(t)
+		writeTestFile(t, filepath.Join(root, ManifestFile), `schemaVersion: 1
+name: test-dev
+backends: {etcd: {driver: etcd, mode: managed, members: 1}}
+configCenter: {backend: etcd, keyPrefix: /dev/config}
+gateway: {mode: managed, listen: '127.0.0.1:8080', discovery: static, routesFrom: {type: file}}
+`)
+		stop := errors.New("interrupt after publish")
+		prompts := 0
+		c := serviceCreator{
+			generate: createFixtureCandidate,
+			choose: func(a ServiceAttachment) (Service, error) {
+				prompts++
+				s := a.Binding
+				if s.ConfigKey != "/dev/config/store" || s.HTTP == nil || s.HTTP.Route.Prefix != "/api/store" {
+					t.Fatalf("unexpected defaults: %+v", s)
+				}
+				s.ConfigKey = ""
+				s.HTTP.Route = &Route{Prefix: "/shop"}
+				return s, nil
+			},
+			checkpoint: func(stage string) error {
+				if stage == "published" {
+					return stop
+				}
+				return nil
+			},
+		}
+		run := func(dry bool) error {
+			return c.run(t.Context(), root, "store", "example.com/store", target, []string{"http", "config-center"}, dry)
+		}
+		if err := run(false); !errors.Is(err, stop) {
+			t.Fatal(err)
+		}
+		c.checkpoint = nil
+		if err := run(true); err != nil {
+			t.Fatal(err)
+		}
+		if err := run(false); err != nil {
+			t.Fatal(err)
+		}
+		m, err := Load(root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s := m.Services["store"]
+		if prompts != 1 || s.ConfigKey != "" || s.HTTP == nil || s.HTTP.Route == nil || *s.HTTP.Route != (Route{Prefix: "/shop"}) {
+			t.Fatalf("recovery changed selected bindings: prompts=%d, entry=%+v", prompts, s)
+		}
+	})
+	t.Run("StackChangesDuringSelection", func(t *testing.T) {
+		root, target := fresh(t)
+		const changed = "schemaVersion: 1\nname: test-dev\ngateway: {mode: managed, listen: '127.0.0.1:8080', discovery: static, routesFrom: {type: file}}\n"
+		c := serviceCreator{
+			generate: func(context.Context, *os.Root, scaffold.Project) error {
+				t.Fatal("generated with unconfirmed stack settings")
+				return nil
+			},
+			choose: func(a ServiceAttachment) (Service, error) {
+				writeTestFile(t, filepath.Join(root, ManifestFile), changed)
+				return a.Binding, nil
+			},
+		}
+		err := c.run(t.Context(), root, "store", "example.org/store", target, []string{"http"}, false)
+		if err == nil || !strings.Contains(err.Error(), "changed since preview") {
+			t.Fatalf("unexpected result: %v", err)
+		}
+		if entries, err := os.ReadDir(root); err != nil || len(entries) != 1 {
+			t.Fatal("stale selection wrote stack state")
+		}
+		if _, err := os.Stat(target); !errors.Is(err, os.ErrNotExist) {
+			t.Fatal("stale selection created a service")
+		}
+	})
+	t.Run("InheritedRouteConflictBeforeGeneration", func(t *testing.T) {
+		root, target := fresh(t)
+		serviceFixture(t, filepath.Join(filepath.Dir(root), "other"), "other", "example.org/other")
+		writeTestFile(t, filepath.Join(root, ManifestFile), `schemaVersion: 1
+name: test-dev
+gateway: {mode: managed, listen: '127.0.0.1:8080', discovery: static, routesFrom: {type: file}}
+services: {other: {path: ../other, http: {route: {prefix: /api/store}}}}
+`)
+		before := snapshotService(t, filepath.Dir(root))
+		c := serviceCreator{generate: func(context.Context, *os.Root, scaffold.Project) error {
+			t.Fatal("started generation despite route conflict")
+			return nil
+		}}
+		for _, dry := range []bool{true, false} {
+			if err := c.run(t.Context(), root, "store", "example.org/store", target, []string{"http"}, dry); err == nil || !strings.Contains(err.Error(), "HTTP route conflict") {
+				t.Fatalf("expected inherited route conflict, got %v", err)
+			}
+		}
+		if !maps.Equal(before, snapshotService(t, filepath.Dir(root))) {
+			t.Fatal("route conflict changed filesystem")
+		}
+	})
+
 	for _, copyMarker := range []bool{true, false} {
 		root, path := fresh(t)
 		stop := errors.New("interrupt")

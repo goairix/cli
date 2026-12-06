@@ -28,7 +28,7 @@ type serviceOperation struct {
 
 type serviceCreator struct {
 	action     *string
-	binding    *Service
+	choose     BindingSelector
 	generate   func(context.Context, *os.Root, scaffold.Project) error
 	checkpoint func(string) error
 }
@@ -46,14 +46,14 @@ func NewService(ctx context.Context, root, name, module, dir string, components 
 }
 
 // ApplyNewService journals the requested bindings together with the generated project identity.
-func ApplyNewService(ctx context.Context, root, name, module, dir string, components []string, requested *Service, dry bool) error {
-	return (serviceCreator{binding: requested, generate: scaffold.GenerateCandidate}).run(ctx, root, name, module, dir, components, dry)
+func ApplyNewService(ctx context.Context, root, name, module, dir string, components []string, choose BindingSelector, dry bool) error {
+	return (serviceCreator{choose: choose, generate: scaffold.GenerateCandidate}).run(ctx, root, name, module, dir, components, dry)
 }
 
 // PreviewNewService validates the same operation and describes any pending recovery.
-func PreviewNewService(ctx context.Context, root, name, module, dir string, components []string, requested *Service) (string, error) {
+func PreviewNewService(ctx context.Context, root, name, module, dir string, components []string, choose BindingSelector) (string, error) {
 	var action string
-	runner := serviceCreator{action: &action, binding: requested}
+	runner := serviceCreator{action: &action, choose: choose}
 	err := runner.run(ctx, root, name, module, dir, components, true)
 	return action, err
 }
@@ -123,6 +123,9 @@ type creation struct {
 	stack, parent, state                  *os.Root
 	root, rootArg, dest, target, parentID string
 	project                               scaffold.Project
+	pack                                  *scaffold.Pack
+	config                                []byte
+	selected                              Service
 	manifest                              Manifest
 	original, journal                     []byte
 	op                                    serviceOperation
@@ -170,7 +173,19 @@ func (c serviceCreator) run(ctx context.Context, rootArg, name, module, dir stri
 		return err
 	}
 	defer func() { _ = stack.Close() }()
-	req := creation{serviceCreator: c, ctx: ctx, stack: stack, parent: parent, root: root, rootArg: rootArg, dest: dest, target: target, parentID: parentID, project: p}
+	req := creation{
+		serviceCreator: c,
+		ctx:            ctx,
+		stack:          stack,
+		parent:         parent,
+		root:           root,
+		rootArg:        rootArg,
+		dest:           dest,
+		target:         target,
+		parentID:       parentID,
+		project:        p,
+		pack:           pack,
+	}
 	if err := req.execute(true); err != nil || dry {
 		return err
 	}
@@ -205,11 +220,12 @@ func (t *creation) checkPaths() error {
 	return rejectProjectAncestors(filepath.Dir(real))
 }
 
-// execute takes a copy so a lock acquired after preview reloads all mutable inputs.
-func (t creation) execute(preview bool) error {
+// execute reloads the manifest and journal under the write lock, retaining the operator's selection.
+func (t *creation) execute(preview bool) error {
 	if err := t.checkPaths(); err != nil {
 		return err
 	}
+	previous := t.manifest.deploymentSettings()
 	var err error
 	t.manifest, t.original, err = readManifestSnapshot(t.stack, t.root)
 	if err != nil {
@@ -220,14 +236,8 @@ func (t creation) execute(preview bool) error {
 	if err != nil {
 		return err
 	}
-	if t.binding != nil {
-		next := *t.binding
-		next.Path = entry.Path
-		if t.registered && !reflect.DeepEqual(entry, next) {
-			return errors.New("existing service bindings differ from the requested ones")
-		}
-		entry = next
-	}
+	previousJournal := t.journal
+	t.journal = nil
 	t.state, err = stateDirectory(t.stack, false)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
@@ -239,6 +249,9 @@ func (t creation) execute(preview bool) error {
 			return err
 		}
 	}
+	if !preview && (!bytes.Equal(previousJournal, t.journal) || !reflect.DeepEqual(previous, t.manifest.deploymentSettings())) {
+		return errors.New("stack deployment or pending creation changed since preview; retry service new")
+	}
 	hash := sha256.Sum256(t.original)
 	digest := hex.EncodeToString(hash[:])
 	if t.journal == nil {
@@ -248,13 +261,14 @@ func (t creation) execute(preview bool) error {
 		if t.registered {
 			return fmt.Errorf("service %s already registered", t.project.Name)
 		}
-		if _, err := BuildPlan(t.root, t.manifest); err != nil {
-			return err
-		}
-		if t.binding != nil {
-			if err := previewBindings(t.root, t.project, entry, t.manifest); err != nil {
+		if preview {
+			if err := t.selectBindings(entry); err != nil {
 				return err
 			}
+		}
+		withService := t.manifest.withService(t.project.Name, t.selected)
+		if _, err := buildPlan(t.root, withService, t.resolveService); err != nil {
+			return err
 		}
 		if preview {
 			return t.describe("Create and register")
@@ -266,7 +280,17 @@ func (t creation) execute(preview bool) error {
 			}
 			defer func() { _ = t.state.Close() }()
 		}
-		t.op = serviceOperation{ID: rand.Text(), Target: t.target, Alias: t.project.Name, Module: t.project.Module, Components: t.project.Components, ManifestDigest: digest, ParentID: t.parentID, Entry: entry, Stage: "building"}
+		t.op = serviceOperation{
+			ID:             rand.Text(),
+			Target:         t.target,
+			Alias:          t.project.Name,
+			Module:         t.project.Module,
+			Components:     t.project.Components,
+			ManifestDigest: digest,
+			ParentID:       t.parentID,
+			Entry:          t.selected,
+			Stage:          "building",
+		}
 		if err := t.save(); err != nil {
 			return err
 		}
@@ -291,6 +315,48 @@ func (t creation) execute(preview bool) error {
 	return t.finish(preview)
 }
 
+// selectBindings uses the generated baseline before creating a directory or taking the write lock.
+func (t *creation) selectBindings(entry Service) error {
+	files, err := t.pack.Render(t.project)
+	if err != nil {
+		return err
+	}
+	t.config = files["configs/config.yaml"].Data
+	base, err := t.resolveService(t.root, t.project.Name, entry, t.manifest)
+	if err != nil {
+		return err
+	}
+	t.selected, err = t.choose.selectFor(t.manifest, t.project, base, false)
+	if err != nil {
+		return err
+	}
+	if name := t.selected.ConfigFile; name != "" {
+		file, ok := files[name]
+		if !ok {
+			return fmt.Errorf("configuration %q is absent from the selected template", name)
+		}
+		t.config = file.Data
+	}
+	return nil
+}
+
+// The candidate exists only in the selected template until generation; existing services use their checkouts.
+func (t *creation) resolveService(root, alias string, binding Service, m Manifest) (ServicePlan, error) {
+	if alias != t.project.Name {
+		return resolveService(root, alias, binding, m)
+	}
+	s := ServicePlan{
+		Alias:       alias,
+		Path:        t.target,
+		Module:      t.project.Module,
+		Binding:     binding,
+		Environment: map[string]string{},
+		SecretRefs:  map[string]string{},
+	}
+	err := prepareBindings(root, t.project, t.config, &s, m)
+	return s, err
+}
+
 func (t *creation) resume(entry Service, digest string) error {
 	if err := json.Unmarshal(t.journal, &t.op); err != nil {
 		return fmt.Errorf("invalid service creation journal: %w", err)
@@ -302,7 +368,8 @@ func (t *creation) resume(entry Service, digest string) error {
 	if o.Stage != "building" && o.Stage != "prepared" && o.Stage != "registered" {
 		return errors.New("invalid service creation stage")
 	}
-	if (!t.registered && o.ManifestDigest != digest) || !reflect.DeepEqual(entry, o.Entry) {
+	// Before registration the journal is the source of the confirmed bindings, including explicit opt-outs.
+	if o.Entry.Path != entry.Path || (!t.registered && o.ManifestDigest != digest) || (t.registered && !reflect.DeepEqual(entry, o.Entry)) {
 		return fmt.Errorf("%s changed after service creation began", ManifestFile)
 	}
 	return nil

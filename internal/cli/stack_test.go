@@ -58,8 +58,7 @@ func TestStackServiceInteractiveDryRun(t *testing.T) {
 	}
 }
 
-func TestStackServiceAddInheritsExistingStack(t *testing.T) {
-	const manifest = `schemaVersion: 1
+const bindingStackManifest = `schemaVersion: 1
 name: shop
 backends:
   cluster: {driver: etcd, mode: managed, members: 1}
@@ -73,6 +72,53 @@ gateway:
   routesFrom: {type: etcd, backend: cluster, key: /team/gateway/routes}
   discovery: registry
 `
+
+func TestStackServiceNewBindingPreview(t *testing.T) {
+	for _, tc := range []struct {
+		name, components, answers, want string
+		tty                             bool
+	}{
+		{"script", "gateway,config-center,grpc-server,registry", "", "gRPC registry: cluster, prefix /team/grpc", false},
+		{"accept", "gateway,config-center", "\n", "registry route /api/orders -> orders", true},
+		{"http-only", "http", "", "Configuration: local\n  Gateway: off", false},
+		{"opt-out", "gateway,config-center", "yes\nno\n\nno\n\n", "Selected bindings for orders (app.name: orders)\n  Configuration: local\n  Gateway: off", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			base := t.TempDir()
+			root := filepath.Join(base, "shop")
+			if err := os.Mkdir(root, 0700); err != nil {
+				t.Fatal(err)
+			}
+			manifest := filepath.Join(root, stack.ManifestFile)
+			if err := os.WriteFile(manifest, []byte(bindingStackManifest), 0600); err != nil {
+				t.Fatal(err)
+			}
+			var out bytes.Buffer
+			args := []string{"stack", "service", "new", "orders", "--go-module", "example.org/orders", "--components", tc.components, "--dry-run"}
+			if err := Run(t.Context(), root, args, strings.NewReader(tc.answers), &out, tc.tty); err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(out.String(), tc.want) {
+				t.Fatalf("missing %q in %s", tc.want, out.String())
+			}
+			if tc.name == "script" && (!strings.Contains(out.String(), "/team/config/orders") || !strings.Contains(out.String(), "/team/gateway/routes")) {
+				t.Fatal(out.String())
+			}
+			if b, err := os.ReadFile(manifest); err != nil || string(b) != bindingStackManifest {
+				t.Fatal("preview wrote manifest")
+			}
+			if entries, err := os.ReadDir(root); err != nil || len(entries) != 1 {
+				t.Fatal("preview created stack state")
+			}
+			if _, err := os.Stat(filepath.Join(base, "orders")); !os.IsNotExist(err) {
+				t.Fatal("preview created service")
+			}
+		})
+	}
+}
+
+func TestStackServiceAddInheritsExistingStack(t *testing.T) {
+	const manifest = bindingStackManifest
 	service := moduleFixture(t, "http", "gateway", "config-center", "grpc-server", "registry")
 	for name, data := range map[string]string{
 		"configs/config.yaml": "app: {name: deployed-name}\nserver: {http: {enabled: true, port: 8081}, grpc: {enabled: true, port: 8082}}\n",

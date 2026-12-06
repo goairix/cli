@@ -326,37 +326,13 @@ func resolveService(root, alias string, b Service, m Manifest) (ServicePlan, err
 	if err != nil {
 		return s, err
 	}
-	err = prepareBindings(root, p, data, &s, m)
-	return s, err
-}
-
-// previewBindings validates a future project entirely from its embedded, selected template files.
-func previewBindings(root string, p scaffold.Project, b Service, m Manifest) error {
-	pack, err := scaffold.EmbeddedPack()
-	if err != nil {
-		return err
+	if err := prepareBindings(root, p, data, &s, m); err != nil {
+		return s, err
 	}
-	files, err := pack.Render(p)
-	if err != nil {
-		return err
+	if err := checkPlanBuild(s); err != nil {
+		return s, fmt.Errorf("build: %w", err)
 	}
-	if m.Services == nil {
-		m.Services = map[string]Service{}
-	}
-	m.Services[p.Name] = b
-	defer delete(m.Services, p.Name)
-	if err = m.Validate(); err != nil {
-		return err
-	}
-	if err = ValidateManifestKeyUses(m); err != nil {
-		return err
-	}
-	s := ServicePlan{Alias: p.Name, Binding: b, Environment: map[string]string{}, SecretRefs: map[string]string{}}
-	file := b.ConfigFile
-	if file == "" {
-		file = "configs/config.yaml"
-	}
-	return prepareBindings(root, p, files[file].Data, &s, m)
+	return s, nil
 }
 
 // Viper Sub retains the parent path. Generated services also set that section as their
