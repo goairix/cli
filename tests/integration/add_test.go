@@ -48,6 +48,9 @@ func TestAddOnEditedProject(t *testing.T) {
 	if err := os.Chmod(config, 0600); err != nil {
 		t.Fatal(err)
 	}
+	const localREADME = "# Billing service\n\nRun the billing smoke test before deploy.\n"
+	readme := filepath.Join(root, "README.md")
+	putBytes(t, readme, []byte(localREADME))
 	route := filepath.Join(root, "internal/interfaces/http/router/router.go")
 	replaceFile(t, route, `engine.GET("/hello", registry.HelloHandler.SayHello)`, `engine.GET("/invoice", func(c *gin.Context){c.String(200, localRoute())})
 	engine.GET("/hello", registry.HelloHandler.SayHello)`)
@@ -66,6 +69,9 @@ func TestAddOnEditedProject(t *testing.T) {
 	out := command(true, root, bin, "add", "redis", "--dry-run")
 	if !strings.Contains(out, "redis") || strings.Contains(out, "deployed") {
 		t.Fatalf("incorrect preview: %s", out)
+	}
+	if !strings.Contains(out, "README.md") {
+		t.Fatal("preview omitted manual README update")
 	}
 	assertSameProject(t, before, projectSnapshot(t, root))
 
@@ -88,6 +94,9 @@ func TestAddOnEditedProject(t *testing.T) {
 	}
 	if after["configs/config.yaml"].mode.Perm() != 0600 || !strings.Contains(string(fileBytes(t, filepath.Join(root, "go.mod"))), "golang.org/x/text v0.44.0") {
 		t.Fatal("configuration mode or module upgrade lost")
+	}
+	if got := string(fileBytes(t, readme)); got != localREADME {
+		t.Fatalf("project README changed: %q", got)
 	}
 	updated := readRecord(t, root)
 	if original.Template != updated.Template || original.CLIVersion != updated.CLIVersion || !slices.Equal(updated.Components, []string{"http", "redis"}) {

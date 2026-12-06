@@ -249,6 +249,7 @@ func PlanAdd(ctx context.Context, root string, requested []string) (ChangeSet, e
 	for k := range targets {
 		paths[k] = true
 	}
+	readmeNote := "Keep the project README.md and document the added components: " + strings.Join(c.Added, ", ") + "."
 	var conflicts []error
 	for _, k := range slices.Sorted(maps.Keys(paths)) {
 		if err := ctx.Err(); err != nil {
@@ -271,6 +272,10 @@ func PlanAdd(ctx context.Context, root string, requested []string) (ChangeSet, e
 		actual, err := readState(dir, k)
 		if err != nil {
 			conflicts = append(conflicts, err)
+			continue
+		}
+		if k == "README.md" && bok && !actual.Present {
+			c.Notes = append(c.Notes, readmeNote)
 			continue
 		}
 		next := fileState{aok, after.Mode.Perm(), after.Data}
@@ -301,6 +306,10 @@ func PlanAdd(ctx context.Context, root string, requested []string) (ChangeSet, e
 					data, keys, err = mergeYAML(k, before.Data, actual.Data, after.Data, true)
 				} else {
 					data, keys, err = mergeContent(k, before.Data, actual.Data, after.Data)
+				}
+				if k == "README.md" && errors.Is(err, errOverlappingEdits) {
+					c.Notes = append(c.Notes, readmeNote)
+					continue
 				}
 				if err != nil {
 					conflicts = append(conflicts, err)

@@ -2,6 +2,7 @@ package scaffold
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"go/format"
 	"io"
@@ -45,6 +46,8 @@ func mergeContent(path string, base, local, target []byte) ([]byte, []string, er
 	return out, nil, err
 }
 
+var errOverlappingEdits = errors.New("overlapping edits")
+
 func mergeText(path string, base, local, target []byte) ([]byte, error) {
 	dir, err := os.MkdirTemp("", "goairix-merge-*")
 	if err != nil {
@@ -60,7 +63,12 @@ func mergeText(path string, base, local, target []byte) ([]byte, error) {
 	cmd.Dir = dir
 	out, err := cmd.Output()
 	if err != nil {
-		return nil, fmt.Errorf("%s: overlapping edits", path)
+		var status *exec.ExitError
+		// git merge-file returns the conflict count (capped at 127), or 255 on error.
+		if errors.As(err, &status) && status.ExitCode() > 0 && status.ExitCode() <= 127 {
+			return nil, fmt.Errorf("%s: %w", path, errOverlappingEdits)
+		}
+		return nil, fmt.Errorf("%s: git merge-file: %w", path, err)
 	}
 	return out, nil
 }
