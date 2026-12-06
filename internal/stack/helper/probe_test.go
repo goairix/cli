@@ -1,0 +1,18 @@
+package main
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"testing"
+)
+
+func TestChallengeProbe(t *testing.T) {
+	listener := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte("0123456789abcdef")) }))
+	defer listener.Close()
+	if err := challenge(t.Context(), "probe", listener.URL, "0123456789abcdef"); err != nil {
+		t.Fatal(err)
+	}
+	if err := challenge(t.Context(), "probe", listener.URL, "fedcba9876543210"); err == nil {
+		t.Fatal("accepted another challenge")
+	}
+}

@@ -1,0 +1,305 @@
+package stack
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"embed"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+
+	"github.com/goairix/cli/internal/stack/helper/wire"
+)
+
+//go:embed helper/main.go helper/probe.go helper/wire/*.go helper/Dockerfile helper/helper.mod helper/helper.sum
+var etcdHelperFiles embed.FS
+
+// EtcdHelperDigest identifies the complete embedded build context for the stack lock.
+func EtcdHelperDigest() string {
+	h := sha256.New()
+	_ = fs.WalkDir(etcdHelperFiles, "helper", func(name string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if !entry.IsDir() {
+			data, err := etcdHelperFiles.ReadFile(name)
+			if err != nil {
+				return err
+			}
+			fmt.Fprintf(h, "%d:%s%d:", len(name), name, len(data))
+			_, _ = h.Write(data)
+		}
+		return nil
+	})
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+func extractEtcdHelper(dir string) error {
+	return fs.WalkDir(etcdHelperFiles, "helper", func(src string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel := strings.TrimPrefix(src, "helper/")
+		if src == "helper" {
+			return nil
+		}
+		switch rel {
+		case "helper.mod":
+			rel = "go.mod"
+		case "helper.sum":
+			rel = "go.sum"
+		}
+		dest := filepath.Join(dir, filepath.FromSlash(rel))
+		if d.IsDir() {
+			return os.Mkdir(dest, 0700)
+		}
+		data, err := etcdHelperFiles.ReadFile(src)
+		if err != nil {
+			return err
+		}
+		return os.WriteFile(dest, data, 0600)
+	})
+}
+
+// BuildEtcdHelper builds exclusively from embedded inputs and a locked builder.
+func BuildEtcdHelper(ctx context.Context, builder string) (string, error) {
+	if !lockedDigest.MatchString(builder) {
+		return "", errors.New("etcd helper requires a locked builder digest")
+	}
+	dir, err := os.MkdirTemp("", "goairix-etcd-helper-*")
+	if err != nil {
+		return "", err
+	}
+	defer os.RemoveAll(dir)
+	if err := extractEtcdHelper(dir); err != nil {
+		return "", err
+	}
+	idFile := filepath.Join(dir, ".image-id")
+	cmd := exec.CommandContext(ctx, "docker", "build", "--iidfile", idFile, "--build-arg", "BUILDER="+builder, dir)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return "", fmt.Errorf("build etcd helper: %w: %s", err, strings.TrimSpace(string(out)))
+	}
+	data, err := os.ReadFile(idFile)
+	if err != nil {
+		return "", err
+	}
+	id := strings.TrimSpace(string(data))
+	return docker(ctx, "image", "inspect", "--format", "{{.Id}}", id)
+}
+
+type EtcdRuntime struct {
+	Network, HelperImage string
+	// Networks optionally selects a specific consumer network by purpose or backend.
+	Networks map[string]string
+	// Backends supplies observed identity and endpoints for managed clusters.
+	Backends map[string]Backend
+}
+
+type EndpointBinding struct {
+	Root, BackendName, Purpose, Key string
+	Backend                         Backend
+	Auth                            Auth
+	Prefix, CheckWrite              bool
+	Runtime                         EtcdRuntime
+}
+
+func (r EtcdRuntime) backend(m Manifest, name string) (Backend, error) {
+	b, ok := m.Backends[name]
+	if !ok {
+		return b, fmt.Errorf("unknown etcd backend %q", name)
+	}
+	if b.Mode == "managed" {
+		observed := r.Backends[name]
+		if len(observed.Endpoints) == 0 || observed.ClusterID == "" {
+			return b, fmt.Errorf("managed backend %s lacks verified endpoints and cluster identity", name)
+		}
+		b.Endpoints, b.ClusterID = observed.Endpoints, observed.ClusterID
+	}
+	return b, nil
+}
+
+func (b EndpointBinding) execute(ctx context.Context, req wire.Request) (wire.Result, error) {
+	var res wire.Result
+	r := b.Runtime
+	net := r.Network
+	if v := r.Networks[b.Purpose]; v != "" {
+		net = v
+	} else if v := r.Networks[b.BackendName]; v != "" {
+		net = v
+	}
+	if net == "" || r.HelperImage == "" {
+		return res, fmt.Errorf("%s requires a verified Docker network and helper image", b.Purpose)
+	}
+	req.Endpoints, req.ClusterID, req.Key, req.Prefix, req.CheckWrite = b.Backend.Endpoints, b.Backend.ClusterID, b.Key, b.Prefix, b.CheckWrite
+	a := b.Auth
+	if a == (Auth{}) {
+		a = b.Backend.Auth
+	}
+	if a != (Auth{}) {
+		req.Username = os.Getenv(a.UsernameEnv)
+		req.Password = os.Getenv(a.PasswordEnv)
+		if req.Username == "" {
+			return res, fmt.Errorf("%s: missing credential %s", b.Purpose, a.UsernameEnv)
+		}
+		if req.Password == "" {
+			return res, fmt.Errorf("%s: missing credential %s", b.Purpose, a.PasswordEnv)
+		}
+	}
+	if file := b.Backend.TLS.CAFile; file != "" {
+		if !filepath.IsAbs(file) {
+			file = filepath.Join(b.Root, file)
+		}
+		data, err := os.ReadFile(file)
+		if err != nil {
+			return res, fmt.Errorf("%s CA: %w", b.Purpose, err)
+		}
+		req.CA = data
+	}
+	data, err := json.Marshal(req)
+	if err != nil {
+		return res, err
+	}
+	cmd := exec.CommandContext(ctx, "docker", "run", "--rm", "-i", "--network", net, "--read-only", "--cap-drop=ALL", "--security-opt=no-new-privileges", r.HelperImage)
+	cmd.Stdin = bytes.NewReader(data)
+	out, err := cmd.Output()
+	if err != nil {
+		return res, fmt.Errorf("%s: Docker network helper failed: %w", b.Purpose, err)
+	}
+	if err := json.Unmarshal(out, &res); err != nil {
+		return res, fmt.Errorf("%s: invalid helper reply", b.Purpose)
+	}
+	if res.Error != "" {
+		return res, fmt.Errorf("%s: %s", b.Purpose, res.Error)
+	}
+	return res, nil
+}
+
+func VerifyEndpoints(ctx context.Context, b EndpointBinding) ([]wire.Endpoint, error) {
+	resp, err := b.execute(ctx, wire.Request{Operation: "verify"})
+	for i := range resp.Endpoints {
+		resp.Endpoints[i].Purpose = b.Purpose
+	}
+	return resp.Endpoints, err
+}
+
+func VerifyStackEtcd(ctx context.Context, root string, m Manifest, r EtcdRuntime) error {
+	return verifyStackEtcd(ctx, root, m, r, false)
+}
+
+func VerifyExternalStackEtcd(ctx context.Context, root string, m Manifest, r EtcdRuntime) error {
+	return verifyStackEtcd(ctx, root, m, r, true)
+}
+
+func verifyStackEtcd(ctx context.Context, root string, m Manifest, r EtcdRuntime, externalOnly bool) error {
+	ids := map[string]string{}
+	if externalOnly {
+		for name, b := range m.Backends {
+			if b.Mode == "managed" {
+				ids[name] = "managed:" + name
+			}
+		}
+	}
+	verify := func(backend, purpose, key string, a Auth, prefix, write bool) error {
+		if externalOnly && m.Backends[backend].Mode == "managed" {
+			return nil
+		}
+		b, err := r.backend(m, backend)
+		if err != nil {
+			return err
+		}
+		binding := EndpointBinding{Root: root, BackendName: backend, Purpose: purpose, Key: key, Backend: b, Auth: a, Prefix: prefix, CheckWrite: write, Runtime: r}
+		result, err := VerifyEndpoints(ctx, binding)
+		if err != nil {
+			return err
+		}
+		if len(result) == 0 {
+			return fmt.Errorf("%s: no verified endpoint", purpose)
+		}
+		ids[backend] = result[0].ClusterID
+		return nil
+	}
+	for _, alias := range keys(m.Services) {
+		s := m.Services[alias]
+		if c := m.ConfigCenter; c != nil && s.ConfigKey != "" {
+			if err := verify(c.Backend, alias+" config read", s.ConfigKey, c.Auth, false, false); err != nil {
+				return err
+			}
+		}
+	}
+	if g := m.Gateway; g != nil && g.RoutesFrom.Type == "etcd" {
+		route := g.RoutesFrom
+		if err := verify(route.Backend, "gateway route read", route.Key, route.Auth, false, false); err != nil {
+			return err
+		}
+	}
+	if reg := m.Registry; reg != nil {
+		for _, kind := range []string{"http", "grpc"} {
+			b := reg.HTTP
+			if kind == "grpc" {
+				b = reg.GRPC
+			}
+			if b == nil {
+				continue
+			}
+			key := effectivePrefix(kind, b.Prefix)
+			purposes := []string{}
+			if kind == "http" && m.Gateway != nil && m.Gateway.Discovery == "registry" {
+				purposes = append(purposes, "gateway http discovery")
+			}
+			for _, alias := range keys(m.Services) {
+				s := m.Services[alias]
+				if kind == "http" && m.Gateway != nil && m.Gateway.Discovery == "registry" && s.HTTP != nil && s.HTTP.Route != nil || kind == "grpc" && s.GRPC != nil && s.GRPC.Register {
+					purposes = append(purposes, alias+" "+kind+" register")
+				}
+				if kind == "grpc" {
+					for _, t := range s.GRPCClients {
+						if t.Mode == "discovery" {
+							purposes = append(purposes, alias+" grpc discovery")
+							break
+						}
+					}
+				}
+			}
+			if len(purposes) == 0 {
+				purposes = append(purposes, "registry."+kind)
+			}
+			for _, purpose := range purposes {
+				write := strings.HasSuffix(purpose, " register")
+				auth := b.Auth
+				if !write && b.ReadAuth != (Auth{}) {
+					auth = b.ReadAuth
+				}
+				if err := verify(b.Backend, purpose, key, auth, true, write); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	return ValidateKeyUses(keyUses(m, ids))
+}
+
+type PoolInstance = wire.PoolInstance
+
+func ReadRegistryPool(ctx context.Context, b EndpointBinding) ([]PoolInstance, error) {
+	b.Prefix = true
+	b.CheckWrite = false
+	response, err := b.execute(ctx, wire.Request{Operation: "pool"})
+	return response.Instances, err
+}
+
+func ReadRegistryInstances(ctx context.Context, b EndpointBinding, protocol string) ([]PoolInstance, error) {
+	if protocol != "http" && protocol != "grpc" {
+		return nil, fmt.Errorf("unknown registry protocol %q", protocol)
+	}
+	b.Prefix = true
+	b.CheckWrite = false
+	result, err := b.execute(ctx, wire.Request{Operation: "instances", Protocol: protocol})
+	return result.Instances, err
+}
