@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"fmt"
-	"github.com/goairix/cli/internal/scaffold"
 	"io/fs"
 	"maps"
 	"os"
@@ -12,6 +11,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/goairix/cli/internal/scaffold"
 )
 
 func TestCheckNewDirectory(t *testing.T) {
@@ -181,4 +182,78 @@ func TestStackServiceAdd(t *testing.T) {
 			t.Fatal("changed manifest after missing component")
 		}
 	})
+}
+
+func TestAttachmentGatewayEligibility(t *testing.T) {
+	for _, tc := range []struct {
+		name, mode, discovery, pool string
+		listens, hasGateway, route  bool
+	}{
+		{name: "managed static http", mode: "managed", discovery: "static", listens: true, route: true},
+		{name: "registry without SDK", mode: "managed", discovery: "registry", listens: true},
+		{name: "closed http", mode: "managed", discovery: "static"},
+		{name: "external static needs published address", mode: "external", discovery: "static", listens: true},
+		{name: "alias alone cannot authorize pool", mode: "external", discovery: "registry", listens: true, hasGateway: true, pool: "orders"},
+		{name: "allocated external pool", mode: "external", discovery: "registry", listens: true, hasGateway: true, pool: "actual-name", route: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			g := &Gateway{Mode: tc.mode, Discovery: tc.discovery, Pools: map[string]string{tc.pool: "dedicated"}}
+			a := ServiceAttachment{
+				Manifest:    Manifest{Gateway: g},
+				ServicePlan: ServicePlan{Alias: "orders", Name: "actual-name", HTTPEnabled: tc.listens},
+			}
+			p := scaffold.Project{Components: []string{"http"}}
+			if tc.hasGateway {
+				p.Components = append(p.Components, "gateway")
+			}
+			a.setDefaults(p)
+			routed := a.Binding.HTTP != nil && a.Binding.HTTP.Route != nil
+			if routed != tc.route || a.Binding.ConfigKey != "" || a.Binding.GRPC != nil {
+				t.Fatalf("unexpected default bindings: %+v", a.Binding)
+			}
+			if tc.listens && !routed && a.GatewayNote == "" {
+				t.Fatal("missing explanation for skipped gateway")
+			}
+		})
+	}
+}
+
+func TestAttachmentRejectsChangedStackAfterPrompt(t *testing.T) {
+	base := t.TempDir()
+	root := filepath.Join(base, "stack")
+	manifest := filepath.Join(root, ManifestFile)
+	original := "schemaVersion: 1\nname: test-dev\n"
+	changed := original + "gateway: {mode: managed, listen: '127.0.0.1:8000', routesFrom: {type: file}, discovery: static}\n"
+	writeTestFile(t, manifest, original)
+	serviceFixture(t, filepath.Join(base, "orders"), "orders", "example.org/orders")
+	err := AttachService(t.Context(), root, "../orders", "", func(a ServiceAttachment) (Service, error) {
+		writeTestFile(t, manifest, changed)
+		return a.Binding, nil
+	}, false)
+	if err == nil || !strings.Contains(err.Error(), "stack manifest changed") {
+		t.Fatalf("unexpected result after concurrent edit: %v", err)
+	}
+	if got, err := os.ReadFile(manifest); err != nil || string(got) != changed {
+		t.Fatal("registration overwrote a concurrent stack edit")
+	}
+}
+
+func TestAttachmentRetainsOtherServiceAddedDuringPrompt(t *testing.T) {
+	base := t.TempDir()
+	root := filepath.Join(base, "stack")
+	writeTestFile(t, filepath.Join(root, ManifestFile), "schemaVersion: 1\nname: test-dev\n")
+	for _, name := range []string{"orders", "users"} {
+		serviceFixture(t, filepath.Join(base, name), name, "example.org/"+name)
+	}
+	err := AttachService(t.Context(), root, "../orders", "", func(a ServiceAttachment) (Service, error) {
+		err := AddService(t.Context(), root, "../users", "", false)
+		return a.Binding, err
+	}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := Load(root)
+	if err != nil || m.Services["orders"].Path != "../orders" || m.Services["users"].Path != "../users" {
+		t.Fatalf("missing service after concurrent registration: %v, %v", m.Services, err)
+	}
 }

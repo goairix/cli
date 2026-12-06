@@ -56,11 +56,10 @@ func stackCommand(ctx context.Context, root string, args []string, in io.Reader,
 			if f.NArg() != 0 {
 				return errors.New("unexpected service add arguments")
 			}
-			requested, err := serviceBindings(tty, &prompts, root, *as)
-			if err != nil {
-				return err
+			choose := func(a stack.ServiceAttachment) (stack.Service, error) {
+				return prompts.attachBindings(a, tty)
 			}
-			if err := stack.AttachService(ctx, root, args[2], *as, requested, *dry); err != nil {
+			if err := stack.AttachService(ctx, root, args[2], *as, choose, *dry); err != nil {
 				return err
 			}
 		case "new":
@@ -92,7 +91,7 @@ func stackCommand(ctx context.Context, root string, args []string, in io.Reader,
 			for i := range choices {
 				choices[i] = strings.TrimSpace(choices[i])
 			}
-			requested, err := serviceBindings(tty, &prompts, root, args[2])
+			requested, err := newServiceBindings(tty, &prompts, root, args[2])
 			if err != nil {
 				return err
 			}
@@ -221,8 +220,8 @@ func (p *stackPrompts) backend(m *stack.Manifest, purpose string) string {
 	return name
 }
 
-// serviceBindings keeps interactive choices in the same transaction as service registration.
-func serviceBindings(tty bool, p *stackPrompts, root, alias string) (*stack.Service, error) {
+// newServiceBindings collects bindings for a project that has not been generated yet.
+func newServiceBindings(tty bool, p *stackPrompts, root, alias string) (*stack.Service, error) {
 	if !tty {
 		return nil, nil
 	}
@@ -235,9 +234,6 @@ func serviceBindings(tty bool, p *stackPrompts, root, alias string) (*stack.Serv
 	}
 	s := &stack.Service{}
 	if c := m.ConfigCenter; c != nil && p.ask("Read remote configuration? (yes/no)", "no") == "yes" {
-		if alias == "" {
-			alias = p.ask("Configuration key suffix", "service")
-		}
 		s.ConfigKey = p.ask("Configuration key", strings.TrimRight(c.KeyPrefix, "/")+"/"+alias)
 	}
 	publish := p.ask("HTTP host:port to publish (empty to skip)", "")
@@ -253,6 +249,12 @@ func serviceBindings(tty bool, p *stackPrompts, root, alias string) (*stack.Serv
 	if m.Registry != nil && m.Registry.GRPC != nil && p.ask("Register the gRPC listener? (yes/no)", "no") == "yes" {
 		s.GRPC = &stack.GRPCBinding{Register: true}
 	}
+	p.grpcTargets(s)
+	s.EnvFile = p.ask("Environment file relative to stack (optional)", "")
+	return s, p.err
+}
+
+func (p *stackPrompts) grpcTargets(s *stack.Service) {
 	for {
 		key := p.ask("Existing gRPC client target to bind (empty to finish)", "")
 		if key == "" {
@@ -269,8 +271,6 @@ func serviceBindings(tty bool, p *stackPrompts, root, alias string) (*stack.Serv
 		}
 		s.GRPCClients[key] = t
 	}
-	s.EnvFile = p.ask("Environment file relative to stack (optional)", "")
-	return s, p.err
 }
 
 func stackWizard(m *stack.Manifest, in io.Reader, out io.Writer) error {

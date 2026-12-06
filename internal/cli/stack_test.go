@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/goairix/cli/internal/stack"
 )
 
 func TestStackInitPlan(t *testing.T) {
@@ -53,5 +55,110 @@ func TestStackServiceInteractiveDryRun(t *testing.T) {
 	err = Run(t.Context(), dir, cmd, strings.NewReader("yes\ninvalid-address\n\n\n"), &out, true)
 	if err == nil {
 		t.Fatal("accepted invalid published listener")
+	}
+}
+
+func TestStackServiceAddInheritsExistingStack(t *testing.T) {
+	const manifest = `schemaVersion: 1
+name: shop
+backends:
+  cluster: {driver: etcd, mode: managed, members: 1}
+configCenter: {backend: cluster, keyPrefix: /team/config/}
+registry:
+  http: {backend: cluster, prefix: /team/http}
+  grpc: {backend: cluster, prefix: /team/grpc}
+gateway:
+  mode: managed
+  listen: 127.0.0.1:8080
+  routesFrom: {type: etcd, backend: cluster, key: /team/gateway/routes}
+  discovery: registry
+`
+	service := moduleFixture(t, "http", "gateway", "config-center", "grpc-server", "registry")
+	for name, data := range map[string]string{
+		"configs/config.yaml": "app: {name: deployed-name}\nserver: {http: {enabled: true, port: 8081}, grpc: {enabled: true, port: 8082}}\n",
+		"api/go.mod":          "module example.org/projects/sample/v2/api\n",
+	} {
+		path := filepath.Join(service, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(data), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tc := range []struct {
+		name, alias, answers string
+		key, route           string
+		tty, disable         bool
+	}{
+		{name: "script", alias: "orders"},
+		{name: "accept", tty: true, answers: "\n"},
+		{name: "overrides", alias: "orders", tty: true, answers: "yes\nyes\n/team/config/manual\n\nyes\n/custom/orders\nno\nyes\n\n", key: "/team/config/manual", route: "/custom/orders"},
+		{name: "opt-out", alias: "custom", tty: true, disable: true, answers: "yes\nno\n\nno\nno\n\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			path := filepath.Join(dir, stack.ManifestFile)
+			if err := os.WriteFile(path, []byte(manifest), 0644); err != nil {
+				t.Fatal(err)
+			}
+			args := []string{"stack", "service", "add", service}
+			alias := tc.alias
+			if alias == "" {
+				alias = "sample"
+			} else {
+				args = append(args, "--as", alias)
+			}
+			run := func(dry bool, answers string) string {
+				t.Helper()
+				cmd := append([]string(nil), args...)
+				if dry {
+					cmd = append(cmd, "--dry-run")
+				}
+				var out bytes.Buffer
+				if err := Run(t.Context(), dir, cmd, strings.NewReader(answers), &out, tc.tty); err != nil {
+					t.Fatalf("%s: %v", &out, err)
+				}
+				return out.String()
+			}
+			preview := run(true, tc.answers)
+			if data, err := os.ReadFile(path); err != nil || string(data) != manifest {
+				t.Fatal("dry-run changed the stack")
+			}
+			if !tc.disable {
+				for _, want := range []string{"/team/config/" + alias, "/api/" + alias, "/team/http", "/team/gateway/routes", "/team/grpc"} {
+					if !strings.Contains(preview, want) {
+						t.Errorf("missing %s in preview: %s", want, preview)
+					}
+				}
+			}
+			run(false, tc.answers)
+			m, err := stack.Load(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			s := m.Services[alias]
+			wantKey, wantRoute := tc.key, tc.route
+			if wantKey == "" {
+				wantKey, wantRoute = "/team/config/"+alias, "/api/"+alias
+			}
+			if tc.disable {
+				if s.ConfigKey != "" || s.HTTP != nil || s.GRPC != nil && s.GRPC.Register {
+					t.Fatalf("explicit opt-out lost: %+v", s)
+				}
+			} else if s.ConfigKey != wantKey || s.HTTP == nil || s.HTTP.Route == nil ||
+				s.HTTP.Route.Prefix != wantRoute || s.HTTP.Route.StripPrefix != (tc.route == "") || s.GRPC == nil || !s.GRPC.Register {
+				t.Fatalf("missing inherited bindings: %+v", s)
+			}
+			before, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			run(false, "")
+			after, err := os.ReadFile(path)
+			if err != nil || !bytes.Equal(before, after) {
+				t.Fatal("repeat add changed saved bindings")
+			}
+		})
 	}
 }

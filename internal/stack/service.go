@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"sort"
+	"strings"
 
 	"github.com/goairix/cli/internal/scaffold"
 )
@@ -116,8 +117,41 @@ func AddService(ctx context.Context, root, path, alias string, dry bool) error {
 	return AttachService(ctx, root, path, alias, nil, dry)
 }
 
-// AttachService records optional deployment bindings in the same manifest write as the new alias.
-func AttachService(ctx context.Context, root, path, alias string, requested *Service, dry bool) error {
+// ServiceAttachment contains the deployment choices available for an existing checkout.
+type ServiceAttachment struct {
+	ServicePlan
+	Manifest      Manifest
+	Registered    bool
+	HasGRPCClient bool
+	GatewayNote   string
+}
+
+func (a *ServiceAttachment) setDefaults(project scaffold.Project) {
+	m := a.Manifest
+	if project.Has("config-center") && m.ConfigCenter != nil {
+		a.Binding.ConfigKey = strings.TrimRight(m.ConfigCenter.KeyPrefix, "/") + "/" + a.Alias
+	}
+	if a.GRPCEnabled && project.Has("registry") && m.Registry != nil && m.Registry.GRPC != nil {
+		a.Binding.GRPC = &GRPCBinding{Register: true}
+	}
+	g := m.Gateway
+	if g == nil || !a.HTTPEnabled {
+		return
+	}
+	switch {
+	case g.Discovery == "registry" && !project.Has("gateway"):
+		a.GatewayNote = "dynamic registration requires the gateway component"
+	case g.Mode == "external" && g.Discovery == "registry" && g.Pools[a.Name] == "":
+		a.GatewayNote = fmt.Sprintf("no external gateway pool assigned to %s", a.Name)
+	case g.Mode == "external" && g.Discovery == "static":
+		a.GatewayNote = "an external static gateway needs a reachable http.publish address"
+	default:
+		a.Binding.HTTP = &HTTPBinding{Route: &Route{Prefix: "/api/" + a.Alias, StripPrefix: true}}
+	}
+}
+
+// AttachService selects bindings before taking the write lock. Repeated additions keep the saved entry.
+func AttachService(ctx context.Context, root, path, alias string, choose func(ServiceAttachment) (Service, error), dry bool) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -151,6 +185,8 @@ func AttachService(ctx context.Context, root, path, alias string, requested *Ser
 		return err
 	}
 	defer func() { _ = sr.Close() }()
+	var selected Service
+	var preview Manifest
 	apply := func(r *os.Root, write bool) error {
 		if err := checkOpenPath(sr, rootArg); err != nil {
 			return err
@@ -169,14 +205,39 @@ func AttachService(ctx context.Context, root, path, alias string, requested *Ser
 		if err != nil {
 			return err
 		}
-		if requested != nil {
-			next := *requested
-			next.Path = s.Path
-			if same && !reflect.DeepEqual(s, next) {
-				return fmt.Errorf("%s already registered; edit %s to change its bindings", alias, ManifestFile)
+		// Other services can be added while the operator answers; BuildPlan rechecks them under the lock.
+		deployment := m
+		deployment.Services = nil
+		if !write || choose == nil {
+			base, err := resolveService(root, alias, s, m)
+			if err != nil {
+				return err
 			}
-			s = next
+			attachment := ServiceAttachment{
+				ServicePlan:   base,
+				Manifest:      m,
+				Registered:    same,
+				HasGRPCClient: p.Has("grpc-client"),
+			}
+			if !same {
+				attachment.setDefaults(p)
+			}
+			selected = attachment.Binding
+			if choose != nil {
+				selected, err = choose(attachment)
+				if err != nil {
+					return err
+				}
+			}
+			preview = deployment
+		} else if !same && !reflect.DeepEqual(deployment, preview) {
+			return errors.New("stack manifest changed since the binding preview; retry service add")
 		}
+		selected.Path = s.Path
+		if same && !reflect.DeepEqual(s, selected) {
+			return fmt.Errorf("%s already registered; edit %s to change its bindings", alias, ManifestFile)
+		}
+		s = selected
 		if err := validateRegistration(root, alias, s, m); err != nil {
 			return err
 		}
