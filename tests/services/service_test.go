@@ -2,6 +2,7 @@ package services_test
 
 import (
 	"bytes"
+	"encoding/json"
 	"io"
 	"net"
 	"net/http"
@@ -67,14 +68,18 @@ func TestNewHTTP(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		code int
-	}{{"%20", 400}, {strings.Repeat("界", 64), 200}, {strings.Repeat("界", 65), 400}} {
+	}{{"%20", 0}, {strings.Repeat("界", 64), 200}, {strings.Repeat("界", 65), 0}} {
 		resp, err := http.Get(url + tc.name)
 		if err != nil {
 			t.Fatal(err)
 		}
+		var body struct {
+			Code *int `json:"code"`
+		}
+		err = json.NewDecoder(resp.Body).Decode(&body)
 		_ = resp.Body.Close()
-		if resp.StatusCode != tc.code {
-			t.Errorf("length %d: got %d", len([]rune(tc.name)), resp.StatusCode)
+		if err != nil || resp.StatusCode != http.StatusOK || body.Code == nil || *body.Code != tc.code {
+			t.Errorf("name %q: expected HTTP 200 and business code %d, got HTTP %d, body %+v: %v", tc.name, tc.code, resp.StatusCode, body, err)
 		}
 	}
 }

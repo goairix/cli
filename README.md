@@ -26,7 +26,7 @@ GOWORK=off go run .
 
 ```sh
 curl 'http://localhost:8080/hello?name=Goairix'
-# {"greeting":"Hello, Goairix!"}
+# {"code":200,"data":{"greeting":"Hello, Goairix!"},"message":"success","trace_id":""}
 ```
 
 `new` 会初始化 Git 的 `main` 分支并安装提交钩子。运行配置在 `configs/config.yaml`。将 `.goairix.yaml` 随代码提交，它记录组件选择、模板版本、摘要和 app 基线。检出服务后执行 `make init` 可准备开发工具、安装钩子并从示例创建本地 `.env`。将 Go 可执行目录加入 `PATH` 后，`make run` 会重新生成 Wire 装配，随后通过 Fresh 监听源码变化并重启服务。

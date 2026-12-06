@@ -16,6 +16,7 @@ import (
 	application "{{.Module}}/internal/application/hello/service"
 	domainErrors "{{.Module}}/internal/domain/hello/errors"
 	"{{.Module}}/internal/infrastructure/config"
+	"{{.Module}}/internal/infrastructure/pkg/logger"
 )
 
 // HelloService 将 gRPC 请求交给 Hello 应用服务处理。
@@ -57,10 +58,11 @@ func (h *HelloService) SayHello(ctx context.Context, req *v1.SayHelloRequest) (*
 		return nil, status.Error(codes.InvalidArgument, err.Error())
 	}
 	if err != nil {
-		h.log.Error("hello failed", zap.Error(err))
+		h.log.Error("hello failed", append(logger.TraceFields(ctx), zap.Error(err))...)
 		return nil, status.Error(codes.Internal, "hello failed")
 	}
-	h.log.Info("hello served", zap.String("served_by", h.instance), zap.String("request_id", out.RequestID))
+	fields := append(logger.TraceFields(ctx), zap.String("served_by", h.instance), zap.String("request_id", out.RequestID))
+	h.log.Info("hello served", fields...)
 	return &v1.SayHelloResponse{
 		Greeting:  out.Greeting,
 		RequestId: out.RequestID,

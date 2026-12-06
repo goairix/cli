@@ -1,8 +1,10 @@
 package app
 
 import (
+	"bytes"
 	"compress/gzip"
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -74,15 +76,20 @@ func until(t *testing.T, fn func() bool) {
 	}
 }
 
-func httpStatus(port int, name string) int {
+func helloCode(port int, name string) int {
 	client := http.Client{Timeout: time.Second}
 	r, err := client.Get(fmt.Sprintf("http://127.0.0.1:%d/hello?name=%s", port, name))
 	if err != nil {
-		return 0
+		return -1
 	}
 	defer r.Body.Close()
-	io.Copy(io.Discard, r.Body)
-	return r.StatusCode
+	var body struct {
+		Code *int `json:"code"`
+	}
+	if r.StatusCode != http.StatusOK || json.NewDecoder(r.Body).Decode(&body) != nil || body.Code == nil {
+		return -1
+	}
+	return *body.Code
 }
 
 func TestGRPCRolesAndHTTPPublication(t *testing.T) {
@@ -123,7 +130,7 @@ func TestGRPCRolesAndHTTPPublication(t *testing.T) {
 		}
 		return count
 	}
-	until(t, func() bool { return keys() == 2 && httpStatus(httpPort, "Goairix") == 200 })
+	until(t, func() bool { return keys() == 2 && helloCode(httpPort, "Goairix") == 200 })
 	records, err := c.Get(ctx, prefix+"http/", clientv3.WithPrefix())
 	if err != nil {
 		t.Fatal(err)
@@ -160,10 +167,10 @@ func TestGRPCRolesAndHTTPPublication(t *testing.T) {
 	}
 	put(prefix+"other", "hello: {max_name_runes: 1}")
 	put(key, "hello: {max_name_runes: 4}\ngateway: {enabled: false}")
-	until(t, func() bool { return httpStatus(httpPort, "abcde") == 400 && httpStatus(httpPort, "abcd") == 200 })
+	until(t, func() bool { return helloCode(httpPort, "abcde") == 0 && helloCode(httpPort, "abcd") == 200 })
 	put(key, "hello: {max_name_runes: 0}")
 	time.Sleep(150 * time.Millisecond)
-	if httpStatus(httpPort, "abcde") != 400 || httpStatus(httpPort, "abcd") != 200 || keys() != 2 {
+	if helloCode(httpPort, "abcde") != 0 || helloCode(httpPort, "abcd") != 200 || keys() != 2 {
 		t.Fatal("invalid reload changed validation or startup publications")
 	}
 	stop()
@@ -176,21 +183,49 @@ func TestComponentInstrumentation(t *testing.T) {
 	for _, protocol := range []string{"grpc", "http/protobuf"} {
 		t.Run(protocol, func(t *testing.T) {
 			t.Chdir(t.TempDir())
+			const traceID = "0123456789abcdef0123456789abcdef"
 			var mu sync.Mutex
-			received := map[string]string{}
-			save := func(k, v string) { mu.Lock(); received[k] += v; mu.Unlock() }
+			received := map[string]bool{}
+			save := func(msg proto.Message) {
+				mu.Lock()
+				defer mu.Unlock()
+				switch batch := msg.(type) {
+				case *collecttrace.ExportTraceServiceRequest:
+					for _, resource := range batch.ResourceSpans {
+						for _, scope := range resource.ScopeSpans {
+							for _, span := range scope.Spans {
+								if span.Name == "/hello" && hex.EncodeToString(span.TraceId) == traceID {
+									received["trace"] = true
+								}
+							}
+						}
+					}
+				case *collectlog.ExportLogsServiceRequest:
+					for _, resource := range batch.ResourceLogs {
+						for _, scope := range resource.ScopeLogs {
+							for _, record := range scope.LogRecords {
+								if record.Body.GetStringValue() == "hello" && hex.EncodeToString(record.TraceId) == traceID {
+									received["log"] = true
+								}
+							}
+						}
+					}
+				case *collectmetric.ExportMetricsServiceRequest:
+					received["metric"] = received["metric"] || len(batch.ResourceMetrics) > 0
+				}
+			}
 			var endpoint string
 			if protocol == "grpc" {
 				srv := grpc.NewServer(grpc.UnaryInterceptor(func(_ context.Context, in any, _ *grpc.UnaryServerInfo, _ grpc.UnaryHandler) (any, error) {
 					switch r := in.(type) {
 					case *collecttrace.ExportTraceServiceRequest:
-						save("trace", r.String())
+						save(r)
 						return &collecttrace.ExportTraceServiceResponse{}, nil
 					case *collectmetric.ExportMetricsServiceRequest:
-						save("metric", r.String())
+						save(r)
 						return &collectmetric.ExportMetricsServiceResponse{}, nil
 					case *collectlog.ExportLogsServiceRequest:
-						save("log", r.String())
+						save(r)
 						return &collectlog.ExportLogsServiceResponse{}, nil
 					}
 					return nil, fmt.Errorf("unexpected request %T", in)
@@ -232,7 +267,7 @@ func TestComponentInstrumentation(t *testing.T) {
 						t.Error(err)
 						return
 					}
-					save(strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/v1/"), "s"), fmt.Sprint(msg))
+					save(msg)
 					w.Header().Set("Content-Type", "application/x-protobuf")
 					w.WriteHeader(200)
 				}))
@@ -245,15 +280,49 @@ func TestComponentInstrumentation(t *testing.T) {
 				body += fmt.Sprintf("  %s: {otlp_enabled: true, otlp_endpoint: %q, otlp_protocol: %q, otlp_interval: 1h}\n", signal, endpoint, protocol)
 			}
 			stop := start(t, body)
-			until(t, func() bool { return httpStatus(p, "Go") == 200 })
+			until(t, func() bool { return helloCode(p, "Go") == 200 })
+			req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, fmt.Sprintf("http://127.0.0.1:%d/hello?name=Go", p), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.Header.Set("traceparent", "00-"+traceID+"-1122334455667788-01")
+			req.Header.Set("X-Request-ID", "independent-business-id")
+			res, err := http.DefaultClient.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var reply struct {
+				Code    int                       `json:"code"`
+				Data    struct{ Greeting string } `json:"data"`
+				TraceID string                    `json:"trace_id"`
+			}
+			err = json.NewDecoder(res.Body).Decode(&reply)
+			res.Body.Close()
+			if err != nil || res.StatusCode != http.StatusOK || reply.Code != 200 || reply.Data.Greeting != "Hello, Go!" || reply.TraceID != traceID {
+				t.Fatalf("Hello response: %+v, %v", reply, err)
+			}
 			stop()
 			local, err := os.ReadFile("var/logs/greeter-test.log")
-			if err != nil || !strings.Contains(string(local), `"msg":"hello"`) {
-				t.Fatalf("local log: %s %v", local, err)
+			if err != nil {
+				t.Fatal(err)
+			}
+			matched := false
+			for line := range bytes.Lines(local) {
+				var entry struct {
+					Message string `json:"msg"`
+					TraceID string `json:"trace_id"`
+				}
+				if json.Unmarshal(line, &entry) == nil && entry.Message == "hello" && entry.TraceID == reply.TraceID {
+					matched = true
+					break
+				}
+			}
+			if !matched {
+				t.Fatalf("missing Hello log for response trace_id %s", reply.TraceID)
 			}
 			mu.Lock()
 			defer mu.Unlock()
-			if !strings.Contains(received["log"], "hello") || received["trace"] == "" || received["metric"] == "" {
+			if !received["log"] || !received["trace"] || !received["metric"] {
 				t.Fatalf("missing export: %v", received)
 			}
 		})

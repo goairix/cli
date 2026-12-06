@@ -1,11 +1,6 @@
 package hello
 
+// HelloResponse 是问候接口统一响应中 data 字段的内容。
 type HelloResponse struct {
-	Greeting  string `json:"greeting"`
-	RequestID string `json:"request_id,omitempty"`
-	ServedBy  string `json:"served_by,omitempty"`
-}
-
-type ErrorResponse struct {
-	Error string `json:"error"`
+	Greeting string `json:"greeting"`
 }

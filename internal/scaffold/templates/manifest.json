@@ -1079,6 +1079,12 @@
       "mode": 420
     },
     {
+      "source": "components/http/internal/interfaces/http/handler/hello/hello_test.go.tmpl",
+      "target": "internal/interfaces/http/handler/hello/hello_test.go",
+      "component": "http",
+      "mode": 420
+    },
+    {
       "source": "components/http/internal/interfaces/http/middleware/middleware.go.tmpl",
       "target": "internal/interfaces/http/middleware/middleware.go",
       "component": "http",

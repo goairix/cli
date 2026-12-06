@@ -1,0 +1,105 @@
+package hello_test
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"github.com/gin-gonic/gin"
+	"github.com/stretchr/testify/require"
+{{- if .Has "observability"}}
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+{{- end}}
+	"go.uber.org/zap"
+	"go.uber.org/zap/zaptest/observer"
+
+	"{{.Module}}/internal/application/hello/dto/command"
+	"{{.Module}}/internal/application/hello/dto/response"
+	domainErrors "{{.Module}}/internal/domain/hello/errors"
+	"{{.Module}}/internal/interfaces/http/dto/response/api"
+	"{{.Module}}/internal/interfaces/http/handler/hello"
+{{- if .Has "observability"}}
+	"{{.Module}}/internal/interfaces/http/middleware"
+{{- end}}
+)
+
+type helloService struct{ err error }
+
+func (svc helloService) SayHello(context.Context, *command.SayHelloCommand) (*response.HelloResponse, error) {
+	return &response.HelloResponse{Greeting: "Hello, Ada!"}, svc.err
+}
+
+func TestSayHelloResponseAndLog(t *testing.T) {
+{{- if .Has "observability"}}
+	tracer := sdktrace.NewTracerProvider()
+	t.Cleanup(func() { require.NoError(t, tracer.Shutdown(context.Background())) })
+{{- end}}
+	for _, tc := range []struct {
+		name string
+		err error
+		status int
+		code api.Code
+		message string
+		data any
+	}{
+		{
+			name:    "success",
+			status:  http.StatusOK,
+			code:    api.CodeOk,
+			message: "success",
+			data:    map[string]any{"greeting": "Hello, Ada!"},
+		},
+		{
+			name:    "invalid name",
+			err:     fmt.Errorf("validation: %w", domainErrors.ErrInvalidName),
+			status:  http.StatusOK,
+			code:    api.CodeFail,
+			message: domainErrors.ErrInvalidName.Error(),
+		},
+		{
+			name:    "infrastructure failure",
+			err:     errors.New("private database details"),
+			status:  http.StatusInternalServerError,
+			code:    api.CodeInternalServerError,
+			message: api.ErrorBusy,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			core, logs := observer.New(zap.DebugLevel)
+			engine := gin.New()
+{{- if .Has "observability"}}
+			handler := middleware.TraceHandler(engine, tracer, "hello")
+			const traceID = "0123456789abcdef0123456789abcdef"
+{{- else}}
+			handler := engine
+			const traceID = ""
+{{- end}}
+			engine.GET("/hello", hello.NewHandler(helloService{err: tc.err}, zap.New(core)).SayHello)
+			req := httptest.NewRequest(http.MethodGet, "/hello?name=Ada", nil)
+			req.Header.Set("X-Request-ID", "business-id")
+			req.Header.Set("traceparent", "00-0123456789abcdef0123456789abcdef-1122334455667788-01")
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, req)
+
+			require.Equal(t, tc.status, rec.Code)
+			var body map[string]any
+			require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
+			require.Equal(t, map[string]any{
+				"code": float64(tc.code),
+				"data": tc.data,
+				"message": tc.message,
+				"trace_id": traceID,
+			}, body)
+			require.Equal(t, 1, logs.Len())
+{{- if .Has "observability"}}
+			require.Equal(t, traceID, logs.All()[0].ContextMap()["trace_id"])
+{{- else}}
+			require.NotContains(t, logs.All()[0].ContextMap(), "trace_id")
+{{- end}}
+		})
+	}
+}
