@@ -3,6 +3,8 @@ package stack
 import (
 	"fmt"
 	"strings"
+
+	"github.com/goairix/cli/internal/locale"
 )
 
 // Plan keeps the offline view and runtime rendering on the same inputs.
@@ -72,40 +74,45 @@ func buildPlan(root string, m Manifest, resolve func(string, string, Service, Ma
 }
 
 func (p Plan) String() string {
+	return p.Description(locale.English)
+}
+
+// Description renders the offline plan in the requested language.
+func (p Plan) Description(lang locale.Language) string {
 	var out strings.Builder
-	fmt.Fprintf(&out, "Stack: %s\n", p.Manifest.Name)
+	fmt.Fprintf(&out, lang.Text("Stack: %s\n", "部署环境：%s\n"), p.Manifest.Name)
 	if p.lockPresent {
-		fmt.Fprintln(&out, "Images: reuse goairix.stack.lock; platform and availability require online verification")
+		fmt.Fprintln(&out, lang.Text("Images: reuse goairix.stack.lock; platform and availability require online verification", "镜像：复用 goairix.stack.lock，平台和可用性需联网验证"))
 	} else {
-		fmt.Fprintln(&out, "Images: resolve and write goairix.stack.lock during up")
+		fmt.Fprintln(&out, lang.Text("Images: resolve and write goairix.stack.lock during up", "镜像：执行 stack up 时解析并写入 goairix.stack.lock"))
 	}
 	if len(p.composeServices) > 0 {
-		fmt.Fprintf(&out, "Compose services: %s\n", strings.Join(p.composeServices, ", "))
+		fmt.Fprintf(&out, lang.Text("Compose services: %s\n", "Compose 服务：%s\n"), strings.Join(p.composeServices, ", "))
 	}
 	for _, name := range keys(p.Manifest.Backends) {
 		b := p.Manifest.Backends[name]
-		fmt.Fprintf(&out, "Backend %s: %s %s", name, b.Mode, b.Driver)
+		fmt.Fprintf(&out, lang.Text("Backend %s: %s %s", "后端 %s：%s %s"), name, b.Mode, b.Driver)
 		if b.Mode == "managed" {
-			fmt.Fprintf(&out, " (%d members)", b.Members)
+			fmt.Fprintf(&out, lang.Text(" (%d members)", "（%d 个节点）"), b.Members)
 		} else {
-			fmt.Fprintf(&out, " (cluster %s, %d endpoints; requires online verification)", b.ClusterID, len(b.Endpoints))
+			fmt.Fprintf(&out, lang.Text(" (cluster %s, %d endpoints; requires online verification)", "（集群 %s，%d 个端点，需联网验证）"), b.ClusterID, len(b.Endpoints))
 		}
 		out.WriteByte('\n')
 	}
 	if g := p.Manifest.Gateway; g != nil {
-		fmt.Fprintf(&out, "Gateway: %s, routes=%s, discovery=%s\n", g.Mode, g.RoutesFrom.Type, g.Discovery)
+		fmt.Fprintf(&out, lang.Text("Gateway: %s, routes=%s, discovery=%s\n", "网关：%s，路由来源=%s，服务发现=%s\n"), g.Mode, g.RoutesFrom.Type, g.Discovery)
 		if g.Listen != "" {
-			fmt.Fprintf(&out, "  listen %s\n", g.Listen)
+			fmt.Fprintf(&out, lang.Text("  listen %s\n", "  监听地址 %s\n"), g.Listen)
 		}
 		if g.Mode == "external" {
-			fmt.Fprintf(&out, "  entry %s\n", g.BaseURL)
+			fmt.Fprintf(&out, lang.Text("  entry %s\n", "  入口地址 %s\n"), g.BaseURL)
 		}
 		if g.RoutesFrom.Type == "etcd" {
-			fmt.Fprintf(&out, "  route document %s on %s\n", g.RoutesFrom.Key, g.RoutesFrom.Backend)
+			fmt.Fprintf(&out, lang.Text("  route document %s on %s\n", "  路由配置键 %s，后端 %s\n"), g.RoutesFrom.Key, g.RoutesFrom.Backend)
 		}
 	}
 	if c := p.Manifest.ConfigCenter; c != nil {
-		fmt.Fprintf(&out, "Configuration: backend=%s, publish prefix=%s\n", c.Backend, c.KeyPrefix)
+		fmt.Fprintf(&out, lang.Text("Configuration: backend=%s, publish prefix=%s\n", "配置中心：后端=%s，发布前缀=%s\n"), c.Backend, c.KeyPrefix)
 	}
 	if r := p.Manifest.Registry; r != nil {
 		for _, protocol := range []struct {
@@ -113,22 +120,22 @@ func (p Plan) String() string {
 			b    *RegistryBinding
 		}{{"HTTP", r.HTTP}, {"gRPC", r.GRPC}} {
 			if protocol.b != nil {
-				fmt.Fprintf(&out, "%s registry: backend=%s, prefix=%s\n", protocol.name, protocol.b.Backend, protocol.b.Prefix)
+				fmt.Fprintf(&out, lang.Text("%s registry: backend=%s, prefix=%s\n", "%s 注册中心：后端=%s，前缀=%s\n"), protocol.name, protocol.b.Backend, protocol.b.Prefix)
 			}
 		}
 	}
 	for _, s := range p.Services {
-		fmt.Fprintf(&out, "Service %s: %s (%s)\n", s.Alias, s.Name, s.Path)
+		fmt.Fprintf(&out, lang.Text("Service %s: %s (%s)\n", "服务 %s：%s（%s）\n"), s.Alias, s.Name, s.Path)
 		cfg := s.Binding.ConfigFile
 		if cfg == "" {
 			cfg = "configs/config.yaml"
 		}
-		fmt.Fprintf(&out, "  configuration from %s\n", cfg)
+		fmt.Fprintf(&out, lang.Text("  configuration from %s\n", "  配置文件 %s\n"), cfg)
 		if s.Binding.EnvFile != "" {
-			fmt.Fprintf(&out, "  environment from %s\n", s.Binding.EnvFile)
+			fmt.Fprintf(&out, lang.Text("  environment from %s\n", "  环境变量文件 %s\n"), s.Binding.EnvFile)
 		}
 		for _, key := range keys(s.SecretRefs) {
-			fmt.Fprintf(&out, "  credential %s from $%s\n", key, s.SecretRefs[key])
+			fmt.Fprintf(&out, lang.Text("  credential %s from $%s\n", "  凭据 %s 来自 $%s\n"), key, s.SecretRefs[key])
 		}
 		for _, key := range keys(s.Binding.GRPCClients) {
 			dst := s.Binding.GRPCClients[key]
@@ -136,27 +143,27 @@ func (p Plan) String() string {
 			if dst.Mode == "discovery" {
 				address = dst.ServiceName
 			}
-			fmt.Fprintf(&out, "  gRPC target %s: %s %s\n", key, dst.Mode, address)
+			fmt.Fprintf(&out, lang.Text("  gRPC target %s: %s %s\n", "  gRPC 目标 %s：%s %s\n"), key, dst.Mode, address)
 		}
 		if s.GRPCEnabled {
-			fmt.Fprintf(&out, "  gRPC registration: %t\n", s.Binding.GRPC != nil && s.Binding.GRPC.Register)
+			fmt.Fprintf(&out, lang.Text("  gRPC registration: %t\n", "  gRPC 注册：%t\n"), s.Binding.GRPC != nil && s.Binding.GRPC.Register)
 		}
 		if s.HTTPEnabled {
-			fmt.Fprintf(&out, "  HTTP port %d\n", s.HTTPPort)
+			fmt.Fprintf(&out, lang.Text("  HTTP port %d\n", "  HTTP 端口 %d\n"), s.HTTPPort)
 		}
 		if s.GRPCEnabled {
-			fmt.Fprintf(&out, "  gRPC port %d\n", s.GRPCPort)
+			fmt.Fprintf(&out, lang.Text("  gRPC port %d\n", "  gRPC 端口 %d\n"), s.GRPCPort)
 		}
 		if h := s.Binding.HTTP; h != nil {
 			if h.Route != nil {
-				fmt.Fprintf(&out, "  route %s -> %s\n", h.Route.Prefix, s.Name)
+				fmt.Fprintf(&out, lang.Text("  route %s -> %s\n", "  路由 %s -> %s\n"), h.Route.Prefix, s.Name)
 			}
 			if h.Publish != "" {
-				fmt.Fprintf(&out, "  publish %s\n", h.Publish)
+				fmt.Fprintf(&out, lang.Text("  publish %s\n", "  对外地址 %s\n"), h.Publish)
 			}
 		}
 		if s.Binding.ConfigKey != "" {
-			fmt.Fprintf(&out, "  config %s\n", s.Binding.ConfigKey)
+			fmt.Fprintf(&out, lang.Text("  config %s\n", "  配置键 %s\n"), s.Binding.ConfigKey)
 		}
 	}
 	return out.String()

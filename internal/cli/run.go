@@ -12,9 +12,18 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/goairix/cli/internal/scaffold"
 	"golang.org/x/mod/modfile"
+
+	"github.com/goairix/cli/internal/locale"
+	"github.com/goairix/cli/internal/scaffold"
 )
+
+const helpZH = `用法：goairix [--lang=zh] <命令>
+  new <名称>         创建服务并选择组件
+  add <组件...>      为已有服务追加组件
+  module add <名称>  添加 DDD 业务模块
+  stack              管理多个服务的部署，运行 goairix --lang=zh stack help 查看子命令
+  version            查看 CLI 和模板版本`
 
 const moduleUsage = "goairix module add <name> [--dry-run]"
 
@@ -22,20 +31,26 @@ const usage = "goairix new <name> --go-module <path> --components <list> [--dry-
 
 // Run executes one command in root. Interactive prompts share flag validation.
 func Run(ctx context.Context, root string, args []string, in io.Reader, out io.Writer, tty bool) error {
+	lang, args, err := splitLanguage(args)
+	if err != nil {
+		return err
+	}
+	help := lang.Text(usage, helpZH) + "\n\n" +
+		lang.Text("--lang=en|zh  Prompt language (default: en)", "--lang=en|zh  提示语言（默认为英文）")
 	if len(args) == 0 {
-		return errors.New(usage)
+		return errors.New(help)
 	}
 	switch args[0] {
 	case "help", "-h", "--help":
-		if _, err := fmt.Fprintln(out, usage); err != nil {
+		if _, err := fmt.Fprintln(out, help); err != nil {
 			return err
 		}
 		return nil
 	case "stack":
-		return stackCommand(ctx, root, args[1:], in, out, tty)
+		return stackCommand(ctx, lang, root, args[1:], in, out, tty)
 	case "version":
 		if len(args) != 1 {
-			return errors.New("usage: goairix version")
+			return errors.New(lang.Text("usage: goairix version", "用法：goairix version"))
 		}
 		p, err := scaffold.EmbeddedPack()
 		if err != nil {
@@ -46,30 +61,30 @@ func Run(ctx context.Context, root string, args []string, in io.Reader, out io.W
 		}
 		return nil
 	case "new":
-		return create(ctx, root, args[1:], in, out, tty)
+		return create(ctx, lang, root, args[1:], in, out, tty)
 	case "module":
-		return addModule(ctx, root, args[1:], out)
+		return addModule(ctx, lang, root, args[1:], out)
 	case "add":
-		return add(ctx, root, args[1:], out)
+		return add(ctx, lang, root, args[1:], out)
 	default:
-		return fmt.Errorf("unknown command %q\n%s", args[0], usage)
+		return fmt.Errorf(lang.Text("unknown command %q\n%s", "未知命令 %q\n%s"), args[0], help)
 	}
 }
 
-func create(ctx context.Context, root string, args []string, in io.Reader, out io.Writer, tty bool) error {
+func create(ctx context.Context, lang locale.Language, root string, args []string, in io.Reader, out io.Writer, tty bool) error {
 	if len(args) == 0 || strings.HasPrefix(args[0], "-") {
-		return errors.New("usage: " + strings.Split(usage, "\n")[0])
+		return errors.New(lang.Text("usage: ", "用法：") + strings.Split(usage, "\n")[0])
 	}
 	flags := flag.NewFlagSet("new", flag.ContinueOnError)
 	flags.SetOutput(out)
-	module := flags.String("go-module", "", "Go module path")
-	choices := flags.String("components", "", "comma-separated component names")
-	dry := flags.Bool("dry-run", false, "preview project")
+	module := flags.String("go-module", "", lang.Text("Go module path", "Go 模块路径"))
+	choices := flags.String("components", "", lang.Text("comma-separated component names", "组件名称，用逗号分隔"))
+	dry := flags.Bool("dry-run", false, lang.Text("preview project", "预览生成的项目"))
 	if err := flags.Parse(args[1:]); err != nil {
 		return err
 	}
 	if flags.NArg() != 0 {
-		return fmt.Errorf("unexpected arguments: %v", flags.Args())
+		return fmt.Errorf(lang.Text("unexpected arguments: %v", "多余的参数：%v"), flags.Args())
 	}
 	pack, err := scaffold.EmbeddedPack()
 	if err != nil {
@@ -95,15 +110,16 @@ func create(ctx context.Context, root string, args []string, in io.Reader, out i
 		}
 		return nil
 	}
-	if err = prompt(module, "--go-module", "Go module: ", ""); err != nil {
+	if err = prompt(module, "--go-module", lang.Text("Go module: ", "Go 模块路径："), ""); err != nil {
 		return err
 	}
 	available := strings.Join(slices.Sorted(maps.Keys(pack.Catalog.Components)), ", ")
-	if err = prompt(choices, "--components", "Components ("+available+") [http]: ", "http"); err != nil {
+	question := fmt.Sprintf(lang.Text("Components (%s) [http]: ", "可选组件（%s）[http]："), available)
+	if err = prompt(choices, "--components", question, "http"); err != nil {
 		return err
 	}
 	if len(missing) > 0 {
-		return fmt.Errorf("non-interactive creation requires %s", strings.Join(missing, " and "))
+		return fmt.Errorf(lang.Text("non-interactive creation requires %s", "非交互创建需要提供 %s"), strings.Join(missing, lang.Text(" and ", " 和 ")))
 	}
 	requested := strings.Split(*choices, ",")
 	for i := range requested {
@@ -113,7 +129,7 @@ func create(ctx context.Context, root string, args []string, in io.Reader, out i
 	if err != nil {
 		return err
 	}
-	if _, err := fmt.Fprintf(out, "Project: %s\nModule: %s\nComponents: %s\n", filepath.Join(root, project.Name), project.Module, strings.Join(project.Components, ", ")); err != nil {
+	if _, err := fmt.Fprintf(out, lang.Text("Project: %s\nModule: %s\nComponents: %s\n", "项目：%s\nGo 模块：%s\n组件：%s\n"), filepath.Join(root, project.Name), project.Module, strings.Join(project.Components, ", ")); err != nil {
 		return err
 	}
 	if *dry {
@@ -147,7 +163,7 @@ func create(ctx context.Context, root string, args []string, in io.Reader, out i
 	return scaffold.Create(ctx, root, project)
 }
 
-func add(ctx context.Context, root string, args []string, out io.Writer) error {
+func add(ctx context.Context, lang locale.Language, root string, args []string, out io.Writer) error {
 	dry := false
 	var requested []string
 	for _, v := range args {
@@ -155,13 +171,13 @@ func add(ctx context.Context, root string, args []string, out io.Writer) error {
 		case v == "--dry-run":
 			dry = true
 		case strings.HasPrefix(v, "-"):
-			return fmt.Errorf("unknown option %s", v)
+			return fmt.Errorf(lang.Text("unknown option %s", "未知选项 %s"), v)
 		default:
 			requested = append(requested, v)
 		}
 	}
 	if len(requested) == 0 {
-		return errors.New("goairix add requires at least one component")
+		return errors.New(lang.Text("goairix add requires at least one component", "goairix add 需要至少一个组件名"))
 	}
 	if !dry {
 		if err := scaffold.RecoverAdd(ctx, root); err != nil {
@@ -172,7 +188,7 @@ func add(ctx context.Context, root string, args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	if _, err := fmt.Fprintf(out, "Requested: %s\nAdded: %s\n", strings.Join(changes.Requested, ", "), strings.Join(changes.Added, ", ")); err != nil {
+	if _, err := fmt.Fprintf(out, lang.Text("Requested: %s\nAdded: %s\n", "请求的组件：%s\n新增组件：%s\n"), strings.Join(changes.Requested, ", "), strings.Join(changes.Added, ", ")); err != nil {
 		return err
 	}
 	for _, p := range changes.Paths() {
@@ -181,27 +197,27 @@ func add(ctx context.Context, root string, args []string, out io.Writer) error {
 		}
 	}
 	for _, p := range changes.Regenerated {
-		if _, err := fmt.Fprintln(out, "possibly regenerated", p); err != nil {
+		if _, err := fmt.Fprintln(out, lang.Text("possibly regenerated", "可能重新生成"), p); err != nil {
 			return err
 		}
 	}
 	for _, p := range changes.PossiblyRemoved {
-		if _, err := fmt.Fprintln(out, "possibly removed", p); err != nil {
+		if _, err := fmt.Fprintln(out, lang.Text("possibly removed", "可能移除"), p); err != nil {
 			return err
 		}
 	}
 	for _, k := range changes.ConfigKeys {
-		if _, err := fmt.Fprintln(out, "config", k); err != nil {
+		if _, err := fmt.Fprintln(out, lang.Text("config", "配置键"), k); err != nil {
 			return err
 		}
 	}
 	for _, n := range changes.Notes {
-		if _, err := fmt.Fprintln(out, n); err != nil {
+		if _, err := fmt.Fprintln(out, n.In(lang)); err != nil {
 			return err
 		}
 	}
 	if len(changes.Paths()) == 0 {
-		if _, err := fmt.Fprintln(out, "All requested components are already installed."); err != nil {
+		if _, err := fmt.Fprintln(out, lang.Text("All requested components are already installed.", "所选组件均已安装。")); err != nil {
 			return err
 		}
 		return nil
@@ -212,10 +228,10 @@ func add(ctx context.Context, root string, args []string, out io.Writer) error {
 	return scaffold.ApplyAdd(ctx, root, changes)
 }
 
-func addModule(ctx context.Context, root string, args []string, out io.Writer) error {
+func addModule(ctx context.Context, lang locale.Language, root string, args []string, out io.Writer) error {
 	dry := len(args) == 3 && args[2] == "--dry-run"
 	if (len(args) != 2 && !dry) || args[0] != "add" {
-		return errors.New("usage: " + moduleUsage)
+		return errors.New(lang.Text("usage: ", "用法：") + moduleUsage)
 	}
 	if !dry {
 		if err := scaffold.RecoverAdd(ctx, root); err != nil {

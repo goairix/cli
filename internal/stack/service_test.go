@@ -211,7 +211,7 @@ func TestAttachmentGatewayEligibility(t *testing.T) {
 			if routed != tc.route || a.Binding.ConfigKey != "" || a.Binding.GRPC != nil {
 				t.Fatalf("unexpected default bindings: %+v", a.Binding)
 			}
-			if tc.listens && !routed && a.GatewayNote == "" {
+			if tc.listens && !routed && a.GatewayNote.En == "" {
 				t.Fatal("missing explanation for skipped gateway")
 			}
 		})

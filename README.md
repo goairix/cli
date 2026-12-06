@@ -22,6 +22,8 @@ go install github.com/goairix/cli/cmd/goairix@latest
 goairix help
 ```
 
+默认使用英文提示。运行 `goairix --lang=zh new greeter` 可用中文向导选择组件，`goairix --lang=zh stack init shop` 可用中文配置部署环境。
+
 ## 快速开始
 
 创建一个 HTTP 服务，直接用 Go 启动。这个示例使用内存仓储。

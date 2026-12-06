@@ -14,6 +14,7 @@ import (
 	"reflect"
 	"slices"
 
+	"github.com/goairix/cli/internal/locale"
 	"github.com/goairix/cli/internal/scaffold"
 )
 
@@ -27,7 +28,7 @@ type serviceOperation struct {
 }
 
 type serviceCreator struct {
-	action     *string
+	action     *locale.Message
 	choose     BindingSelector
 	generate   func(context.Context, *os.Root, scaffold.Project) error
 	checkpoint func(string) error
@@ -51,16 +52,19 @@ func ApplyNewService(ctx context.Context, root, name, module, dir string, compon
 }
 
 // PreviewNewService validates the same operation and describes any pending recovery.
-func PreviewNewService(ctx context.Context, root, name, module, dir string, components []string, choose BindingSelector) (string, error) {
-	var action string
+func PreviewNewService(ctx context.Context, root, name, module, dir string, components []string, choose BindingSelector) (locale.Message, error) {
+	var action locale.Message
 	runner := serviceCreator{action: &action, choose: choose}
 	err := runner.run(ctx, root, name, module, dir, components, true)
 	return action, err
 }
 
-func (t *creation) describe(action string) error {
+func (t *creation) describe(en, zh string) error {
 	if t.action != nil {
-		*t.action = fmt.Sprintf("%s %s (%s)", action, t.project.Name, t.target)
+		*t.action = locale.Message{
+			En: fmt.Sprintf("%s %s (%s)", en, t.project.Name, t.target),
+			Zh: fmt.Sprintf("%s %s（%s）", zh, t.project.Name, t.target),
+		}
 	}
 	return nil
 }
@@ -271,7 +275,7 @@ func (t *creation) execute(preview bool) error {
 			return err
 		}
 		if preview {
-			return t.describe("Create and register")
+			return t.describe("Create and register", "创建并登记服务")
 		}
 		if t.state == nil {
 			t.state, err = stateDirectory(t.stack, true)
@@ -443,7 +447,7 @@ func (t *creation) prepareAndPublish(preview bool) error {
 		defer func() { _ = stage.Close() }()
 		if t.op.Stage == "building" {
 			if preview {
-				return t.describe("Regenerate the interrupted candidate for")
+				return t.describe("Regenerate the interrupted candidate for", "重新生成中断的候选服务")
 			}
 			if err := t.checkJournal(); err != nil {
 				return err
@@ -456,7 +460,7 @@ func (t *creation) prepareAndPublish(preview bool) error {
 	}
 	if stage == nil {
 		if preview {
-			return t.describe("Resume generation for")
+			return t.describe("Resume generation for", "继续生成服务")
 		}
 		if err := t.checkPaths(); err != nil {
 			return err
@@ -504,7 +508,7 @@ func (t *creation) prepareAndPublish(preview bool) error {
 		return err
 	}
 	if preview {
-		return t.describe("Publish and register the prepared candidate for")
+		return t.describe("Publish and register the prepared candidate for", "发布并登记已准备好的候选服务")
 	}
 	if err := t.checkPaths(); err != nil {
 		return err
@@ -591,9 +595,9 @@ func (t *creation) finish(preview bool) error {
 	}
 	if preview {
 		if t.registered {
-			return t.describe("Clean up the completed registration for")
+			return t.describe("Clean up the completed registration for", "清理已完成登记的服务现场")
 		}
-		return t.describe("Register the published project for")
+		return t.describe("Register the published project for", "登记已发布的服务项目")
 	}
 	if err := t.checkPaths(); err != nil {
 		return err

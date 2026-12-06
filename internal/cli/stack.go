@@ -10,23 +10,35 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/goairix/cli/internal/locale"
 	"github.com/goairix/cli/internal/stack"
 )
 
+const stackHelpZH = `用法：goairix stack <命令>
+  init <名称>         配置网关、服务发现和配置中心
+  service add <路径>  登记已有服务
+  service new <名称>  创建服务并登记
+  plan               预览部署计划
+  up [--bootstrap]   启动部署环境
+  status             查看运行状态
+  config publish     发布服务配置
+  down               停止部署环境`
+
 const stackUsage = "goairix stack init <name> | service add|new | plan | up [--bootstrap] | status | config publish | down"
 
-func stackCommand(ctx context.Context, root string, args []string, in io.Reader, out io.Writer, tty bool) error {
+func stackCommand(ctx context.Context, lang locale.Language, root string, args []string, in io.Reader, out io.Writer, tty bool) error {
+	help := lang.Text(stackUsage, stackHelpZH)
 	if len(args) == 0 {
-		return errors.New(stackUsage)
+		return errors.New(help)
 	}
-	prompts := stackPrompts{read: newPromptReader(ctx, in, out), output: out}
+	prompts := stackPrompts{lang: lang, read: newPromptReader(ctx, in, out), output: out}
 	switch args[0] {
 	case "help", "--help", "-h":
-		_, err := fmt.Fprintln(out, stackUsage)
+		_, err := fmt.Fprintln(out, help)
 		return err
 	case "init":
 		if len(args) != 2 {
-			return errors.New("usage: goairix stack init <name>")
+			return errors.New(lang.Text("usage: ", "用法：") + "goairix stack init <name>")
 		}
 		m := stack.Manifest{SchemaVersion: 1, Name: args[1]}
 		if tty {
@@ -37,55 +49,55 @@ func stackCommand(ctx context.Context, root string, args []string, in io.Reader,
 		if err := stack.Init(root, m); err != nil {
 			return err
 		}
-		_, err := fmt.Fprintln(out, "Created stack", filepath.Join(root, m.Name))
+		_, err := fmt.Fprintln(out, lang.Text("Created stack", "已创建 stack"), filepath.Join(root, m.Name))
 		return err
 	case "service":
 		if len(args) < 3 {
-			return errors.New("usage: goairix stack service add <path> [--as alias] | new <name> --go-module <module> --components <list> [--dir path] [--dry-run]")
+			return errors.New(lang.Text("usage: ", "用法：") + "goairix stack service add <path> [--as alias] | new <name> --go-module <module> --components <list> [--dir path] [--dry-run]")
 		}
 		f := flag.NewFlagSet("stack service "+args[1], flag.ContinueOnError)
 		f.SetOutput(out)
-		dry := f.Bool("dry-run", false, "validate without writing")
+		dry := f.Bool("dry-run", false, lang.Text("validate without writing", "预览修改"))
 		choose := func(a stack.ServiceAttachment) (stack.Service, error) {
 			return prompts.attachBindings(a, tty)
 		}
 		switch args[1] {
 		case "add":
-			as := f.String("as", "", "service alias")
+			as := f.String("as", "", lang.Text("service alias", "服务别名"))
 			if err := f.Parse(args[3:]); err != nil {
 				return err
 			}
 			if f.NArg() != 0 {
-				return errors.New("unexpected service add arguments")
+				return errors.New(lang.Text("unexpected service add arguments", "service add 收到了多余的参数"))
 			}
 
 			if err := stack.AttachService(ctx, root, args[2], *as, choose, *dry); err != nil {
 				return err
 			}
 		case "new":
-			module := f.String("go-module", "", "Go module")
-			components := f.String("components", "", "comma-separated components")
-			dir := f.String("dir", "", "new destination")
+			module := f.String("go-module", "", lang.Text("Go module", "Go 模块路径"))
+			components := f.String("components", "", lang.Text("comma-separated components", "组件名，用逗号分隔"))
+			dir := f.String("dir", "", lang.Text("new destination", "新服务目录"))
 			if err := f.Parse(args[3:]); err != nil {
 				return err
 			}
 			if f.NArg() != 0 {
-				return errors.New("unexpected service new arguments")
+				return errors.New(lang.Text("unexpected service new arguments", "service new 收到了多余的参数"))
 			}
 			if tty {
 				p := &prompts
 				if *module == "" {
-					*module = p.ask("Go module", "")
+					*module = p.ask(lang.Text("Go module", "Go 模块路径"), "")
 				}
 				if *components == "" {
-					*components = p.ask("Components", "http")
+					*components = p.ask(lang.Text("Components", "组件"), "http")
 				}
 				if p.err != nil {
 					return p.err
 				}
 			}
 			if *module == "" || *components == "" {
-				return errors.New("service new requires --go-module and --components")
+				return errors.New(lang.Text("service new requires --go-module and --components", "service new 需要提供 --go-module 和 --components"))
 			}
 			choices := strings.Split(*components, ",")
 			for i := range choices {
@@ -96,34 +108,34 @@ func stackCommand(ctx context.Context, root string, args []string, in io.Reader,
 				if err != nil {
 					return err
 				}
-				_, err = fmt.Fprintln(out, message)
+				_, err = fmt.Fprintln(out, message.In(lang))
 				return err
 			}
 			if err := stack.ApplyNewService(ctx, root, args[2], *module, *dir, choices, choose, false); err != nil {
 				return err
 			}
 		default:
-			return errors.New("expected service add or new")
+			return errors.New(lang.Text("expected service add or new", "请使用 service add 或 service new"))
 		}
 		if *dry {
-			_, err := fmt.Fprintln(out, "Validated service", args[2])
+			_, err := fmt.Fprintln(out, lang.Text("Validated service", "已验证服务"), args[2])
 			return err
 		}
-		_, err := fmt.Fprintln(out, "Registered service", args[2], "in", stack.ManifestFile)
+		_, err := fmt.Fprintf(out, lang.Text("Registered service %s in %s\n", "已将服务 %s 登记到 %s\n"), args[2], stack.ManifestFile)
 		return err
 	case "up":
 		if len(args) > 2 || len(args) == 2 && args[1] != "--bootstrap" {
-			return errors.New("usage: goairix stack up [--bootstrap]")
+			return errors.New(lang.Text("usage: ", "用法：") + "goairix stack up [--bootstrap]")
 		}
 		return stack.Up(ctx, root, len(args) == 2)
 	case "down":
 		if len(args) != 1 {
-			return errors.New("usage: goairix stack down")
+			return errors.New(lang.Text("usage: ", "用法：") + "goairix stack down")
 		}
 		return stack.Down(ctx, root)
 	case "status":
 		if len(args) != 1 {
-			return errors.New("usage: goairix stack status")
+			return errors.New(lang.Text("usage: ", "用法：") + "goairix stack status")
 		}
 		status, err := stack.Status(ctx, root)
 		if err != nil {
@@ -133,21 +145,21 @@ func stackCommand(ctx context.Context, root string, args []string, in io.Reader,
 		return err
 	case "config":
 		if len(args) < 3 || args[1] != "publish" {
-			return errors.New("usage: goairix stack config publish <alias> --file <yaml>")
+			return errors.New(lang.Text("usage: ", "用法：") + "goairix stack config publish <alias> --file <yaml>")
 		}
 		f := flag.NewFlagSet("stack config publish", flag.ContinueOnError)
 		f.SetOutput(out)
-		file := f.String("file", "", "YAML document")
+		file := f.String("file", "", lang.Text("YAML document", "YAML 配置文件"))
 		if err := f.Parse(args[3:]); err != nil {
 			return err
 		}
 		if *file == "" || f.NArg() != 0 {
-			return errors.New("config publish requires --file <yaml>")
+			return errors.New(lang.Text("config publish requires --file <yaml>", "config publish 需要提供 --file <yaml>"))
 		}
 		return stack.Publish(ctx, root, args[2], *file, func(message string) error { _, err := fmt.Fprintln(out, message); return err })
 	case "plan":
 		if len(args) != 1 {
-			return errors.New("usage: goairix stack plan")
+			return errors.New(lang.Text("usage: ", "用法：") + "goairix stack plan")
 		}
 		m, err := stack.Load(root)
 		if err != nil {
@@ -157,14 +169,15 @@ func stackCommand(ctx context.Context, root string, args []string, in io.Reader,
 		if err != nil {
 			return err
 		}
-		_, err = fmt.Fprint(out, p.String())
+		_, err = fmt.Fprint(out, p.Description(lang))
 		return err
 	default:
-		return fmt.Errorf("unknown stack command %q\n%s", args[0], stackUsage)
+		return fmt.Errorf(lang.Text("unknown stack command %q\n%s", "未知的 stack 命令 %q\n%s"), args[0], help)
 	}
 }
 
 type stackPrompts struct {
+	lang   locale.Language
 	read   func(string) (string, error)
 	output io.Writer
 	err    error
@@ -186,31 +199,31 @@ func (p *stackPrompts) ask(label, fallback string) string {
 }
 
 func (p *stackPrompts) backend(m *stack.Manifest, purpose string) string {
-	name := p.ask(purpose+" backend (use an existing name to share)", "shared")
+	name := p.ask(purpose+p.lang.Text(" backend (use an existing name to share)", "后端名称（填写已有名称可共用后端）"), "shared")
 	if _, ok := m.Backends[name]; ok || p.err != nil {
 		return name
 	}
-	mode := p.ask("etcd source (managed/external)", "managed")
+	mode := p.ask(p.lang.Text("etcd source (managed/external)", "etcd 来源（managed 由 stack 创建，external 接入已有集群）"), "managed")
 	if p.err != nil {
 		return name
 	}
 	b := stack.Backend{Driver: "etcd", Mode: mode}
 	switch mode {
 	case "managed":
-		n := p.ask("etcd members (1/3)", "3")
+		n := p.ask(p.lang.Text("etcd members (1/3)", "etcd 节点数（1 或 3）"), "3")
 		if p.err == nil {
 			b.Members, p.err = strconv.Atoi(n)
 		}
 	case "external":
-		b.Endpoints = strings.FieldsFunc(p.ask("etcd URLs (comma separated)", ""), func(r rune) bool { return r == ',' || r == ' ' })
-		b.ClusterID = p.ask("Expected hexadecimal cluster ID", "")
-		b.Auth.UsernameEnv = p.ask("Username environment variable", "")
+		b.Endpoints = strings.FieldsFunc(p.ask(p.lang.Text("etcd URLs (comma separated)", "etcd 地址（多个 URL 用逗号分隔）"), ""), func(r rune) bool { return r == ',' || r == ' ' })
+		b.ClusterID = p.ask(p.lang.Text("Expected hexadecimal cluster ID", "预期的集群 ID（十六进制）"), "")
+		b.Auth.UsernameEnv = p.ask(p.lang.Text("Username environment variable", "存放用户名的环境变量名"), "")
 		if b.Auth.UsernameEnv != "" {
-			b.Auth.PasswordEnv = p.ask("Password environment variable", "")
+			b.Auth.PasswordEnv = p.ask(p.lang.Text("Password environment variable", "存放密码的环境变量名"), "")
 		}
-		b.TLS.CAFile = p.ask("CA certificate file (optional)", "")
+		b.TLS.CAFile = p.ask(p.lang.Text("CA certificate file (optional)", "CA 证书路径（可选）"), "")
 	default:
-		p.err = fmt.Errorf("unknown backend mode %q", mode)
+		p.err = fmt.Errorf(p.lang.Text("unknown backend mode %q", "未知的后端模式 %q"), mode)
 	}
 	m.Backends[name] = b
 	return name
@@ -218,15 +231,15 @@ func (p *stackPrompts) backend(m *stack.Manifest, purpose string) string {
 
 func (p *stackPrompts) grpcTargets(s *stack.Service) {
 	for {
-		key := p.ask("Existing gRPC client target to bind (empty to finish)", "")
+		key := p.ask(p.lang.Text("Existing gRPC client target to bind (empty to finish)", "要绑定的已有 gRPC 客户端目标（留空结束）"), "")
 		if key == "" {
 			break
 		}
-		t := stack.GRPCTarget{Mode: p.ask("Target mode (fixed/discovery)", "fixed")}
+		t := stack.GRPCTarget{Mode: p.ask(p.lang.Text("Target mode (fixed/discovery)", "目标模式（fixed 固定地址，discovery 服务发现）"), "fixed")}
 		if t.Mode == "fixed" {
-			t.Address = p.ask("Target host:port", "")
+			t.Address = p.ask(p.lang.Text("Target host:port", "目标地址（主机:端口）"), "")
 		} else {
-			t.ServiceName = p.ask("Published gRPC service name", "")
+			t.ServiceName = p.ask(p.lang.Text("Published gRPC service name", "已注册的 gRPC 服务名"), "")
 		}
 		if s.GRPCClients == nil {
 			s.GRPCClients = map[string]stack.GRPCTarget{}
@@ -237,44 +250,53 @@ func (p *stackPrompts) grpcTargets(s *stack.Service) {
 
 func (p *stackPrompts) initStack(m *stack.Manifest) error {
 	m.Backends = map[string]stack.Backend{}
-	mode := p.ask("HTTP gateway (none/managed/external)", "none")
+	mode := p.ask(p.lang.Text("HTTP gateway (none/managed/external)", "HTTP 网关（none 关闭，managed 由 stack 创建，external 接入已有网关）"), "none")
 	if mode != "none" {
 		g := &stack.Gateway{Mode: mode}
 		if mode == "external" {
-			g.BaseURL = p.ask("Gateway URL", "")
+			g.BaseURL = p.ask(p.lang.Text("Gateway URL", "网关 URL"), "")
 		} else {
-			g.Listen = p.ask("Gateway listen", "127.0.0.1:8080")
+			g.Listen = p.ask(p.lang.Text("Gateway listen", "网关监听地址"), "127.0.0.1:8080")
 		}
-		g.RoutesFrom.Type = p.ask("Route source (file/etcd)", "file")
+		g.RoutesFrom.Type = p.ask(p.lang.Text("Route source (file/etcd)", "路由来源（file 或 etcd）"), "file")
 		if g.RoutesFrom.Type == "etcd" {
-			g.RoutesFrom.Backend = p.backend(m, "routes")
-			g.RoutesFrom.Key = p.ask("Route key", "/"+m.Name+"/routes")
+			g.RoutesFrom.Backend = p.backend(m, p.lang.Text("routes", "路由"))
+			g.RoutesFrom.Key = p.ask(p.lang.Text("Route key", "路由配置键"), "/"+m.Name+"/routes")
 		}
-		g.Discovery = p.ask("Upstreams (static/registry)", "static")
+		g.Discovery = p.ask(p.lang.Text("Upstreams (static/registry)", "上游服务来源（static 静态地址，registry 服务发现）"), "static")
 		if g.Discovery == "registry" {
-			m.Registry = &stack.Registry{HTTP: &stack.RegistryBinding{Backend: p.backend(m, "HTTP discovery"), Prefix: p.ask("HTTP registry prefix", "/"+m.Name+"/http")}}
+			m.Registry = &stack.Registry{HTTP: &stack.RegistryBinding{
+				Backend: p.backend(m, p.lang.Text("HTTP discovery", "HTTP 服务发现")),
+				Prefix:  p.ask(p.lang.Text("HTTP registry prefix", "HTTP 注册键前缀"), "/"+m.Name+"/http"),
+			}}
 		}
 		if mode == "external" && g.Discovery == "registry" {
-			m.Network = &stack.Network{External: p.ask("Docker network shared with the gateway", "")}
+			m.Network = &stack.Network{External: p.ask(p.lang.Text("Docker network shared with the gateway", "与网关共用的 Docker 网络名"), "")}
 			g.Pools = map[string]string{}
 			for {
-				service := p.ask("Assigned HTTP pool (app.name, empty to finish)", "")
+				service := p.ask(p.lang.Text("Assigned HTTP pool (app.name, empty to finish)", "已分配的 HTTP 服务池（填写 app.name，留空结束）"), "")
 				if service == "" {
 					break
 				}
-				g.Pools[service] = p.ask("Pool policy (dedicated/join)", "dedicated")
+				g.Pools[service] = p.ask(p.lang.Text("Pool policy (dedicated/join)", "服务池策略（dedicated 独占，join 加入已有池）"), "dedicated")
 			}
 		}
 		m.Gateway = g
 	}
-	if p.ask("Enable gRPC discovery? (yes/no)", "no") == "yes" {
+	if p.yes(p.lang.Text("Enable gRPC discovery?", "启用 gRPC 服务发现？"), false) {
 		if m.Registry == nil {
 			m.Registry = &stack.Registry{}
 		}
-		m.Registry.GRPC = &stack.RegistryBinding{Backend: p.backend(m, "gRPC discovery"), Prefix: p.ask("gRPC registry prefix", "/"+m.Name+"/grpc")}
+		m.Registry.GRPC = &stack.RegistryBinding{
+			Backend: p.backend(m, p.lang.Text("gRPC discovery", "gRPC 服务发现")),
+			Prefix:  p.ask(p.lang.Text("gRPC registry prefix", "gRPC 注册键前缀"), "/"+m.Name+"/grpc"),
+		}
 	}
-	if p.ask("Enable remote configuration? (yes/no)", "no") == "yes" {
-		m.ConfigCenter = &stack.ConfigCenter{Backend: p.backend(m, "configuration"), KeyPrefix: p.ask("Configuration key prefix", "/"+m.Name+"/config")}
+	if p.yes(p.lang.Text("Enable remote configuration?", "启用远程配置？"), false) {
+		m.ConfigCenter = &stack.ConfigCenter{
+			Backend:   p.backend(m, p.lang.Text("configuration", "配置中心")),
+			KeyPrefix: p.ask(p.lang.Text("Configuration key prefix", "配置键前缀"), "/"+m.Name+"/config"),
+		}
 	}
 	if p.err != nil {
 		return p.err
@@ -282,6 +304,6 @@ func (p *stackPrompts) initStack(m *stack.Manifest) error {
 	if err := m.Validate(); err != nil {
 		return err
 	}
-	_, err := fmt.Fprint(p.output, (stack.Plan{Manifest: *m}).String())
+	_, err := fmt.Fprint(p.output, (stack.Plan{Manifest: *m}).Description(p.lang))
 	return err
 }

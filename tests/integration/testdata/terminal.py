@@ -54,6 +54,16 @@ output = run(["new", "demo", "--dry-run"], [
 ], 0, redirect=True)
 assert b"Module: example.org/demo\n" in output and b"\x1b" not in output
 
+output = run(["new", "demo", "--lang=zh", "--dry-run"], [
+    ("Go 模块路径：".encode(), "example.org/demo错".encode() + b"\x7f\rhttp\r"),
+], 0, redirect=True)
+assert "Go 模块：example.org/demo\n".encode() in output
+run(["--lang=zh", "stack", "init", "demo"], [
+    ("HTTP 网关".encode(), b"\r"),
+    ("启用 gRPC 服务发现".encode(), "是\r".encode()),
+    ("后端名称".encode(), b"\x03"),
+], 130)
+
 run(["stack", "init", "demo"], [
     (b"[none]: ", b"\r"),
     (b"Enable gRPC discovery?", b"yes\r"),

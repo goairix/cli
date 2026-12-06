@@ -30,6 +30,17 @@ goairix help
 
 交互模式按回车接受方括号中的默认值，可用退格键修改输入，按 Ctrl+C 退出向导。自动化脚本使用完整参数。表中 `[ ]` 表示可选参数，执行时省略方括号。
 
+### 中文提示
+
+`--lang=zh` 只对本次命令生效，可放在子命令前或末尾。省略该选项或传入 `--lang=en` 时使用英文。
+
+```sh
+goairix --lang=zh new greeter
+goairix stack init shop --lang=zh
+```
+
+确认问题支持输入“是”“否”或 `yes`、`no`，回车接受默认值。组件名、路径和写入清单的选项使用原值。例如，接入已有 etcd 时输入 `external`。运行时诊断和外部工具报错保留原文。
+
 ## 创建服务
 
 在存放项目的父目录运行以下命令。将 `example.com/team/greeter` 换成自己的 Go module 路径，它也会用于生成代码的 import。目标目录必须尚未存在。

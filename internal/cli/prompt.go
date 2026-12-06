@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"unicode/utf8"
 
 	"github.com/muesli/cancelreader"
 	"golang.org/x/term"
@@ -78,6 +79,13 @@ func newPromptReader(ctx context.Context, in io.Reader, out io.Writer) func(stri
 			if _, err := fmt.Fprint(out, label); err != nil {
 				return "", err
 			}
+		}
+		// x/term counts runes as single columns. Keep wide prompts above the editable line.
+		if visible && utf8.RuneCountInString(label) != len(label) {
+			if _, err := fmt.Fprint(display, label, "\r\n"); err != nil {
+				return "", err
+			}
+			label = "> "
 		}
 		editor.SetPrompt(label)
 		line, err = editor.ReadLine()

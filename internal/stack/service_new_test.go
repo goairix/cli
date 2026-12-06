@@ -64,8 +64,8 @@ func TestStackServiceNewRecovery(t *testing.T) {
 			before := snapshotService(t, filepath.Dir(root))
 			action, err := PreviewNewService(t.Context(), root, "store", "example.com/store", path, []string{"http"}, nil)
 			want := map[string]string{"prepared": "Publish", "published": "Register", "registered": "Clean", "unmarked": "Clean"}
-			if err != nil || !strings.Contains(action, want[stage]) || !strings.Contains(action, path) {
-				t.Fatalf("recovery preview = %q, %v", action, err)
+			if err != nil || !strings.Contains(action.En, want[stage]) || !strings.Contains(action.En, path) {
+				t.Fatalf("recovery preview = %v, %v", action, err)
 			}
 			if err := run(true); err != nil {
 				t.Fatal(err)

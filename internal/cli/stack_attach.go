@@ -8,18 +8,18 @@ import (
 )
 
 func (p *stackPrompts) yes(label string, defaultYes bool) bool {
-	fallback := "no"
+	fallback := p.lang.Text("no", "否")
 	if defaultYes {
-		fallback = "yes"
+		fallback = p.lang.Text("yes", "是")
 	}
-	switch strings.ToLower(p.ask(label+" (yes/no)", fallback)) {
-	case "yes", "y":
+	switch strings.ToLower(p.ask(label+p.lang.Text(" (yes/no)", "（是/否）"), fallback)) {
+	case "yes", "y", "是":
 		return true
-	case "no", "n":
+	case "no", "n", "否":
 		return false
 	default:
 		if p.err == nil {
-			p.err = fmt.Errorf("%s: expected yes or no", label)
+			p.err = fmt.Errorf(p.lang.Text("%s: expected yes or no", "%s 请输入“是”或“否”"), label)
 		}
 		return false
 	}
@@ -28,32 +28,32 @@ func (p *stackPrompts) yes(label string, defaultYes bool) bool {
 // attachBindings displays the real stack keys before accepting or editing a service's bindings.
 func (p *stackPrompts) attachBindings(a stack.ServiceAttachment, tty bool) (stack.Service, error) {
 	s := a.Binding
-	title := "Stack defaults"
+	title := p.lang.Text("Stack defaults", "stack 默认绑定")
 	if a.Registered {
-		title = "Saved bindings"
+		title = p.lang.Text("Saved bindings", "已保存的绑定")
 	}
 	if err := p.showBindings(title, a, s); err != nil {
 		return s, err
 	}
-	if a.Registered || !tty || !p.yes("Customize these bindings?", false) {
+	if a.Registered || !tty || !p.yes(p.lang.Text("Customize these bindings?", "自定义这些绑定？"), false) {
 		return s, p.err
 	}
 	if s.ConfigKey != "" {
-		if p.yes("Read remote configuration?", true) {
-			s.ConfigKey = p.ask("Configuration key", s.ConfigKey)
+		if p.yes(p.lang.Text("Read remote configuration?", "读取远程配置？"), true) {
+			s.ConfigKey = p.ask(p.lang.Text("Configuration key", "配置键"), s.ConfigKey)
 		} else {
 			s.ConfigKey = ""
 		}
 	}
 	if a.HTTPEnabled {
-		publish := p.ask("HTTP host:port to publish (empty to skip)", "")
+		publish := p.ask(p.lang.Text("HTTP host:port to publish (empty to skip)", "对外发布的 HTTP 地址（主机:端口，留空跳过）"), "")
 		var route *stack.Route
 		g := a.Manifest.Gateway
 		externalStatic := g != nil && g.Mode == "external" && g.Discovery == "static"
-		if (s.HTTP != nil || externalStatic && publish != "") && p.yes("Enable gateway routing?", true) {
+		if (s.HTTP != nil || externalStatic && publish != "") && p.yes(p.lang.Text("Enable gateway routing?", "启用网关路由？"), true) {
 			route = &stack.Route{
-				Prefix:      p.ask("Gateway HTTP route prefix", "/api/"+a.Alias),
-				StripPrefix: p.yes("Strip route prefix?", true),
+				Prefix:      p.ask(p.lang.Text("Gateway HTTP route prefix", "网关 HTTP 路由前缀"), "/api/"+a.Alias),
+				StripPrefix: p.yes(p.lang.Text("Strip route prefix?", "转发时移除路由前缀？"), true),
 			}
 		}
 		s.HTTP = nil
@@ -61,53 +61,53 @@ func (p *stackPrompts) attachBindings(a stack.ServiceAttachment, tty bool) (stac
 			s.HTTP = &stack.HTTPBinding{Route: route, Publish: publish}
 		}
 	}
-	if s.GRPC != nil && !p.yes("Register the gRPC listener?", s.GRPC.Register) {
+	if s.GRPC != nil && !p.yes(p.lang.Text("Register the gRPC listener?", "注册 gRPC 服务？"), s.GRPC.Register) {
 		s.GRPC = nil
 	}
 	if a.HasGRPCClient {
 		p.grpcTargets(&s)
 	}
-	s.EnvFile = p.ask("Environment file relative to stack (optional)", "")
+	s.EnvFile = p.ask(p.lang.Text("Environment file relative to stack (optional)", "环境变量文件（相对于 stack 目录，可选）"), "")
 	if p.err != nil {
 		return s, p.err
 	}
-	return s, p.showBindings("Selected bindings", a, s)
+	return s, p.showBindings(p.lang.Text("Selected bindings", "已选择的绑定"), a, s)
 }
 
 func (p *stackPrompts) showBindings(title string, a stack.ServiceAttachment, s stack.Service) error {
 	var out strings.Builder
-	fmt.Fprintf(&out, "%s for %s (app.name: %s)\n", title, a.Alias, a.Name)
+	fmt.Fprintf(&out, p.lang.Text("%s for %s (app.name: %s)\n", "%s — %s（app.name: %s）\n"), title, a.Alias, a.Name)
 	if s.ConfigKey == "" {
-		fmt.Fprintln(&out, "  Configuration: local")
+		fmt.Fprintln(&out, p.lang.Text("  Configuration: local", "  配置来源：本地"))
 	} else {
-		fmt.Fprintf(&out, "  Configuration: %s, key %s\n", a.Manifest.ConfigCenter.Backend, s.ConfigKey)
+		fmt.Fprintf(&out, p.lang.Text("  Configuration: %s, key %s\n", "  配置来源：%s，配置键 %s\n"), a.Manifest.ConfigCenter.Backend, s.ConfigKey)
 	}
 	g := a.Manifest.Gateway
 	if s.HTTP == nil || s.HTTP.Route == nil {
-		fmt.Fprint(&out, "  Gateway: off")
-		if a.GatewayNote != "" {
-			fmt.Fprintf(&out, " (%s)", a.GatewayNote)
+		fmt.Fprint(&out, p.lang.Text("  Gateway: off", "  网关：关闭"))
+		if note := a.GatewayNote.In(p.lang); note != "" {
+			fmt.Fprintf(&out, " (%s)", note)
 		}
 		fmt.Fprintln(&out)
 	} else {
-		fmt.Fprintf(&out, "  Gateway: %s, %s route %s -> %s (strip prefix: %t)\n",
+		fmt.Fprintf(&out, p.lang.Text("  Gateway: %s, %s route %s -> %s (strip prefix: %t)\n", "  网关：%s，%s 路由 %s -> %s（移除前缀：%t）\n"),
 			g.Mode, g.Discovery, s.HTTP.Route.Prefix, a.Name, s.HTTP.Route.StripPrefix)
 		if g.RoutesFrom.Type == "etcd" {
-			fmt.Fprintf(&out, "  Route document: %s, key %s\n", g.RoutesFrom.Backend, g.RoutesFrom.Key)
+			fmt.Fprintf(&out, p.lang.Text("  Route document: %s, key %s\n", "  路由配置：%s，配置键 %s\n"), g.RoutesFrom.Backend, g.RoutesFrom.Key)
 		}
 		if g.Discovery == "registry" {
 			r := a.Manifest.Registry.HTTP
-			fmt.Fprintf(&out, "  HTTP registry: %s, prefix %s\n", r.Backend, r.Prefix)
+			fmt.Fprintf(&out, p.lang.Text("  HTTP registry: %s, prefix %s\n", "  HTTP 注册中心：%s，前缀 %s\n"), r.Backend, r.Prefix)
 		}
 	}
 	if s.HTTP != nil && s.HTTP.Publish != "" {
-		fmt.Fprintf(&out, "  HTTP publish: %s\n", s.HTTP.Publish)
+		fmt.Fprintf(&out, p.lang.Text("  HTTP publish: %s\n", "  HTTP 对外地址：%s\n"), s.HTTP.Publish)
 	}
 	if s.GRPC != nil && s.GRPC.Register {
 		r := a.Manifest.Registry.GRPC
-		fmt.Fprintf(&out, "  gRPC registry: %s, prefix %s\n", r.Backend, r.Prefix)
+		fmt.Fprintf(&out, p.lang.Text("  gRPC registry: %s, prefix %s\n", "  gRPC 注册中心：%s，前缀 %s\n"), r.Backend, r.Prefix)
 	} else {
-		fmt.Fprintln(&out, "  gRPC registration: off")
+		fmt.Fprintln(&out, p.lang.Text("  gRPC registration: off", "  gRPC 注册：关闭"))
 	}
 	_, err := fmt.Fprint(p.output, out.String())
 	return err

@@ -1,0 +1,44 @@
+package cli
+
+import (
+	"fmt"
+	"strings"
+
+	"github.com/goairix/cli/internal/locale"
+)
+
+// splitLanguage leaves subcommand arguments, option values and everything after -- intact.
+func splitLanguage(args []string) (locale.Language, []string, error) {
+	lang := locale.English
+	var command []string
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if arg == "--" {
+			command = append(command, args[i:]...)
+			break
+		}
+		key, value, inline := strings.Cut(arg, "=")
+		if key != "--lang" {
+			command = append(command, arg)
+			if !inline && i+1 < len(args) {
+				switch key {
+				case "--go-module", "-go-module", "--components", "-components", "--as", "-as", "--dir", "-dir", "--file", "-file":
+					i++
+					command = append(command, args[i])
+				}
+			}
+			continue
+		}
+		if !inline && i+1 < len(args) {
+			i++
+			value = args[i]
+		}
+		switch locale.Language(value) {
+		case locale.English, locale.Chinese:
+			lang = locale.Language(value)
+		default:
+			return lang, nil, fmt.Errorf("invalid --lang %q (en, zh)", value)
+		}
+	}
+	return lang, command, nil
+}

@@ -18,6 +18,8 @@ import (
 
 	"golang.org/x/mod/modfile"
 	"gopkg.in/yaml.v3"
+
+	"github.com/goairix/cli/internal/locale"
 )
 
 const recordPath = ".goairix.yaml"
@@ -40,15 +42,16 @@ type replacement struct {
 
 // ChangeSet describes an add operation against one snapshot of the project.
 type ChangeSet struct {
-	Requested, Added, Notes, ConfigKeys []string
-	Regenerated, PossiblyRemoved        []string
-	root                                string
-	modulePaths                         []string
-	apiModule                           bool
-	pack                                *Pack
-	files                               map[string]replacement
-	inputs                              map[string]fingerprint
-	tools                               map[string]File
+	Requested, Added, ConfigKeys []string
+	Notes                        []locale.Message
+	Regenerated, PossiblyRemoved []string
+	root                         string
+	modulePaths                  []string
+	apiModule                    bool
+	pack                         *Pack
+	files                        map[string]replacement
+	inputs                       map[string]fingerprint
+	tools                        map[string]File
 }
 
 func (c ChangeSet) Paths() []string { return slices.Sorted(maps.Keys(c.files)) }
@@ -240,7 +243,10 @@ func PlanAdd(ctx context.Context, root string, requested []string) (ChangeSet, e
 		}
 	}
 	if helloChanged {
-		c.Notes = append(c.Notes, "Review your Hello binding in internal/di. Connect the new component to your repository or SayHello use case.")
+		c.Notes = append(c.Notes, locale.Message{
+			En: "Review your Hello binding in internal/di. Connect the new component to your repository or SayHello use case.",
+			Zh: "检查 internal/di 中的 Hello 绑定，将新组件接入仓储或 SayHello 用例。",
+		})
 	}
 	paths := map[string]bool{}
 	for k := range originals {
@@ -249,7 +255,10 @@ func PlanAdd(ctx context.Context, root string, requested []string) (ChangeSet, e
 	for k := range targets {
 		paths[k] = true
 	}
-	readmeNote := "Keep the project README.md and document the added components: " + strings.Join(c.Added, ", ") + "."
+	readmeNote := locale.Message{
+		En: "Keep the project README.md and document the added components: " + strings.Join(c.Added, ", ") + ".",
+		Zh: "请在项目现有的 README.md 中补充新增组件：" + strings.Join(c.Added, ", ") + "。",
+	}
 	var conflicts []error
 	for _, k := range slices.Sorted(maps.Keys(paths)) {
 		if err := ctx.Err(); err != nil {
@@ -268,7 +277,10 @@ func PlanAdd(ctx context.Context, root string, requested []string) (ChangeSet, e
 			strings.HasPrefix(k, "cmd/app/") || !c.apiModule && strings.HasPrefix(k, "api/buf")) {
 			binding, exists := automatic[k]
 			if exists != aok || binding.Mode != after.Mode || !bytes.Equal(binding.Data, after.Data) {
-				c.Notes = append(c.Notes, "Manual application binding: "+k+" (supply your own business port in internal/di).")
+				c.Notes = append(c.Notes, locale.Message{
+					En: "Manual application binding: " + k + " (supply your own business port in internal/di).",
+					Zh: "需要手动装配 " + k + "，请在 internal/di 中接入自己的业务端口。",
+				})
 				after, aok = binding, exists
 				if bok == aok && before.Mode == after.Mode && bytes.Equal(before.Data, after.Data) {
 					continue
@@ -296,7 +308,10 @@ func PlanAdd(ctx context.Context, root string, requested []string) (ChangeSet, e
 			independent, exists := automatic[k]
 			manualDI := strings.HasPrefix(k, "internal/di/") && exists && bytes.Equal(independent.Data, before.Data)
 			if helloChanged && (helloFile(k) || manualDI) {
-				c.Notes = append(c.Notes, "Bind the new component in place of the removed "+k)
+				c.Notes = append(c.Notes, locale.Message{
+					En: "Bind the new component in place of the removed " + k,
+					Zh: "请将新组件绑定到已移除的 " + k + " 所在的位置。",
+				})
 				continue
 			}
 			conflicts = append(conflicts, fmt.Errorf("%s: locally removed; component needs this file", k))

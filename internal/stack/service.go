@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/goairix/cli/internal/locale"
 	"github.com/goairix/cli/internal/scaffold"
 )
 
@@ -130,7 +131,7 @@ type ServiceAttachment struct {
 	Manifest      Manifest
 	Registered    bool
 	HasGRPCClient bool
-	GatewayNote   string
+	GatewayNote   locale.Message
 }
 
 // BindingSelector optionally lets the caller customize a service's proposed deployment bindings.
@@ -174,11 +175,20 @@ func (a *ServiceAttachment) setDefaults(project scaffold.Project) {
 	}
 	switch {
 	case g.Discovery == "registry" && !project.Has("gateway"):
-		a.GatewayNote = "dynamic registration requires the gateway component"
+		a.GatewayNote = locale.Message{
+			En: "dynamic registration requires the gateway component",
+			Zh: "动态注册需要 gateway 组件",
+		}
 	case g.Mode == "external" && g.Discovery == "registry" && g.Pools[a.Name] == "":
-		a.GatewayNote = fmt.Sprintf("no external gateway pool assigned to %s", a.Name)
+		a.GatewayNote = locale.Message{
+			En: fmt.Sprintf("no external gateway pool assigned to %s", a.Name),
+			Zh: fmt.Sprintf("外部网关尚未给 %s 分配服务池", a.Name),
+		}
 	case g.Mode == "external" && g.Discovery == "static":
-		a.GatewayNote = "an external static gateway needs a reachable http.publish address"
+		a.GatewayNote = locale.Message{
+			En: "an external static gateway needs a reachable http.publish address",
+			Zh: "外部静态网关需要一个可访问的 http.publish 地址",
+		}
 	default:
 		a.Binding.HTTP = &HTTPBinding{Route: &Route{Prefix: "/api/" + a.Alias, StripPrefix: true}}
 	}
