@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"maps"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -426,5 +427,62 @@ func TestStackServiceNewRecoveryDamagedMarker(t *testing.T) {
 	}
 	if !maps.Equal(before, snapshotService(t, base)) {
 		t.Fatal("changed interrupted candidate")
+	}
+}
+
+func TestNewServiceIgnoredByStackGit(t *testing.T) {
+	root := t.TempDir()
+	writeTestFile(t, filepath.Join(root, ManifestFile), "schemaVersion: 1\nname: dao\n")
+	const existing = "# team rules\nlogs/\n!/passport/"
+	writeTestFile(t, filepath.Join(root, ".gitignore"), existing)
+	git := func(args ...string) string {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = root
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v: %s", args, err, out)
+		}
+		return string(out)
+	}
+	git("init", "-q")
+	stop := errors.New("interrupt after registration")
+	generate := func(ctx context.Context, dir *os.Root, p scaffold.Project) error {
+		if err := createFixtureCandidate(ctx, dir, p); err != nil {
+			return err
+		}
+		return exec.CommandContext(ctx, "git", "-C", dir.Name(), "init", "-q").Run()
+	}
+	c := serviceCreator{generate: generate, checkpoint: func(stage string) error {
+		if stage == "registered" {
+			return stop
+		}
+		return nil
+	}}
+	run := func(dry bool) error {
+		return c.run(t.Context(), root, "passport", "example.com/passport", "", []string{"http"}, dry)
+	}
+	before := snapshotService(t, root)
+	if err := run(true); err != nil || !maps.Equal(before, snapshotService(t, root)) {
+		t.Fatalf("preview changed stack: %v", err)
+	}
+	if err := run(false); !errors.Is(err, stop) {
+		t.Fatal(err)
+	}
+	// A previous CLI may have registered the service without writing its ignore rule.
+	writeTestFile(t, filepath.Join(root, ".gitignore"), existing)
+	c.checkpoint = nil
+	if err := run(false); err != nil {
+		t.Fatal(err)
+	}
+	if got := git("check-ignore", "passport/main.go"); !strings.Contains(got, "passport/main.go") {
+		t.Fatal(got)
+	}
+	if got := git("add", "--dry-run", "."); strings.Contains(got, "passport") {
+		t.Fatal("parent Git tried to stage child:", got)
+	}
+	data, err := os.ReadFile(filepath.Join(root, ".gitignore"))
+	if err != nil || string(data) != existing+"\n/passport/\n" {
+		t.Fatalf("unexpected ignore rules after recovery: %q %v", data, err)
 	}
 }

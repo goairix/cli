@@ -240,6 +240,9 @@ func (t *creation) execute(preview bool) error {
 	if err != nil {
 		return err
 	}
+	if err := ignoreNewService(t.stack, entry.Path, false); err != nil {
+		return err
+	}
 	previousJournal := t.journal
 	t.journal = nil
 	t.state, err = stateDirectory(t.stack, false)
@@ -606,6 +609,9 @@ func (t *creation) finish(preview bool) error {
 		return err
 	}
 	if err := t.checkJournal(); err != nil {
+		return err
+	}
+	if err := ignoreNewService(t.stack, t.op.Entry.Path, true); err != nil {
 		return err
 	}
 	if !t.registered {

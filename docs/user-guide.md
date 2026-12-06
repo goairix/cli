@@ -172,7 +172,7 @@ goairix stack plan
 ```
 
 - `service add` 读取已有服务的 `.goairix.yaml`、Go module 和配置，将绑定写入 stack 清单。服务源码和 Git 仓库保留原样。省略 `--as` 时使用服务项目记录的名称。另一个 stack 下的独立服务也能按路径接入，两个 stack 各自保存部署绑定。
-- `service new` 默认在 `goairix.stack.yaml` 所在目录创建服务。本例生成 `shop-dev/catalog/`，清单记录 `path: catalog`。使用 `--dir` 可指定其他尚未存在的目标目录，使用 `--dry-run` 可预览实际路径和组件绑定。
+- `service new` 默认在 `goairix.stack.yaml` 所在目录创建服务。本例生成 `shop-dev/catalog/`，清单记录 `path: catalog`。服务有自己的 Git 仓库，CLI 会将服务目录加入 stack 根目录的 `.gitignore`。使用 `--dir` 可指定其他尚未存在的目标目录，使用 `--dry-run` 可预览实际路径和组件绑定。
 - 已登记的 `../greeter` 等路径仍按清单解析。创建中断后，用相同的目标目录重试。如果中断的是 v0.4.1 或更早版本在上级目录创建的服务，重试时显式传入原路径，例如 `--dir ../catalog`。
 - 本例中两个服务的 HTTP 路由分别为 `/api/greeter` 和 `/api/catalog`，默认转发时剥离前缀。只有 `catalog` 选择了 `config-center` 和 gRPC 注册所需组件，因此它会绑定 `/shop/config/catalog`，并向 `/shop/grpc` 前缀注册实例。
 - 已登记服务再次 `add` 会沿用保存的绑定。修改其配置 key、对外端口或路由前缀时，编辑 stack 清单中的 `services.<别名>`，再运行 `goairix stack plan`。
