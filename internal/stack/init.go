@@ -1,0 +1,68 @@
+package stack
+
+import (
+	"crypto/rand"
+	"errors"
+	"os"
+	"path/filepath"
+
+	"github.com/goairix/cli/internal/scaffold"
+	"gopkg.in/yaml.v3"
+)
+
+// Init publishes a complete stack directory under the parent checked at entry.
+func Init(parent string, m Manifest) error {
+	if err := m.Validate(); err != nil {
+		return err
+	}
+	target := filepath.Join(parent, m.Name)
+	if err := CheckNewDirectory(target); err != nil {
+		return err
+	}
+	manifest, err := yaml.Marshal(m)
+	if err != nil {
+		return err
+	}
+	dir, err := os.OpenRoot(parent)
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	check := func() error {
+		if err := checkOpenPath(dir, parent); err != nil {
+			return err
+		}
+		return CheckNewDirectory(target)
+	}
+	if err := check(); err != nil {
+		return err
+	}
+	temp := ".goairix-init-" + rand.Text()
+	if err := dir.Mkdir(temp, 0700); err != nil {
+		return err
+	}
+	stage, err := dir.OpenRoot(temp)
+	if err != nil {
+		return err
+	}
+	defer stage.Close()
+	work := func() error {
+		if err := replaceFile(stage, ManifestFile, nil, manifest, 0644); err != nil {
+			return err
+		}
+		if err := replaceFile(stage, ".gitignore", nil, []byte(".goairix/\nlocal/\n"), 0644); err != nil {
+			return err
+		}
+		if err := stage.Chmod(".", 0755); err != nil {
+			return err
+		}
+		if err := check(); err != nil {
+			return err
+		}
+		return scaffold.PublishCandidate(dir, stage, temp, m.Name)
+	}
+	if err := work(); err != nil {
+		return errors.Join(err, scaffold.RemoveCandidate(dir, stage, temp))
+	}
+	return nil
+}
