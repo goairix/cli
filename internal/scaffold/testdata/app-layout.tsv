@@ -1,4 +1,4 @@
-# app b6d5a6ae255d022a7a91bfa55b948614708dbb83
+# app 3c6ecf71cfb7ec8d15ab8afa92fb5d4c48b35106
 # git blob | selection (or reason for replacement) | comparison | app path
 2a4d5b182f7dd63ad8063df68da382b3349e2770	base	blob	.dockerignore
 c9770005fb731692ca8e3a613aa3fe0b22276b58	base	path	.env.example
@@ -8,7 +8,7 @@ cf3670691283acf9fd93006ef92ea4401776599c	base	path	.gitignore
 ab6676ac8d7a57875f09ad61063b550a59e8494c	base	path	AGENTS.md
 f68588caeccaaebd096549d08b0e53df18b3f1cd	base	blob	LICENSE
 2215eb894dd9dff03c311c80d175c8ca027812b6	base	path	Makefile
-1d8c06f3eab94ef8d17ceb44d1b4ec76d00b0e30	base	path	README.md
+493b864bc2b5c4c5b7b4c8179a445372bad713e9	base	path	README.md
 b22f9236af585b0365378a054bf99d4b4454d1a5	grpc-server	path	api/README.md
 9924646953de3ede4dbd61cfaa8d6ba8479cdbe8	grpc-server	path	api/buf.gen.yaml
 c407a28123c80c67e859ab769a2ad7738f1fd8d2	grpc-server	path	api/buf.yaml
@@ -50,8 +50,8 @@ a39c21dfbebf9c02a5b6aaaf586e3171693c0af2	hello-replaces	-	internal/application/p
 3a05d24c9cdcdcfce0b23a04f9f1e9eb3cb01077	hello-replaces	-	internal/application/passport/service/verifier.go
 01484f9bc6e07dd07d5e4fd43ee092992d11bbc3	base	path	internal/di/app.go
 198f3673b227f287aed3ef1db583c5887369be67	base	path	internal/di/app_test.go
-9e5518094d78292958ad7f392119c7e70bc9befb	base	path	internal/di/components.go
-d13db2df433187888155a88644cbee7e0d6da6ea	database|storage|mq|redis	path	internal/di/components_test.go
+041d27ad7240ebf3feccd43b47d917faddea46a4	base	path	internal/di/components.go
+34ed692afe70a90b87882807a9780e3a8cf7d068	database|storage|mq|redis	path	internal/di/components_test.go
 60da9e09156258ddde8909b4aa565a647f1cd49d	mq	path	internal/di/event/event.go
 277428f7f0812db91d0a4ec9e7ea753b443b8f3e	base	path	internal/di/infrastructure.go
 de3fa5a40fd33c7ba48096206f83647f4e57bd46	app-tests	-	internal/di/integration_test.go
@@ -122,8 +122,8 @@ fe35553e316d9e0237bee42ef9c8d3954c16e3f0	redis	blob	internal/infrastructure/conf
 37450931faf9860c74e958b8c36ca408eb9b4f7c	app-tests	-	internal/infrastructure/config/components_test.go
 a222db5b85ba31c66edabfeab2f56d3a396bbb80	base	path	internal/infrastructure/config/config.go
 1b309bf404b3709b7f22c7e941e48b8021bbdf6d	base	blob	internal/infrastructure/config/config_current_test.go
-b659871759b877309217bb7971eb340fb4840189	database	blob	internal/infrastructure/config/database.go
-13e33e28a995a98abf626278138bfbdfa28c267e	database	blob	internal/infrastructure/config/database_test.go
+e9e17f6f9b03bd34f071e5cfda465c8ad3a545ee	database	blob	internal/infrastructure/config/database.go
+3de250be84834ffe862b83c6e18fcf94cea5b96a	database	blob	internal/infrastructure/config/database_test.go
 92fd0ef6208ce3e232936efb90d21a89a5d09cd2	registry	blob	internal/infrastructure/config/etcd.go
 e36d8c58a18829a5edb29c97becace1c10e4a601	config-center	blob	internal/infrastructure/config/etcd_integration_test.go
 233aa2a365217dc9345832edc6343115dedbbf13	registry+grpc-server	full-blob	internal/infrastructure/config/etcd_test.go
@@ -137,7 +137,7 @@ da455d4264eb44c0d23095fa82fbba1b20752911	grpc-client	full-blob	internal/infrastr
 9f191a9bb4a024b0b2ab069a1d9bf99682759b63	observability	blob	internal/infrastructure/config/monitor.go
 a9a09ac9f41bdf99a94b35f72d6e6ebabdaf16b9	redis	path	internal/infrastructure/config/redis.go
 3c5c38ab35f05873bbf63de339cd9d6649e568b9	base	path	internal/infrastructure/config/server.go
-1205a9f050ebec56e5a077e933086855f9416762	storage	path	internal/infrastructure/config/storage.go
+735fb3cde511ce5e95e347a9ababec913b13ae0f	storage	path	internal/infrastructure/config/storage.go
 40e19f0831fceb3910ce024ab92b9b386ec78ad0	hello-replaces	-	internal/infrastructure/config/third_party.go
 3361a584ebdc49f42efed0aa3d4681ac3befa637	mq	blob	internal/infrastructure/event/bus.go
 30097ff02c8897abe6d5912f801cb09c9bce74b2	mq	path	internal/infrastructure/event/consumer.go
@@ -186,10 +186,10 @@ ad62b0fe2da40bcfdc12027e10dde2efbd26929a	base	blob	internal/infrastructure/pkg/c
 d4d78607bfb371ae29cc98cf59e2009700b8ab94	base	blob	internal/infrastructure/pkg/crypto/crypto.go
 c084ad13c51c26cfaf9c3780b6eabbc1e70850d7	base	blob	internal/infrastructure/pkg/crypto/rsa/rsa.go
 a0f04f01e7f3451561e6b1c4d6b14ccb9a2d8b11	database	blob	internal/infrastructure/pkg/db/db.go
-b1b0e06d3c865bb49e19709b2eea5eb4b94cdba1	database	blob	internal/infrastructure/pkg/db/logger.go
+dc99ff4901419784cd5a8d0dc60393e8a5bfa030	database	blob	internal/infrastructure/pkg/db/logger.go
 f31866398db0fe1db9756a26bf92f68943316777	database	blob	internal/infrastructure/pkg/db/logger_test.go
-1ae06e7379d7826a66313a15935812da60c078ae	database	blob	internal/infrastructure/pkg/db/main.go
-d60521d9bd4f92801e46980fed01bbce86e26b2d	database	path	internal/infrastructure/pkg/db/main_test.go
+e441fbaca7344c34f877c8d1199baae16b1ded60	database	blob	internal/infrastructure/pkg/db/main.go
+d5d9d1e9fa139917313f32e1fe637a7c5406f438	database	path	internal/infrastructure/pkg/db/main_test.go
 d5c350c9a145e797f8d01509eb68a3e8d89a2a09	base	blob	internal/infrastructure/pkg/errors/pipline.go
 4a5bbf50b87409272f430b247b77bf1336df30ed	base	blob	internal/infrastructure/pkg/helper/helper.go
 a59781bcaeabfe51cbfc57d99496ad888ed37399	base	blob	internal/infrastructure/pkg/helper/iface.go
@@ -226,7 +226,7 @@ def3d2f3c44076bd93b952f8fd25945b14a86962	base	blob	internal/infrastructure/pkg/r
 5aeb1e24b8cb160e9ac48377250be188631207d1	base	blob	internal/infrastructure/pkg/retry/retry.go
 6683b0c5fab703d8abd80da83c602206527f6897	storage	blob	internal/infrastructure/pkg/storage/abort_test.go
 e7a4f756975a0df9eff58d7b9a7c72e2d5ef9df6	storage	blob	internal/infrastructure/pkg/storage/config.go
-ec65d28e856356fe1918f683a4a1e5a2265cf9f1	storage	path	internal/infrastructure/pkg/storage/instance.go
+a1ad5d60771309379dd0ae8625f195808eab5be8	storage	path	internal/infrastructure/pkg/storage/instance.go
 d1c05a9a69561f71c92f6ee58c7d64c9054c8a39	storage	path	internal/infrastructure/pkg/storage/local_multipart.go
 19d7e6c87b05e50350f852e6c0b33ec2c3c4d917	storage	path	internal/infrastructure/pkg/storage/multipart_test.go
 4256798ae6ee023151a1834ab19669df33d4ed7a	storage	blob	internal/infrastructure/pkg/storage/storage.go
@@ -261,8 +261,8 @@ f9653447e5abe882b69f3ff113cef4cfa1157883	websocket	path	internal/infrastructure/
 fa65e57883316f5c29c078d4fb2280317074c4a2	grpc-server	path	internal/infrastructure/server/grpc/server.go
 0c66646ed79bf272fa64873bc0d745006d44fa18	app-tests	-	internal/infrastructure/server/grpc/server_test.go
 44558002c57d18013dde978c122eb12308653581	health	path	internal/infrastructure/server/health/server.go
-26d289afc7d16a4dc153fa8c099b01cd1ad25f9a	http	path	internal/infrastructure/server/http/server.go
-08e7907d95bff23164d2ee632d20c477b648bb49	app-tests	-	internal/infrastructure/server/http/server_test.go
+a4c009beb54d7e7455e8f94e87afe1917519eb63	http	path	internal/infrastructure/server/http/server.go
+34ba797a5c03dd6aafe4ae80aec45117789530ac	http+storage	path	internal/infrastructure/server/http/server_test.go
 ce4dd0c6066aeab1719b4e88d5e16c5695c3c31b	base	blob	internal/infrastructure/server/listener.go
 7aa815dcc2ecaf920258410d309769597c589ec7	base	blob	internal/infrastructure/server/listener_test.go
 29dac30ff5a7dae47ec2f1872762a9ce2da6ab10	base	blob	internal/infrastructure/server/server.go

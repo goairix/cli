@@ -4,7 +4,7 @@ import (
 {{- if or (.Has "database") (.Has "mq") (.Has "storage") (.Has "grpc-client")}}
 	"errors"
 {{- end}}
-{{- if .Has "storage"}}
+{{- if or (.Has "storage") (.Has "mq")}}
 	"fmt"
 {{- end}}
 
@@ -78,6 +78,9 @@ func resolveComponents(cfg *config.Config{{if .Has "grpc-client"}}, targets []st
 {{- end}}
 {{- if .Has "mq"}}
 	req.queue = cfg.MessageQueue.Enabled
+	if driver := cfg.Server.Event.Driver; cfg.Server.Event.Enabled && driver != "" && driver != "mq" {
+		conflicts = append(conflicts, fmt.Errorf("unsupported server.event.driver %q", driver))
+	}
 	if cfg.Server.Event.Enabled && !req.queue {
 		conflicts = append(conflicts, errors.New("event.hello requires message_queue.enabled"))
 	}

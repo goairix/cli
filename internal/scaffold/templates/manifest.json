@@ -1,7 +1,7 @@
 {
   "format": 3,
   "version": "v0.3.0",
-  "app_commit": "b6d5a6ae255d022a7a91bfa55b948614708dbb83",
+  "app_commit": "3c6ecf71cfb7ec8d15ab8afa92fb5d4c48b35106",
   "catalog": {
     "components": {
       "config-center": {
@@ -16,7 +16,9 @@
           "gorm.io/driver/mysql": "v1.6.0",
           "gorm.io/driver/postgres": "v1.6.0",
           "gorm.io/gorm": "v1.31.0",
-          "github.com/go-gormigrate/gormigrate/v2": "v2.1.5"
+          "github.com/go-gormigrate/gormigrate/v2": "v2.1.5",
+          "github.com/jackc/pgx/v5": "v5.9.2",
+          "github.com/google/uuid": "v1.6.0"
         }
       },
       "gateway": {
@@ -1054,6 +1056,12 @@
     {
       "source": "components/http/internal/infrastructure/server/http/server.go.tmpl",
       "target": "internal/infrastructure/server/http/server.go",
+      "component": "http",
+      "mode": 420
+    },
+    {
+      "source": "components/http/internal/infrastructure/server/http/server_test.go.tmpl",
+      "target": "internal/infrastructure/server/http/server_test.go",
       "component": "http",
       "mode": 420
     },

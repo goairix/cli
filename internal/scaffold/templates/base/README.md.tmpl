@@ -89,11 +89,13 @@ nc 127.0.0.1 5000
 
 以 `SayHello` 为例，应用服务把原始姓名和当前字符数上限交给领域服务。领域服务去除首尾空白，校验非空、UTF-8 和长度，再通过 `HelloRepository.Greeting` 获取模板，将 `{name}` 替换为通过校验的姓名。默认上限为 64 个 Unicode 字符，可通过 `hello.max_name_runes` 或 `HELLO_MAX_NAME_RUNES` 调整。
 
+`app.domain`（`APP_DOMAIN`）供业务读取服务的对外 URL。监听地址在 `server` 中配置。
+
 扩展业务时，可先用 `goairix module add catalog --dry-run` 预览新模块，再执行 `goairix module add catalog`。实现用例后，将生成的 provider set 加入 `internal/di/module.go`，在对应入口注册处理器，运行 `make wire` 刷新装配代码。追加基础设施组件可用 `goairix add <组件> --dry-run` 预览改动。将记录组件、模板版本和摘要的 `.goairix.yaml` 随项目提交。
 {{if or (.Has "database") (.Has "redis") (.Has "storage")}}
 ## 数据与存储
 {{if .Has "database"}}
-- **SQL 仓储** 使用 GORM，`database.driver` 支持 `postgres` 或 `mysql`。先创建目标数据库，填写 `MAIN_DB_HOST`、`MAIN_DB_PORT`、`MAIN_DB_DATABASE`、`MAIN_DB_USERNAME` 和 `MAIN_DB_PASSWORD`。默认在启动时执行迁移 `0001_hello_greeting`，创建 `hello_greeting` 表并为 ID 1 写入初始模板。后续启动会保留已有模板。关闭自动迁移时，需预先准备表和这条记录。
+- **SQL 仓储** 使用 GORM，`database.driver` 支持 `postgres` 或 `mysql`。先创建目标数据库，填写 `MAIN_DB_HOST`、`MAIN_DB_PORT`、`MAIN_DB_DATABASE`、`MAIN_DB_USERNAME` 和 `MAIN_DB_PASSWORD`。{{if .Has "observability"}}同时开启 `monitor.enabled` 和 `database.tracer_enable` 可记录 SQL 操作 span。{{end}}默认在启动时执行迁移 `0001_hello_greeting`，创建 `hello_greeting` 表并为 ID 1 写入初始模板。后续启动会保留已有模板。关闭自动迁移时，需预先准备表和这条记录。
 {{end}}{{if .Has "redis"}}
 - **问候缓存** 通过 `redis.cache` 连接 Redis，`CACHE_REDIS_HOST`、`CACHE_REDIS_PORT` 和 `CACHE_REDIS_PASSWORD` 覆盖连接参数。默认缓存问候模板 1 分钟，`cache.serializer` 可选 `json` 或 `msgpack`。事务内直接读仓储，缓存不可用时回源。按部署在 YAML 中选择 `standalone`、`cluster` 或 `sentinel`。
 {{end}}{{if .Has "storage"}}
