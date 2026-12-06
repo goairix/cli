@@ -38,7 +38,7 @@ func Create(ctx context.Context, parent string, project Project) error {
 	if err != nil {
 		return err
 	}
-	defer r.Close()
+	defer func() { _ = r.Close() }()
 	if _, err = r.Lstat(project.Name); err == nil {
 		return fmt.Errorf("target already exists: %s", filepath.Join(parent, project.Name))
 	} else if !errors.Is(err, os.ErrNotExist) {
@@ -52,7 +52,7 @@ func Create(ctx context.Context, parent string, project Project) error {
 	if err != nil {
 		return err
 	}
-	defer dir.Close()
+	defer func() { _ = dir.Close() }()
 	work := func() error {
 		if err := generate(ctx, dir, pack, project); err != nil {
 			return err
@@ -112,7 +112,7 @@ func generate(ctx context.Context, dir *os.Root, pack *Pack, project Project) er
 	if err != nil {
 		return err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	cwd, err := anchoredPath(f)
 	if err != nil {
 		return err
@@ -187,7 +187,7 @@ func PublishCandidate(parent, dir *os.Root, name, target string) error {
 	if err != nil {
 		return err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	if err := publish(f, name, target); err != nil {
 		return err
 	}

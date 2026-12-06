@@ -312,7 +312,7 @@ func resolveService(root, alias string, b Service, m Manifest) (ServicePlan, err
 	if err != nil {
 		return s, err
 	}
-	defer dir.Close()
+	defer func() { _ = dir.Close() }()
 	p, err := scaffold.ReadProject(dir)
 	if err != nil {
 		return s, err
@@ -414,7 +414,7 @@ func prepareBindings(root string, p scaffold.Project, data []byte, s *ServicePla
 		if err != nil {
 			return err
 		}
-		defer dir.Close()
+		defer func() { _ = dir.Close() }()
 		data, err := regularFile(dir, b.EnvFile)
 		if err != nil {
 			return err

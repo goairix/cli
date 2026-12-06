@@ -138,7 +138,7 @@ func AttachService(ctx context.Context, root, path, alias string, requested *Ser
 	if err != nil {
 		return err
 	}
-	defer source.Close()
+	defer func() { _ = source.Close() }()
 	p, err := scaffold.ReadProject(source)
 	if err != nil {
 		return err
@@ -150,7 +150,7 @@ func AttachService(ctx context.Context, root, path, alias string, requested *Ser
 	if err != nil {
 		return err
 	}
-	defer sr.Close()
+	defer func() { _ = sr.Close() }()
 	apply := func(r *os.Root, write bool) error {
 		if err := checkOpenPath(sr, rootArg); err != nil {
 			return err

@@ -79,7 +79,7 @@ func writeRecipe(dir string, s ServicePlan, lock imageLock) (map[string]any, err
 		if err != nil {
 			return nil, err
 		}
-		defer root.Close()
+		defer func() { _ = root.Close() }()
 		recipe, err = root.ReadFile(b.Dockerfile)
 		if err != nil {
 			return nil, err
@@ -149,7 +149,7 @@ func renderBusiness(root, dir, owner string, lock imageLock, s ServicePlan) (map
 		if err != nil {
 			return nil, err
 		}
-		defer f.Close()
+		defer func() { _ = f.Close() }()
 		if _, err = regularFile(f, s.Binding.EnvFile); err != nil {
 			return nil, err
 		}

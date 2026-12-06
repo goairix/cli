@@ -160,7 +160,7 @@ func (c serviceCreator) run(ctx context.Context, rootArg, name, module, dir stri
 	if err != nil {
 		return err
 	}
-	defer parent.Close()
+	defer func() { _ = parent.Close() }()
 	parentID, err := directoryID(parent)
 	if err != nil {
 		return err
@@ -169,7 +169,7 @@ func (c serviceCreator) run(ctx context.Context, rootArg, name, module, dir stri
 	if err != nil {
 		return err
 	}
-	defer stack.Close()
+	defer func() { _ = stack.Close() }()
 	req := creation{serviceCreator: c, ctx: ctx, stack: stack, parent: parent, root: root, rootArg: rootArg, dest: dest, target: target, parentID: parentID, project: p}
 	if err := req.execute(true); err != nil || dry {
 		return err
@@ -233,7 +233,7 @@ func (t creation) execute(preview bool) error {
 		return err
 	}
 	if t.state != nil {
-		defer t.state.Close()
+		defer func() { _ = t.state.Close() }()
 		t.journal, err = regularFile(t.state, serviceJournal)
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
@@ -264,7 +264,7 @@ func (t creation) execute(preview bool) error {
 			if err != nil {
 				return err
 			}
-			defer t.state.Close()
+			defer func() { _ = t.state.Close() }()
 		}
 		t.op = serviceOperation{ID: rand.Text(), Target: t.target, Alias: t.project.Name, Module: t.project.Module, Components: t.project.Components, ManifestDigest: digest, ParentID: t.parentID, Entry: entry, Stage: "building"}
 		if err := t.save(); err != nil {
@@ -373,7 +373,7 @@ func (t *creation) prepareAndPublish(preview bool) error {
 		return err
 	}
 	if stage != nil {
-		defer stage.Close()
+		defer func() { _ = stage.Close() }()
 		if t.op.Stage == "building" {
 			if preview {
 				return t.describe("Regenerate the interrupted candidate for")
@@ -401,7 +401,7 @@ func (t *creation) prepareAndPublish(preview bool) error {
 		if err != nil {
 			return err
 		}
-		defer stage.Close()
+		defer func() { _ = stage.Close() }()
 		if err := t.generateAndMark(stage, name); err != nil {
 			return err
 		}
@@ -426,7 +426,7 @@ func (t *creation) prepareAndPublish(preview bool) error {
 	if err != nil {
 		return err
 	}
-	defer git.Close()
+	defer func() { _ = git.Close() }()
 	if _, err := t.checkMarker(git); err != nil {
 		return err
 	}
@@ -479,7 +479,7 @@ func (t *creation) generateAndMark(stage *os.Root, name string) error {
 	if err != nil {
 		return err
 	}
-	defer git.Close()
+	defer func() { _ = git.Close() }()
 	if err := replaceFile(git, operationMarker, nil, []byte(t.op.ID), 0600); err != nil {
 		return err
 	}
@@ -501,12 +501,12 @@ func (t *creation) finish(preview bool) error {
 	if err != nil {
 		return err
 	}
-	defer published.Close()
+	defer func() { _ = published.Close() }()
 	git, err := markerDirectory(published)
 	if err != nil {
 		return err
 	}
-	defer git.Close()
+	defer func() { _ = git.Close() }()
 	marker, err := t.checkMarker(git)
 	if err != nil {
 		return err

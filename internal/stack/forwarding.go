@@ -65,7 +65,7 @@ func gatewayProbe(ctx context.Context, base string, p RouteProbe) string {
 	if err != nil {
 		return "unverified (gateway unreachable)"
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return fmt.Sprintf("unverified (HTTP %d)", resp.StatusCode)
 	}
@@ -129,7 +129,7 @@ func checkExternalRoutes(ctx context.Context, root string, p Plan, r EtcdRuntime
 		if err != nil {
 			return err
 		}
-		defer dir.Close()
+		defer func() { _ = dir.Close() }()
 		b, err := regularFile(dir, source.File)
 		if err != nil {
 			return err

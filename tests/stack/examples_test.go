@@ -54,7 +54,7 @@ func awaitHello(t *testing.T, address, name string, code int) helloResult {
 		if err != nil {
 			return false, err
 		}
-		defer resp.Body.Close()
+		defer func() { _ = resp.Body.Close() }()
 		result = helloResult{}
 		if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
 			return false, err

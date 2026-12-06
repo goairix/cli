@@ -36,7 +36,7 @@ func TestExternalGatewayEvidence(t *testing.T) {
 			w.WriteHeader(401)
 			return
 		}
-		w.Write([]byte("instance=upstream"))
+		_, _ = w.Write([]byte("instance=upstream"))
 	}))
 	defer server.Close()
 	gateway.BaseURL = server.URL

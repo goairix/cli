@@ -36,7 +36,9 @@ func waitGatewayGreeting(t *testing.T, addr, name, want string) {
 		res, err = client.Get("http://" + addr + "/api/service/hello?name=" + name)
 		if err == nil {
 			body, err = io.ReadAll(res.Body)
-			res.Body.Close()
+			if err := res.Body.Close(); err != nil {
+				t.Fatal(err)
+			}
 			if err == nil && res.StatusCode == 200 && strings.Contains(string(body), want) && strings.Contains(string(body), "trace_id") {
 				return
 			}

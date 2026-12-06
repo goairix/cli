@@ -38,7 +38,7 @@ func TestStackServiceNew(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer service.Close()
+	defer func() { _ = service.Close() }()
 	p, err := scaffold.ReadProject(service)
 	if err != nil {
 		t.Fatal(err)

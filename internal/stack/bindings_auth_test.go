@@ -51,7 +51,7 @@ func TestStackEtcdTLSBeforeDial(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, err := wire.Execute(t.Context(), wire.Request{Operation: "verify", Key: "/k", ClusterID: "a", Endpoints: tc.eps, Username: tc.user, Password: tc.pass, CA: tc.ca})
-			if err == nil || strings.Contains(err.Error(), "private-secret") || !(strings.Contains(err.Error(), "requires TLS") || strings.Contains(err.Error(), "invalid etcd endpoint")) {
+			if err == nil || strings.Contains(err.Error(), "private-secret") || (!strings.Contains(err.Error(), "requires TLS") && !strings.Contains(err.Error(), "invalid etcd endpoint")) {
 				t.Fatal(err)
 			}
 		})

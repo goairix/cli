@@ -72,7 +72,9 @@ func main(){http.ListenAndServe(":"+os.Getenv("SERVER_HTTP_PORT"),http.NotFoundH
 		m.Services["order"] = s
 	})
 	_, err = localRun(f.root, nil, f.cli, "stack", "up")
-	listener.Close()
+	if err := listener.Close(); err != nil {
+		t.Fatal(err)
+	}
 	if err == nil {
 		t.Fatal("claimed occupied port")
 	}

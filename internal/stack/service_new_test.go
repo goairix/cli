@@ -210,7 +210,7 @@ func TestScaffoldCandidatePinned(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer candidate.Close()
+	defer func() { _ = candidate.Close() }()
 	if err := os.Rename(old, old+".original"); err != nil {
 		t.Fatal(err)
 	}

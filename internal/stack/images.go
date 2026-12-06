@@ -46,7 +46,7 @@ func saveFile(path string, data []byte) error {
 	if err != nil {
 		return err
 	}
-	defer d.Close()
+	defer func() { _ = d.Close() }()
 	name := filepath.Base(path)
 	old, err := regularFile(d, name)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {

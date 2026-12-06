@@ -109,7 +109,7 @@ func readRuntime(ctx context.Context, root string, project string) (*runtimeStat
 		return nil, e
 	}
 	if e == nil && string(prior) != daemon {
-		return nil, errors.New("Docker daemon differs from the recorded stack daemon")
+		return nil, errors.New("recorded Docker daemon differs from the recorded stack daemon")
 	}
 	dataDir, err := os.UserConfigDir()
 	if err != nil {
@@ -135,7 +135,7 @@ func (r *runtimeState) load() error {
 		return err
 	}
 	if owner != r.Owner || daemon != r.Daemon || project != r.Project {
-		return fmt.Errorf("Docker project %s belongs to a different stack or daemon", project)
+		return fmt.Errorf("existing Docker project %s belongs to a different stack or daemon", project)
 	}
 	return nil
 }

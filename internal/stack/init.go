@@ -27,7 +27,7 @@ func Init(parent string, m Manifest) error {
 	if err != nil {
 		return err
 	}
-	defer dir.Close()
+	defer func() { _ = dir.Close() }()
 	check := func() error {
 		if err := checkOpenPath(dir, parent); err != nil {
 			return err
@@ -45,7 +45,7 @@ func Init(parent string, m Manifest) error {
 	if err != nil {
 		return err
 	}
-	defer stage.Close()
+	defer func() { _ = stage.Close() }()
 	work := func() error {
 		if err := replaceFile(stage, ManifestFile, nil, manifest, 0644); err != nil {
 			return err

@@ -9,12 +9,18 @@ import (
 
 func TestStackCompose(t *testing.T) {
 	dir := t.TempDir()
-	os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.com/a\ngo 1.26.11\nreplace example.com/b => ../private\n"), 0600)
+	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.com/a\ngo 1.26.11\nreplace example.com/b => ../private\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
 	if err := checkLocalModules(dir); err == nil {
 		t.Fatal("accepted replace outside build context")
 	}
-	os.Mkdir(filepath.Join(dir, "api"), 0700)
-	os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.com/a\ngo 1.26.11\nreplace example.com/b => ./api\n"), 0600)
+	if err := os.Mkdir(filepath.Join(dir, "api"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.com/a\ngo 1.26.11\nreplace example.com/b => ./api\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
 	if err := checkLocalModules(dir); err != nil {
 		t.Fatal(err)
 	}

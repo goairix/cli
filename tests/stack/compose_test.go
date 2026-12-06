@@ -131,7 +131,7 @@ func freeAddr(t *testing.T) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer l.Close()
+	defer func() { _ = l.Close() }()
 	return l.Addr().String()
 }
 
@@ -164,7 +164,7 @@ func TestStackHTTP(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	data, _ := io.ReadAll(resp.Body)
 	if resp.StatusCode != 200 || !strings.Contains(string(data), "Goairix") {
 		t.Fatalf("unexpected hello: %d %s", resp.StatusCode, data)
@@ -175,7 +175,9 @@ func TestStackHTTP(t *testing.T) {
 	}
 	var failure struct{ Code int }
 	err = json.NewDecoder(limited.Body).Decode(&failure)
-	limited.Body.Close()
+	if err := limited.Body.Close(); err != nil {
+		t.Fatal(err)
+	}
 	if err != nil || failure.Code == 200 {
 		t.Fatalf("rendered config ignored business limit: %v %+v", err, failure)
 	}

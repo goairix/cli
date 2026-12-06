@@ -189,7 +189,7 @@ func securedEtcd(t *testing.T) tlsFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer c.Close()
+	defer func() { _ = c.Close() }()
 	ctx, cancel := context.WithTimeout(t.Context(), 40*time.Second)
 	defer cancel()
 	resp, err := c.Get(ctx, "/ready")
@@ -389,7 +389,7 @@ func realEtcdConsumers(t *testing.T) {
 		if err != nil {
 			return -1, false
 		}
-		defer res.Body.Close()
+		defer func() { _ = res.Body.Close() }()
 		var reply struct {
 			Code    int
 			Message string

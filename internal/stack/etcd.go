@@ -33,7 +33,7 @@ func EtcdHelperDigest() string {
 			if err != nil {
 				return err
 			}
-			fmt.Fprintf(h, "%d:%s%d:", len(name), name, len(data))
+			_, _ = fmt.Fprintf(h, "%d:%s%d:", len(name), name, len(data))
 			_, _ = h.Write(data)
 		}
 		return nil
@@ -77,7 +77,7 @@ func BuildEtcdHelper(ctx context.Context, builder string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	defer os.RemoveAll(dir)
+	defer func() { _ = os.RemoveAll(dir) }()
 	if err := extractEtcdHelper(dir); err != nil {
 		return "", err
 	}

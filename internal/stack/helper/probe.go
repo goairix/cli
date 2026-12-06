@@ -54,7 +54,7 @@ func challenge(ctx context.Context, mode, address, token string) error {
 		if err != nil {
 			return err
 		}
-		defer resp.Body.Close()
+		defer func() { _ = resp.Body.Close() }()
 		body, err := io.ReadAll(io.LimitReader(resp.Body, int64(len(token)+1)))
 		if err != nil || resp.StatusCode != http.StatusOK || string(body) != token {
 			return errors.New("challenge did not match")

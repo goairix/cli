@@ -99,7 +99,7 @@ func verifyPublisherDecoder(service string) error {
 	if err != nil {
 		return err
 	}
-	defer root.Close()
+	defer func() { _ = root.Close() }()
 	project, err := scaffold.ReadProject(root)
 	if err != nil {
 		return err

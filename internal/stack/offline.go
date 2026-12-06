@@ -31,7 +31,7 @@ func checkPlanLock(root string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 	d := yaml.NewDecoder(file)
 	d.KnownFields(true)
 	var l imageLock
@@ -86,13 +86,13 @@ func checkPlanBuild(s ServicePlan) error {
 		return nil
 	}
 	if !filepath.IsLocal(build.Dockerfile) {
-		return errors.New("Dockerfile must be inside the service build context")
+		return errors.New("build Dockerfile must be inside the service build context")
 	}
 	ctx, err := os.OpenRoot(s.Path)
 	if err != nil {
 		return err
 	}
-	defer ctx.Close()
+	defer func() { _ = ctx.Close() }()
 	data, err := ctx.ReadFile(build.Dockerfile)
 	if err != nil {
 		return err
@@ -114,7 +114,7 @@ func planComposeServices(m Manifest) ([]string, error) {
 	}
 	add := func(name, purpose string) error {
 		if other, ok := roles[name]; ok {
-			return fmt.Errorf("Compose service %s conflicts between %s and %s", name, other, purpose)
+			return fmt.Errorf("generated Compose service %s conflicts between %s and %s", name, other, purpose)
 		}
 		roles[name] = purpose
 		return nil
