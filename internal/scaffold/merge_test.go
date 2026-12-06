@@ -32,6 +32,42 @@ func TestAddConflicts(t *testing.T) {
 	}
 }
 
+func TestMergeEnvExampleAddsOnlyMissingKeys(t *testing.T) {
+	const base = "# INSTANCE_ID=demo-a\n# CONFIG_CENTER_TYPE=static\n"
+	const health = "# SERVER_HEALTH_ENABLED=true\n# SERVER_HEALTH_PORT=5000\n"
+	target := strings.Replace(base, "# CONFIG_CENTER_TYPE", health+"# CONFIG_CENTER_TYPE", 1)
+	for _, tc := range []struct {
+		name    string
+		local   string
+		missing string
+	}{
+		{"edited adjacent value", "# INSTANCE_ID=user-a\n# CONFIG_CENTER_TYPE=static\n", health},
+		{"custom active port", "# INSTANCE_ID=user-a\nexport SERVER_HEALTH_PORT=5050\n# my notes", "# SERVER_HEALTH_ENABLED=true\n"},
+		{"commented and active keys", "# SERVER_HEALTH_PORT = 5050\r\nSERVER_HEALTH_ENABLED=false", ""},
+		{"CRLF", "# INSTANCE_ID=user-a\r\n", strings.ReplaceAll(health, "\n", "\r\n")},
+		{"key inside quoted value", "export NOTES=\"multiline\nSERVER_HEALTH_PORT=unused\n\"\n", health},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, _, err := mergeContent(".env.example", []byte(base), []byte(tc.local), []byte(target))
+			want := tc.local
+			if tc.missing != "" && !strings.HasSuffix(want, "\n") {
+				want += "\n"
+			}
+			want += tc.missing
+			if err != nil || string(got) != want {
+				t.Fatalf("merge got %q, %v; want %q", got, err, want)
+			}
+		})
+	}
+}
+
+func TestMergeEnvExampleRetainsConflictForChangedDefaults(t *testing.T) {
+	_, _, err := mergeContent(".env.example", []byte("PORT=1\n"), []byte("PORT=2\n"), []byte("PORT=3\n"))
+	if err == nil {
+		t.Fatal("conflicting edits to the same default must be reported")
+	}
+}
+
 func TestMergeModuleKeepsUpgrade(t *testing.T) {
 	base := []byte("module example.org/test\n\ngo 1.25\n\nrequire example.org/a v1.0.0\n")
 	local := bytes.ReplaceAll(base, []byte("v1.0.0"), []byte("v1.3.0"))

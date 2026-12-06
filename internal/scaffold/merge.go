@@ -33,6 +33,11 @@ func mergeContent(path string, base, local, target []byte) ([]byte, []string, er
 	if bytes.Equal(base, local) || bytes.Equal(local, target) {
 		return target, nil, nil
 	}
+	if path == ".env.example" {
+		if out, ok := addEnvExamples(base, local, target); ok {
+			return out, nil, nil
+		}
+	}
 	out, err := mergeText(path, base, local, target)
 	if err != nil && strings.HasSuffix(path, ".go") {
 		out, err = mergeGo(path, base, local, target)
