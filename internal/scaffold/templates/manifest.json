@@ -1,5 +1,5 @@
 {
-  "format": 2,
+  "format": 3,
   "version": "v0.3.0",
   "app_commit": "326935dc0b118db6dbd479ab77c619df75de084e",
   "catalog": {
@@ -712,44 +712,44 @@
       "mode": 493
     },
     {
-      "source": "base/scripts/tools/generate.sh",
-      "target": "scripts/tools/generate.sh",
+      "source": "tooling/generate.sh",
+      "target": "generate.sh",
       "component": "base",
       "mode": 493
     },
     {
-      "source": "base/scripts/tools/modules.sum",
-      "target": "scripts/tools/modules.sum",
+      "source": "tooling/modules.sum",
+      "target": "modules.sum",
       "component": "base",
       "mode": 420
     },
     {
-      "source": "base/scripts/tools/publish.go.raw",
-      "target": "scripts/tools/publish.go",
+      "source": "tooling/publish.go.raw",
+      "target": "publish.go",
       "component": "base",
       "mode": 420
     },
     {
-      "source": "base/scripts/tools/resolve.sh",
-      "target": "scripts/tools/resolve.sh",
+      "source": "tooling/resolve.sh",
+      "target": "resolve.sh",
       "component": "base",
       "mode": 493
     },
     {
-      "source": "base/scripts/tools/source/go.mod.raw",
-      "target": "scripts/tools/source/go.mod",
+      "source": "tooling/source/go.mod.raw",
+      "target": "source/go.mod",
       "component": "base",
       "mode": 420
     },
     {
-      "source": "base/scripts/tools/source/go.sum.raw",
-      "target": "scripts/tools/source/go.sum",
+      "source": "tooling/source/go.sum.raw",
+      "target": "source/go.sum",
       "component": "base",
       "mode": 420
     },
     {
-      "source": "base/scripts/tools/versions.lock",
-      "target": "scripts/tools/versions.lock",
+      "source": "tooling/versions.lock",
+      "target": "versions.lock",
       "component": "base",
       "mode": 420
     },

@@ -10,11 +10,8 @@ import (
 
 func TestGenerateRejectsChecksumConflict(t *testing.T) {
 	dir := t.TempDir()
-	tools := filepath.Join(dir, "scripts", "tools")
-	if err := os.MkdirAll(tools, 0755); err != nil {
-		t.Fatal(err)
-	}
-	script, err := os.ReadFile("../../internal/scaffold/templates/base/scripts/tools/generate.sh")
+	tools := t.TempDir()
+	script, err := os.ReadFile("../../internal/scaffold/templates/tooling/generate.sh")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -30,7 +27,9 @@ func TestGenerateRejectsChecksumConflict(t *testing.T) {
 	if err = os.WriteFile(sum, []byte(old), 0644); err != nil {
 		t.Fatal(err)
 	}
-	out, err := exec.Command(path, "wire").CombinedOutput()
+	cmd := exec.Command(path, "wire")
+	cmd.Dir = dir
+	out, err := cmd.CombinedOutput()
 	if err == nil || !strings.Contains(string(out), "checksum conflict for example.org/a v1.0.0") {
 		t.Fatalf("expected mismatch: %s, %v", out, err)
 	}

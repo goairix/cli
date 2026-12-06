@@ -3,7 +3,6 @@ set -euo pipefail
 export GOWORK=off GOTOOLCHAIN=go1.26.11
 root=$(git rev-parse --show-toplevel)
 cd "$root"
-goimports=""
 go_changed=false
 # Format the staged blob so a partially staged file keeps its remaining edits.
 while IFS= read -r -d '' file; do
@@ -17,8 +16,7 @@ while IFS= read -r -d '' file; do
   rm -f "$staged" "$formatted"
   continue
  fi
- if [[ -z "$goimports" ]]; then goimports=$(scripts/tools/resolve.sh goimports); fi
- "$goimports" -srcdir "$root/$file" <"$staged" >"$formatted"
+ goimports -srcdir "$root/$file" <"$staged" >"$formatted"
  if ! cmp -s "$formatted" "$staged"; then
   mode=$(git ls-files --stage -- "$file" | cut -d' ' -f1)
   blob=$(git hash-object -w "$formatted")
@@ -29,6 +27,7 @@ while IFS= read -r -d '' file; do
 done < <(git diff --cached --name-only --diff-filter=ACM -z)
 if "$go_changed"; then
  go vet ./...
- go vet -vettool="$(scripts/tools/resolve.sh shadow)" ./...
- "$(scripts/tools/resolve.sh golangci-lint)" run ./...
+ shadow=$(command -v shadow) || { echo "shadow is required; run make init and check PATH" >&2; exit 1; }
+ go vet -vettool="$shadow" ./...
+ golangci-lint run ./...
 fi

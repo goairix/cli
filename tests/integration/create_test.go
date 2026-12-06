@@ -109,6 +109,7 @@ func TestNewPublishesOnce(t *testing.T) {
 			t.Fatal("invalid message moved HEAD")
 		}
 	}
+	initDeveloperTools(t, moved)
 	checkHooks(moved)
 	clone := filepath.Join(parent, "clone")
 	runAt(t, parent, "git", "clone", "--quiet", moved, clone)

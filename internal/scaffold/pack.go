@@ -90,7 +90,7 @@ func parseManifest(data []byte) (Manifest, map[string]fs.FileMode, error) {
 	if dec.Decode(new(any)) != io.EOF {
 		return m, nil, fmt.Errorf("manifest.json: trailing data")
 	}
-	if m.Format != 1 && m.Format != 2 {
+	if m.Format < 1 || m.Format > 3 {
 		return m, nil, fmt.Errorf("unsupported template pack format %d", m.Format)
 	}
 	if !exactTag(m.Version) || !isHex(m.AppCommit, 40) {
@@ -155,7 +155,9 @@ func parseManifest(data []byte) (Manifest, map[string]fs.FileMode, error) {
 	paths := map[string]string{}
 	for _, f := range m.Files {
 		prefix := "base/"
-		if f.Component != "base" {
+		if m.Format >= 3 && f.Component == "base" && strings.HasPrefix(f.Source, "tooling/") {
+			prefix = "tooling/"
+		} else if f.Component != "base" {
 			if err := checkComponents([]string{f.Component}); err != nil {
 				return m, nil, err
 			}

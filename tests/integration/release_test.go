@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -69,6 +70,26 @@ func releaseCmd(t *testing.T, env []string, ok bool, dir, cmd string, args ...st
 	return string(out)
 }
 
+// Install the generated service's developer tools into an isolated GOBIN.
+func installDeveloperTools(t *testing.T, root string, env []string) string {
+	t.Helper()
+	bin := t.TempDir()
+	for _, setting := range env {
+		if path, ok := strings.CutPrefix(setting, "PATH="); ok {
+			path = bin + string(os.PathListSeparator) + path
+			releaseCmd(t, append(slices.Clone(env), "GOBIN="+bin, "PATH="+path), true, root, "make", "init")
+			return path
+		}
+	}
+	t.Fatal("missing PATH")
+	return ""
+}
+
+func initDeveloperTools(t *testing.T, root string) {
+	t.Helper()
+	t.Setenv("PATH", installDeveloperTools(t, root, os.Environ()))
+}
+
 func trackedAndUntracked(t *testing.T, dir string) map[string]compatEntry {
 	t.Helper()
 	out := projectSnapshot(t, dir)
@@ -104,8 +125,8 @@ func TestReleaseBinary(t *testing.T) {
 		args := []string{"new", "greeter-api", "--go-module", "corp.example/platform/greeter/v2", "--components", "grpc"}
 		before := projectSnapshot(t, parent)
 		preview := releaseCmd(t, env, true, parent, cli, append(args, "--dry-run")...)
-		if !strings.Contains(preview, "scripts/hooks/pre-commit") {
-			t.Fatal("preview omitted hook")
+		if !strings.Contains(preview, "scripts/hooks/pre-commit") || strings.Contains(preview, "scripts/tools/") {
+			t.Fatal("preview must list the hooks and omit CLI tooling")
 		}
 		assertSameProject(t, before, projectSnapshot(t, parent))
 		if entries, err := os.ReadDir(toolCache); err != nil || len(entries) != 0 {
@@ -137,20 +158,22 @@ func TestReleaseBinary(t *testing.T) {
 				t.Errorf("missing generated %s", name)
 			}
 		}
-		releaseCmd(t, env, true, dir, "./scripts/tools/generate.sh")
-		assertSameProject(t, created, trackedAndUntracked(t, dir))
-		releaseCmd(t, env, true, dir, "go", "test", "./...")
-		releaseCmd(t, env, true, dir, "git", "add", "-A")
-		releaseCmd(t, env, true, dir, "git", "commit", "-m", "test: exercise release hooks")
-		releaseCmd(t, env, true, dir, "./scripts/tools/generate.sh")
-		got := trackedAndUntracked(t, dir)
-		if attempt == 0 {
-			previous = got
-		} else {
-			assertSameProject(t, previous, got)
+		if _, err := os.Stat(filepath.Join(dir, "scripts/tools")); !os.IsNotExist(err) {
+			t.Fatalf("unexpected project tool directory: %v", err)
 		}
-		if strings.TrimSpace(releaseCmd(t, env, true, dir, "git", "status", "--porcelain")) != "" {
-			t.Fatal("regenerating after first commit left changes")
+		if attempt == 0 {
+			previous = created
+			releaseCmd(t, env, true, dir, "go", "test", "./...")
+			dev := append(slices.Clone(env), "PATH="+installDeveloperTools(t, dir, env))
+			releaseCmd(t, dev, true, dir, "make", "proto-gen", "wire")
+			releaseCmd(t, dev, true, dir, "git", "add", "-A")
+			releaseCmd(t, dev, true, dir, "git", "commit", "-m", "test: exercise release hooks")
+			releaseCmd(t, dev, true, dir, "make", "proto-gen", "wire")
+			if strings.TrimSpace(releaseCmd(t, dev, true, dir, "git", "status", "--porcelain")) != "" {
+				t.Fatal("regenerating after first commit left changes")
+			}
+		} else {
+			assertSameProject(t, previous, created)
 		}
 	}
 	for _, s := range env {
@@ -172,7 +195,7 @@ func TestLockedTools(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, f := range p.Files {
-		if !strings.HasPrefix(f.Target, "scripts/tools/") {
+		if !strings.HasPrefix(f.Source, "tooling/") {
 			continue
 		}
 		dest := filepath.Join(dir, f.Target)
@@ -190,8 +213,8 @@ func TestLockedTools(t *testing.T) {
 	putBytes(t, filepath.Join(dir, "go.mod"), []byte("module example.org/tool-check\n\ngo 1.26.11\n"))
 	// Independent source modules carry both authenticated ZIP and go.mod records,
 	// including tools that the selected application's module graph never imports.
-	lock := string(fileBytes(t, filepath.Join(dir, "scripts/tools/versions.lock")))
-	sums := string(fileBytes(t, filepath.Join(dir, "scripts/tools/source/go.sum")))
+	lock := string(fileBytes(t, filepath.Join(dir, "versions.lock")))
+	sums := string(fileBytes(t, filepath.Join(dir, "source/go.sum")))
 	for _, line := range strings.Split(lock, "\n") {
 		fields := strings.Fields(line)
 		if len(fields) != 5 || fields[0] == "#" || fields[3] == "graph" {
@@ -202,7 +225,7 @@ func TestLockedTools(t *testing.T) {
 			t.Fatalf("missing locked module checksums for %s", fields[0])
 		}
 	}
-	const resolve = "./scripts/tools/resolve.sh"
+	const resolve = "./resolve.sh"
 	wire := strings.TrimSpace(releaseCmd(t, env, true, dir, resolve, "wire"))
 	if !strings.HasPrefix(wire, toolCache+string(os.PathSeparator)) {
 		t.Fatalf("tool outside private cache: %s", wire)

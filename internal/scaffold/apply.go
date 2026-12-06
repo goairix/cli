@@ -163,7 +163,7 @@ func sameSnapshot(before, now map[string]fingerprint) error {
 }
 
 func (c ChangeSet) validateCandidate(ctx context.Context, dir string) error {
-	if err := prepare(ctx, dir); err != nil {
+	if err := c.pack.prepare(ctx, dir); err != nil {
 		return err
 	}
 	if err := runChild(ctx, dir, "go", "build", "./..."); err != nil {

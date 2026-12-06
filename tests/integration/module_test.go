@@ -96,8 +96,8 @@ func GRPC() *service.UserService { wire.Build(modules.UserModuleSet); return nil
 func Event() *event.Handler { wire.Build(modules.UserModuleSet); return nil }
 func WebSocket() *ws.Handler { wire.Build(modules.UserModuleSet); return nil }
 `))
-	wire := strings.TrimSpace(runAt(t, root, "./scripts/tools/resolve.sh", "wire"))
-	runAt(t, root, wire, "./internal/wirecheck")
+	initDeveloperTools(t, root)
+	runAt(t, root, "wire", "./internal/wirecheck")
 	graph := string(fileBytes(t, filepath.Join(check, "wire_gen.go")))
 	for _, ctor := range []string{"NewUserDomainService", "NewUserApplicationService", "NewHandler", "NewUserService"} {
 		if !strings.Contains(graph, ctor+"(") {

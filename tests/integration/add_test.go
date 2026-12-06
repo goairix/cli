@@ -55,6 +55,12 @@ func TestAddOnEditedProject(t *testing.T) {
 	putBytes(t, filepath.Join(filepath.Dir(route), "local.go"), []byte("package router\nimport \"golang.org/x/text/language\"\nfunc localRoute()string{return language.English.String()}\n"))
 	command(true, root, "go", "mod", "edit", "-require=golang.org/x/text@v0.44.0")
 	putBytes(t, filepath.Join(root, ".env"), []byte("SECRET=deployed\n"))
+	// A project-owned script at the former tool path must stay untouched during add.
+	localTool := "scripts/tools/generate.sh"
+	if err := os.Mkdir(filepath.Join(root, "scripts/tools"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	putBytes(t, filepath.Join(root, localTool), []byte("#!/bin/sh\nexit 42\n"))
 	original := readRecord(t, root)
 	before := projectSnapshot(t, root)
 	out := command(true, root, bin, "add", "redis", "--dry-run")
@@ -75,7 +81,7 @@ func TestAddOnEditedProject(t *testing.T) {
 	putBytes(t, wire, old)
 	command(true, root, bin, "add", "redis")
 	after := projectSnapshot(t, root)
-	for _, f := range []string{"internal/interfaces/http/router/router.go", "internal/interfaces/http/router/local.go", ".git/index", ".env"} {
+	for _, f := range []string{"internal/interfaces/http/router/router.go", "internal/interfaces/http/router/local.go", ".git/index", ".env", localTool} {
 		if before[f] != after[f] {
 			t.Errorf("%s changed", f)
 		}

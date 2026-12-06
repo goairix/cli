@@ -69,6 +69,9 @@ func (p *Pack) Render(project Project) (map[string]File, error) {
 	}
 	files := map[string]File{}
 	for _, f := range p.Files {
+		if strings.HasPrefix(f.Source, "tooling/") {
+			continue
+		}
 		if (f.Component != "base" && f.Component != "" && !project.Has(f.Component)) || strings.HasPrefix(f.Source, "base/_partials/") {
 			continue
 		}

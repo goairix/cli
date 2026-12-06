@@ -1,47 +1,81 @@
+SHELL := /bin/bash
 export GOWORK := off
 export GOTOOLCHAIN := go1.26.11
 
 .PHONY: run test lint wire wire-show gen-di init install-hooks clean-ide clean
-run:
-	go run .
+run: wire .env
+	mkdir -p var/tmp
+	cp .env var/tmp/.env
+	fresh -c dev-run.conf
+
 test:
-{{if .Has "grpc-server"}}	cd api && go test ./...
-{{end}}	go test ./...
+{{if .Has "grpc-server"}}	cd api && go test -v ./...
+{{end}}	go test -v ./...
+
 lint:
-	$$(scripts/tools/resolve.sh golangci-lint) run ./...
+	golangci-lint run ./...
+
 wire:
-	scripts/tools/generate.sh wire
-gen-di:
-	scripts/tools/generate.sh wire
+	wire ./internal/di
+
 wire-show:
-	$$(scripts/tools/resolve.sh wire) show ./internal/di
-init: install-hooks
-	@test -e .env || cp .env.example .env
-{{if .Has "grpc-server"}}	@test -e proto || ln -s api/proto proto
+	wire show ./internal/di
+
+gen-di: wire
+
+.env:
+	cp .env.example .env
+
+init: install-hooks .env
+	go install github.com/pilu/fresh@v0.0.0-20240621171608-8d1fef547a99
+	# Build Wire with a Go 1.26-compatible x/tools outside the service module.
+	@set -e; tools=$$(mktemp -d); trap 'rm -rf "$$tools"' EXIT; \
+		cd "$$tools"; go mod init tools; \
+		go get github.com/google/wire/cmd/wire@v0.7.0 golang.org/x/tools@v0.47.0; \
+		go install github.com/google/wire/cmd/wire
+	go install golang.org/x/tools/cmd/goimports@v0.47.0
+	go install golang.org/x/tools/go/analysis/passes/shadow/cmd/shadow@v0.47.0
+	go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.11.3
+{{if .Has "grpc-server"}}	go install github.com/bufbuild/buf/cmd/buf@v1.60.0
+	go install google.golang.org/protobuf/cmd/protoc-gen-go@v1.36.10
+	go install google.golang.org/grpc/cmd/protoc-gen-go-grpc@v1.5.1
+	@test -e proto || ln -s api/proto proto
 	@if test -d .idea && ! test -e .idea/protobuf.xml; then cp scripts/setting/protobuf.xml .idea/protobuf.xml; fi
-{{end}}	scripts/tools/generate.sh
+	cd api && go mod tidy && go mod download
+{{end}}	go mod tidy
+	go mod download
+
 install-hooks:
 	./scripts/install-hooks.sh
+
 clean-ide:
-	@if test -L proto; then rm proto; fi
+{{if .Has "grpc-server"}}	@if test -L proto; then rm proto; fi
 	@rm -f .idea/protobuf.xml
+{{end}}
 clean: clean-ide{{if .Has "grpc-server"}} proto-clean
 
 .PHONY: proto proto-gen proto-lint proto-format proto-breaking proto-clean
 proto: proto-lint proto-format proto-gen
+
 proto-gen:
-	scripts/tools/generate.sh proto
+	cd api && buf generate
+	find api/generated/go -name '*_grpc.pb.go' -exec gofmt -w -r 'interface{} -> any' {} +
+	goimports -w api/generated/go
+
 proto-lint:
-	@buf=$$(scripts/tools/resolve.sh buf); cd api && "$$buf" lint
+	cd api && buf lint
+
 proto-format:
-	@buf=$$(scripts/tools/resolve.sh buf); cd api && "$$buf" format -w
+	cd api && buf format -w
+
 API_DIR = $(shell git rev-parse --show-prefix)api
 PROTO_BASE_TAG ?= $(shell git tag --list '$(API_DIR)/v*' --sort=-version:refname | head -n 1)
 proto-breaking:
 	@test -n "$(PROTO_BASE_TAG)" || { echo "Fetch API tags or set PROTO_BASE_TAG" >&2; exit 1; }
-	@set -e; buf=$$(scripts/tools/resolve.sh buf); baseline=$$(mktemp); trap 'rm -f "$$baseline"' EXIT; \
+	@set -e; baseline=$$(mktemp); trap 'rm -f "$$baseline"' EXIT; \
 		git archive --format=tar -o "$$baseline" "refs/tags/$(PROTO_BASE_TAG):$(API_DIR)"; \
-		cd api && "$$buf" breaking --against "$$baseline#format=tar"
+		cd api && buf breaking --against "$$baseline#format=tar"
+
 proto-clean:
-	rm -rf api/generated/go
+	rm -rf api/generated/go/*
 {{end}}

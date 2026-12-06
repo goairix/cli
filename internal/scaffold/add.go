@@ -45,6 +45,7 @@ type ChangeSet struct {
 	root                                string
 	modulePaths                         []string
 	apiModule                           bool
+	pack                                *Pack
 	files                               map[string]replacement
 	inputs                              map[string]fingerprint
 	tools                               map[string]File
@@ -198,10 +199,13 @@ func PlanAdd(ctx context.Context, root string, requested []string) (ChangeSet, e
 		return c, err
 	}
 	_, c.apiModule = targets["api/go.mod"]
-	c.tools = make(map[string]File)
-	for k, f := range targets {
-		if strings.HasPrefix(k, "scripts/tools/") {
-			c.tools[k] = f
+	c.pack = pack
+	if pack.Format < 3 {
+		c.tools = make(map[string]File)
+		for k, f := range targets {
+			if strings.HasPrefix(k, "scripts/tools/") {
+				c.tools[k] = f
+			}
 		}
 	}
 	helloChanged, helloUnavailable := false, false

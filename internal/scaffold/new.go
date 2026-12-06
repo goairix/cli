@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -48,18 +49,11 @@ func Create(ctx context.Context, parent string, project Project) error {
 	}
 	defer func() { _ = os.RemoveAll(dir) }()
 	for path, file := range files {
-		name := filepath.Join(dir, filepath.FromSlash(path))
-		if err = os.MkdirAll(filepath.Dir(name), 0755); err != nil {
-			return err
-		}
-		if err = os.WriteFile(name, file.Data, file.Mode.Perm()); err != nil {
-			return err
-		}
-		if err = os.Chmod(name, file.Mode.Perm()); err != nil {
+		if err = writePackFile(dir, path, file); err != nil {
 			return err
 		}
 	}
-	if err = prepare(ctx, dir); err != nil {
+	if err = pack.prepare(ctx, dir); err != nil {
 		return err
 	}
 	if _, ok := files["api/go.mod"]; ok {
@@ -82,9 +76,40 @@ func Create(ctx context.Context, parent string, project Project) error {
 	return publish(dir, target)
 }
 
-// prepare regenerates derived code from the candidate's sources before publication.
-func prepare(ctx context.Context, dir string) error {
-	return runChild(ctx, dir, "./scripts/tools/generate.sh")
+func writePackFile(dir, path string, file File) error {
+	name := filepath.Join(dir, filepath.FromSlash(path))
+	if err := os.MkdirAll(filepath.Dir(name), 0755); err != nil {
+		return err
+	}
+	if err := os.WriteFile(name, file.Data, file.Mode.Perm()); err != nil {
+		return err
+	}
+	return os.Chmod(name, file.Mode.Perm())
+}
+
+// prepare runs the generator from the project's verified pack, in the candidate's working directory.
+func (p *Pack) prepare(ctx context.Context, dir string) error {
+	if p.Format < 3 {
+		return runChild(ctx, dir, "./scripts/tools/generate.sh")
+	}
+	toolDir, err := os.MkdirTemp("", "goairix-tools-")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = os.RemoveAll(toolDir) }()
+	for _, f := range p.Files {
+		if !strings.HasPrefix(f.Source, "tooling/") {
+			continue
+		}
+		data, err := fs.ReadFile(p.FS, f.Source)
+		if err != nil {
+			return err
+		}
+		if err := writePackFile(toolDir, f.Target, File{data, f.Mode}); err != nil {
+			return err
+		}
+	}
+	return runChild(ctx, dir, filepath.Join(toolDir, "generate.sh"))
 }
 
 func runChild(ctx context.Context, dir, name string, args ...string) error {

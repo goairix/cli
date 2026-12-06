@@ -42,6 +42,7 @@ func TestAddStandaloneGRPCContract(t *testing.T) {
 	for _, dir := range []string{root, api} {
 		runAt(t, dir, "go", "mod", "tidy", "-diff")
 	}
+	initDeveloperTools(t, root)
 	runAt(t, root, "make", "proto-lint", "test")
 	runAt(t, root, "git", "add", "api")
 	runAt(t, root, "git", "-c", "core.hooksPath=/dev/null", "commit", "-m", "test: freeze initial contract")
