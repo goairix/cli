@@ -4,28 +4,13 @@
 
 ## 安装
 
-在 macOS 或 Linux 上准备 Go 1.26.11 和 Git，即可在任意目录安装最新发布版：
+在 macOS 或 Linux 上准备 Go 1.26.11 和 Git，然后执行以下命令安装最新版。
 
 ```sh
-go install github.com/goairix/cli@latest
+go install github.com/goairix/cli/cmd/goairix@latest
 ```
 
-Go 按包路径的最后一段命名可执行文件，因此根包安装为 `cli`。首次安装后，在同一目录创建 `goairix` 命令名，之后升级只需重跑安装命令。
-
-```sh
-bindir="$(go env GOBIN)"
-if [ -z "$bindir" ]; then
-  gopath="$(go env GOPATH)"
-  bindir="${gopath%%:*}/bin"
-fi
-ln -s cli "$bindir/goairix"
-export PATH="$bindir:$PATH"
-goairix version
-```
-
-将 Go 的可执行目录加入 shell 启动配置中的 `PATH`，新终端也能找到命令。已有其他名为 `cli` 的工具时，可选用 `go install github.com/goairix/cli/cmd/goairix@latest` 直接安装为 `goairix`，省去软链接。
-
-在已依赖本包的 Go 模块内，`go install github.com/goairix/cli` 会安装该模块选定的版本。
+安装后运行 `goairix version` 查看版本。
 
 ## 创建第一个 HTTP 服务
 
