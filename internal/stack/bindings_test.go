@@ -1,6 +1,9 @@
 package stack
 
 import (
+	"os"
+
+	"github.com/goairix/cli/internal/scaffold"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -24,5 +27,56 @@ func TestStackBindings(t *testing.T) {
 	m.Registry = &Registry{GRPC: &RegistryBinding{Backend: "db", Prefix: "/grpc"}}
 	if _, err := BuildPlan(root, m); err == nil {
 		t.Fatal("accepted gRPC registration without component")
+	}
+}
+
+func TestStackBindingRoles(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "deployment")
+	if err := os.Mkdir(root, 0700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(filepath.Dir(root), "service")
+	pack, err := scaffold.EmbeddedPack()
+	if err != nil {
+		t.Fatal(err)
+	}
+	project, err := scaffold.NewProject(pack, "order", "example.com/order", []string{"http", "grpc-server", "grpc-client", "registry", "gateway", "config-center"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	files, err := pack.Render(project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range []string{"go.mod", ".goairix.yaml"} {
+		writeTestFile(t, filepath.Join(path, k), string(files[k].Data))
+	}
+	writeTestFile(t, filepath.Join(path, "configs", "config.yaml"), "app: {name: actual-order}\nhello: {max_name_runes: 3}\nserver: {http: {enabled: true, port: 8000}, grpc: {enabled: true, port: 9000}}\ngrpc_client: {targets: {user: {mode: fixed, address: old:9000}}}\n")
+	dev := Manifest{SchemaVersion: 1, Name: "dev", Backends: map[string]Backend{"data": {Mode: "managed", Driver: "etcd", Members: 3}}, Registry: &Registry{GRPC: &RegistryBinding{Backend: "data", Prefix: "/grpc"}}, Services: map[string]Service{"order": {Path: "../service", GRPCClients: map[string]GRPCTarget{"user": {Mode: "discovery", ServiceName: "example-user.HelloService"}}}}}
+	p, err := BuildPlan(root, dev)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := p.Services[0]
+	if s.Name != "actual-order" || s.Environment["GATEWAY_ENABLED"] != "false" || s.Environment["GRPC_ETCD_ENABLED"] != "false" || s.Environment["GRPC_ETCD_ADDR"] != "http://etcd-data-1:2379,http://etcd-data-2:2379,http://etcd-data-3:2379" || s.Environment["GRPC_CLIENT_TARGETS_USER_MODE"] != "discovery" || s.Environment["SERVER_GRPC_PORT"] != "9000" {
+		t.Fatalf("incorrect runtime bindings: %v", s.Environment)
+	}
+	svc := dev.Services["order"]
+	svc.GRPC = &GRPCBinding{Register: true}
+	svc.GRPCClients["user"] = GRPCTarget{Mode: "fixed", Address: "user:9000"}
+	dev.Services["order"] = svc
+	p, err = BuildPlan(root, dev)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Services[0].Environment["GRPC_ETCD_ENABLED"] != "true" || p.Services[0].Environment["GRPC_CLIENT_TARGETS_USER_ADDRESS"] != "user:9000" {
+		t.Fatal(p.String())
+	}
+	svc.EnvFile = "local.env"
+	dev.Services["order"] = svc
+	writeTestFile(t, filepath.Join(root, "local.env"), "APP_NAME=other-secret-value\n")
+	_, err = BuildPlan(root, dev)
+	if err == nil || !strings.Contains(err.Error(), "local.env") || strings.Contains(err.Error(), "other-secret-value") {
+		t.Fatalf("expected redacted environment conflict: %v", err)
 	}
 }
