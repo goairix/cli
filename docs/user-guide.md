@@ -26,6 +26,7 @@ goairix help
 | stack 根目录 | `goairix stack service new <name> --go-module <path> --components <list> [--dir <path>] [--dry-run]` | 生成服务并登记，可用 `--repo` 与 `--branch` 记录源码来源 |
 | stack 根目录 | `goairix stack plan` | 离线检查清单并查看部署计划 |
 | stack 根目录 | `goairix stack up [--bootstrap]`、`goairix stack status`、`goairix stack down` | 启动、检查和停止部署 |
+| stack 根目录 | `goairix stack dev <alias>` | 按需构建并重载一个已部署的开发服务 |
 | stack 根目录 | `goairix stack config publish <alias> --file <yaml>` | 将业务配置发布到服务绑定的 key |
 
 交互模式按回车接受方括号中的默认值，可用退格键修改输入，按 Ctrl+C 退出向导。自动化脚本使用完整参数。表中 `[ ]` 表示可选参数，执行时省略方括号。
@@ -226,6 +227,18 @@ goairix stack status
 | `local/` | 本机 env 文件、证书及业务配置等。与 `.goairix/` 一起由 stack 的 `.gitignore` 忽略 |
 
 服务的 `envFile` 在容器启动时加载。如果文件位于某个服务的源码目录，CLI 会按文件路径将它排除在该服务的 Docker 构建上下文之外，即使引用它的是另一个服务。
+
+### 按需构建和重载一个服务
+
+在已运行的 stack 中开发时，可以先让开发者或 AI Agent 连续修改多个文件。保存文件不会触发部署。一批改动完成后，从 `goairix.stack.yaml` 所在目录运行一次命令，例如更新已登记为 `catalog` 的服务：
+
+```sh
+goairix stack dev catalog
+```
+
+CLI 使用该服务当前工作区的源码（含未提交的改动）、本地 `configs/config.yaml`（可由 `configFile` 指定）和绑定的 `envFile`，按原有 Compose 网络、端口和注册方式应用变更，通过就绪检查后退出。网关、etcd 和其他业务容器继续运行。输入相同时会复用运行中的容器。
+
+配置文件解析或镜像构建失败时，旧实例继续运行。替换目标实例期间，该服务可能短暂不可用。如果新进程启动失败，修好后再次执行同一命令即可。需要修改 stack 清单、服务标识或静态网关上游时，使用 `goairix stack up` 应用整套部署。需要更新 etcd 中的业务配置时，使用 `goairix stack config publish`。
 
 ## 接入已有基础设施
 
