@@ -9,7 +9,9 @@ test:
 {{end}}	go test ./...
 lint:
 	$$(scripts/tools/resolve.sh golangci-lint) run ./...
-wire gen-di:
+wire:
+	scripts/tools/generate.sh wire
+gen-di:
 	scripts/tools/generate.sh wire
 wire-show:
 	$$(scripts/tools/resolve.sh wire) show ./internal/di
