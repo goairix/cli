@@ -257,3 +257,32 @@ func TestAttachmentRetainsOtherServiceAddedDuringPrompt(t *testing.T) {
 		t.Fatalf("missing service after concurrent registration: %v, %v", m.Services, err)
 	}
 }
+
+func TestAddServiceFromAnotherStack(t *testing.T) {
+	base := t.TempDir()
+	owner, consumer := filepath.Join(base, "dao"), filepath.Join(base, "ci")
+	writeTestFile(t, filepath.Join(owner, ManifestFile), "schemaVersion: 1\nname: dao\n")
+	writeTestFile(t, filepath.Join(owner, ".git", "HEAD"), "ref: refs/heads/main\n")
+	writeTestFile(t, filepath.Join(consumer, ManifestFile), "schemaVersion: 1\nname: ci\n")
+	serviceFixture(t, filepath.Join(owner, "passport"), "passport", "example.com/passport")
+	serviceFixture(t, filepath.Join(owner, "local", "private"), "private", "example.com/private")
+	before := snapshotService(t, owner)
+	for _, dry := range []bool{true, false} {
+		if err := AddService(t.Context(), consumer, "../dao/local/private", "", dry); err == nil {
+			t.Fatal("accepted a reserved path in the source stack")
+		}
+		if err := AddService(t.Context(), consumer, "../dao/passport", "", dry); err != nil {
+			t.Fatal(err)
+		}
+	}
+	m, err := Load(consumer)
+	if err != nil || m.Services["passport"].Path != "../dao/passport" {
+		t.Fatalf("cross-stack registration: %+v %v", m.Services, err)
+	}
+	if _, err := BuildPlan(consumer, m); err != nil {
+		t.Fatal(err)
+	}
+	if !maps.Equal(before, snapshotService(t, owner)) {
+		t.Fatal("attachment changed the source stack")
+	}
+}

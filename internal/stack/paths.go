@@ -39,22 +39,58 @@ func resolveAncestor(path string) (string, error) {
 
 // A service can live in its owning stack even when the stack has its own Git repository.
 func rejectProjectAncestors(dir, stopAt string) error {
+	marker, err := projectAncestor(dir, stopAt)
+	if err != nil || marker == "" {
+		return err
+	}
+	return projectAncestorError(marker)
+}
+
+func projectAncestorError(marker string) error {
+	return locale.Errorf("directory belongs to existing project at %s", "目录属于已有项目：%s", marker)
+}
+
+func projectAncestor(dir, stopAt string) (string, error) {
 	for dir != stopAt {
-		for _, name := range []string{".git", "go.mod", ".goairix.yaml", "goairix.stack.yaml"} {
+		for _, name := range []string{"go.mod", ".goairix.yaml", ManifestFile, ".git"} {
 			path := filepath.Join(dir, name)
 			if _, err := os.Lstat(path); err == nil {
-				return locale.Errorf("directory belongs to existing project at %s", "目录属于已有项目：%s", path)
+				return path, nil
 			} else if !errors.Is(err, os.ErrNotExist) {
-				return err
+				return "", err
 			}
 		}
 		parent := filepath.Dir(dir)
 		if parent == dir {
-			return nil
+			return "", nil
 		}
 		dir = parent
 	}
-	return nil
+	return "", nil
+}
+
+// Read-only attachment may cross a stack boundary, but never enter its reserved directories or a nested business project.
+func checkAttachmentAncestors(target, root string) error {
+	marker, err := projectAncestor(filepath.Dir(target), root)
+	if err != nil || marker == "" {
+		return err
+	}
+	if filepath.Base(marker) != ManifestFile {
+		return projectAncestorError(marker)
+	}
+	info, err := os.Lstat(marker)
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() {
+		return projectAncestorError(marker)
+	}
+	owner, err := checkStackDirectory(filepath.Dir(marker))
+	if err != nil {
+		return err
+	}
+	_, err = serviceRelativePath(owner, target)
+	return err
 }
 
 // CheckNewDirectory rejects occupied targets and writes inside other projects.

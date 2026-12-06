@@ -206,7 +206,7 @@ func AttachService(ctx context.Context, root, path, alias string, choose Binding
 	if err != nil {
 		return err
 	}
-	if err := rejectProjectAncestors(filepath.Dir(target), root); err != nil {
+	if err := checkAttachmentAncestors(target, root); err != nil {
 		return err
 	}
 	source, err := os.OpenRoot(target)
@@ -270,7 +270,7 @@ func AttachService(ctx context.Context, root, path, alias string, choose Binding
 		if err := checkOpenPath(source, sourceArg); err != nil {
 			return err
 		}
-		if err := rejectProjectAncestors(filepath.Dir(target), root); err != nil {
+		if err := checkAttachmentAncestors(target, root); err != nil {
 			return err
 		}
 		if !write || same {
