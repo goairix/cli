@@ -15,8 +15,8 @@ import (
 )
 
 const (
-	writeWait = 5 * time.Second
-	maxMessageSize = 8192
+	writeWait = 10 * time.Second
+	maxMessageSize = 1024 * 1024
 )
 
 // Client belongs to a single Hub. Only the writer goroutine writes to the socket.
@@ -88,26 +88,39 @@ func (c *Client) recordError(label string) {
 	}
 }
 {{end}}
-// writeMessage is the only goroutine that writes application frames.
+// writeMessage serializes application frames and heartbeats.
 func (c *Client) writeMessage() {
+	ticker := time.NewTicker(5 * time.Second)
+	defer ticker.Stop()
 	for {
+		var err error
+{{- if .Has "observability"}}
+		label := "write_message"
+{{- end}}
 		select {
 		case <-c.ctx.Done():
 			return
 		case msg := <-c.send:
 			_ = c.conn.SetWriteDeadline(time.Now().Add(writeWait))
-			if err := c.conn.WriteMessage(websocket.TextMessage, StringToBytes(msg)); err != nil {
+			err = c.conn.WriteMessage(websocket.TextMessage, StringToBytes(msg))
 {{- if .Has "observability"}}
-				c.recordError("write_message")
-{{- end}}
-				logger.Debug(c.ctx, "websocket write", logger.ErrorField(err))
-				return
-			}
-{{- if .Has "observability"}}
-			if c.hub.messagesSentTotal != nil {
+			if err == nil && c.hub.messagesSentTotal != nil {
 				c.hub.messagesSentTotal.Add(c.ctx, 1)
 			}
 {{- end}}
+		case <-ticker.C:
+{{- if .Has "observability"}}
+			label = "heartbeat"
+{{- end}}
+			_ = c.conn.SetWriteDeadline(time.Now().Add(writeWait))
+			err = c.conn.WriteMessage(websocket.TextMessage, []byte(`{"type":"heartbeat"}`))
+		}
+		if err != nil {
+{{- if .Has "observability"}}
+			c.recordError(label)
+{{- end}}
+			logger.Debug(c.ctx, "websocket write", logger.ErrorField(err))
+			return
 		}
 	}
 }

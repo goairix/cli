@@ -19,6 +19,16 @@ type AppConfig struct {
 	Domain      string `mapstructure:"domain"`
 }
 
+{{if .Has "websocket"}}
+type Security struct {
+	JWT struct {
+		Secret string `mapstructure:"secret"`
+		Issuer string `mapstructure:"issuer"`
+		Audience string `mapstructure:"audience"`
+	} `mapstructure:"jwt"`
+}
+{{end}}
+
 func appBindEnv(v *viper.Viper) {
 	_ = v.BindEnv("name", "APP_NAME")
 	_ = v.BindEnv("version", "APP_VERSION")
@@ -27,3 +37,11 @@ func appBindEnv(v *viper.Viper) {
 	_ = v.BindEnv("domain", "APP_DOMAIN")
 	v.SetDefault("environment", Dev)
 }
+{{if .Has "websocket"}}
+
+func securityBindEnv(v *viper.Viper) {
+	_ = v.BindEnv("jwt.secret", "SECURITY_JWT_SECRET")
+	_ = v.BindEnv("jwt.issuer", "SECURITY_JWT_ISSUER")
+	_ = v.BindEnv("jwt.audience", "SECURITY_JWT_AUDIENCE")
+}
+{{end}}

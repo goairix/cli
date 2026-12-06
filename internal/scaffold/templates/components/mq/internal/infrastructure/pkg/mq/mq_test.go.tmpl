@@ -13,6 +13,9 @@ import (
 
 	mqv2 "github.com/goairix/mq/v2"
 	amqp "github.com/rabbitmq/amqp091-go"
+{{- if .Has "redis"}}
+	"github.com/redis/go-redis/v9"
+{{- end}}
 	"github.com/stretchr/testify/require"
 
 	"{{.Module}}/internal/infrastructure/config"
@@ -124,6 +127,74 @@ func TestEnabledQueueRejectsUnknownDriver(t *testing.T) {
 }
 
 {{if .Has "redis"}}
+func TestRedisMQConnectionModes(t *testing.T) {
+	tests := []struct {
+		name    string
+		config  config.RedisItem
+		wantErr bool
+		check   func(*testing.T, redis.UniversalClient)
+	}{
+		{
+			name: "standalone defaults",
+			check: func(t *testing.T, client redis.UniversalClient) {
+				t.Helper()
+				standalone, ok := client.(*redis.Client)
+				if !ok || standalone.Options().Addr != "127.0.0.1:6379" {
+					t.Fatalf("unexpected standalone client: %T", client)
+				}
+			},
+		},
+		{
+			name: "standalone IPv6",
+			config: config.RedisItem{Host: "::1", Port: "6379"},
+			check: func(t *testing.T, client redis.UniversalClient) {
+				t.Helper()
+				require.Equal(t, "[::1]:6379", client.(*redis.Client).Options().Addr)
+			},
+		},
+		{
+			name: "cluster",
+			config: config.RedisItem{
+				Mode:    "cluster",
+				Cluster: config.ClusterConfig{Addrs: []string{"redis-1:6379", "redis-2:6379"}},
+			},
+			check: func(t *testing.T, client redis.UniversalClient) {
+				t.Helper()
+				cluster, ok := client.(*redis.ClusterClient)
+				if !ok || len(cluster.Options().Addrs) != 2 {
+					t.Fatalf("unexpected cluster client: %T", client)
+				}
+			},
+		},
+		{
+			name:    "cluster missing addresses",
+			config:  config.RedisItem{Mode: "cluster"},
+			wantErr: true,
+		},
+		{
+			name:    "sentinel missing master",
+			config:  config.RedisItem{Mode: "sentinel"},
+			wantErr: true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			client, err := newRedisClient(tt.config)
+			if tt.wantErr {
+				if err == nil {
+					t.Fatal("expected configuration error")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = client.Close() })
+			tt.check(t, client)
+		})
+	}
+}
+
 func TestRedisMQRejectsDisabledRedis(t *testing.T) {
 	cfg := &config.Config{MessageQueue: config.MessageQueue{Enabled: true, Driver: "redis"}}
 	cfg.Redis.Enabled = new(false)

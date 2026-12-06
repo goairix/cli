@@ -17,7 +17,7 @@ import (
 	grpc "{{.Module}}/internal/interfaces/grpc/service"
 {{- end}}
 {{- if .Has "websocket"}}
-	"{{.Module}}/internal/infrastructure/auth"
+	"{{.Module}}/internal/infrastructure/pkg/token"
 	"{{.Module}}/internal/infrastructure/config"
 	"{{.Module}}/internal/interfaces/websocket"
 {{- end}}
@@ -55,6 +55,6 @@ var HelloModuleSet = wire.NewSet(
 
 func ProvideWebSocketVerifier(cfg *config.Config) application.IdentityVerifier {
 	c := cfg.Security.JWT
-	return auth.Verifier{Issuer: c.Issuer, Audience: c.Audience, Secret: c.Secret}
+	return token.Verifier{Issuer: c.Issuer, Audience: c.Audience, Secret: c.Secret}
 }
 {{- end}}

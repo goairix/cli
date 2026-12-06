@@ -1,0 +1,143 @@
+package storage_test
+
+import (
+{{- if .Has "redis"}}
+	"context"
+	"fmt"
+{{- end}}
+	"io"
+{{- if .Has "redis"}}
+	"os"
+	"path/filepath"
+{{- end}}
+	"strings"
+	"testing"
+
+	"github.com/goairix/fs"
+	"github.com/goairix/fs/driver/local"
+{{- if .Has "redis"}}
+	multipartredis "github.com/goairix/fs/driver/local/redis"
+	"github.com/google/uuid"
+	"github.com/redis/go-redis/v9"
+{{- end}}
+	"github.com/stretchr/testify/require"
+
+	"{{.Module}}/internal/infrastructure/config"
+	"{{.Module}}/internal/infrastructure/pkg/storage"
+)
+
+func TestExplicitRedisRequiresMultipartStore(t *testing.T) {
+	cfg := &config.Config{}
+	cfg.Storage.Driver = "local"
+	cfg.Storage.Local.RootPath = t.TempDir()
+	cfg.Storage.Local.MultipartStorage = "redis"
+	_, err := storage.Init(cfg)
+	require.ErrorContains(t, err, "storage.local.multipart_storage")
+}
+{{if .Has "redis"}}
+func TestResumeLegacyRedisMultipartUpload(t *testing.T) {
+	addr := os.Getenv("APP_TEST_REDIS_ADDR")
+	if addr == "" {
+		t.Skip("APP_TEST_REDIS_ADDR is unset")
+	}
+	ctx := t.Context()
+	client := redis.NewClient(&redis.Options{Addr: addr})
+	t.Cleanup(func() { require.NoError(t, client.Close()) })
+	root := t.TempDir()
+	cfg := &config.Config{}
+	cfg.Storage.Driver = "local"
+	cfg.Storage.Local.RootPath = root
+	cfg.Storage.Local.MultipartStorage = "redis"
+	instance, err := storage.Open(cfg, multipartredis.New(client, ""))
+	require.NoError(t, err)
+	id, path := uuid.NewString(), "uploads/legacy.txt"
+	part := filepath.Join(root, "old-part")
+	require.NoError(t, os.WriteFile(part, []byte("before "), 0600))
+	// 用旧版本写入的 JSON 和 Redis key 模拟升级前已完成的第一个分片。
+	manifest := fmt.Sprintf(`{"path":%q,"upload_id":%q,"parts":{"1":%q},"create_time":""}`, path, id, part)
+	key := "fs:multipart:" + id
+	require.NoError(t, client.Set(ctx, key, manifest, 0).Err())
+	t.Cleanup(func() { require.NoError(t, client.Del(context.Background(), key).Err()) })
+	u := instance.FileSystem().Uploader()
+	defer func() { require.NoError(t, u.AbortMultipartUpload(ctx, path, id)) }()
+	_, err = u.UploadPart(ctx, path, id, 2, strings.NewReader("after"))
+	require.NoError(t, err)
+	parts, err := u.ListUploadedParts(ctx, path, id)
+	require.NoError(t, err)
+	require.Len(t, parts, 2)
+	require.NoError(t, u.CompleteMultipartUpload(ctx, path, id, parts))
+	content, err := os.ReadFile(filepath.Join(root, path))
+	require.NoError(t, err)
+	require.Equal(t, "before after", string(content))
+	require.NoFileExists(t, part)
+	count, err := client.Exists(ctx, key).Result()
+	require.NoError(t, err)
+	require.Zero(t, count)
+}
+
+{{end}}
+func TestOptionalLocalStorageRoundTrip(t *testing.T) {
+	for _, state := range []string{"file"{{if .Has "redis"}}, "redis"{{end}}} {
+		t.Run(state, func(t *testing.T) {
+			var stateStore local.MultipartStorage
+{{if .Has "redis"}}
+			var main *redis.Client
+			if state == "redis" {
+				addr := os.Getenv("APP_TEST_REDIS_ADDR")
+				if addr == "" {
+					t.Skip("APP_TEST_REDIS_ADDR is unset")
+				}
+				main = redis.NewClient(&redis.Options{Addr: addr})
+				t.Cleanup(func() { require.NoError(t, main.Close()) })
+				stateStore = multipartredis.New(main, "")
+			}
+{{end}}
+			cfg := &config.Config{}
+			cfg.Storage.Driver = "local"
+			cfg.Storage.Local.RootPath = t.TempDir()
+			cfg.Storage.Local.MultipartStorage = state
+			s, err := storage.Open(cfg, stateStore)
+			require.NoError(t, err)
+			u := s.FileSystem().Uploader()
+			const path = "uploads/file.txt"
+			id, err := u.InitMultipartUpload(t.Context(), path)
+			require.NoError(t, err)
+			defer func() { require.NoError(t, u.AbortMultipartUpload(t.Context(), path, id)) }()
+{{if .Has "redis"}}
+			if main != nil {
+				count, existsErr := main.Exists(t.Context(), "fs:multipart:"+id).Result()
+				require.NoError(t, existsErr)
+				require.EqualValues(t, 1, count)
+			}
+{{end}}
+			tag, err := u.UploadPart(
+				t.Context(),
+				path,
+				id,
+				1,
+				strings.NewReader("hello storage"),
+			)
+			require.NoError(t, err)
+			parts := []fs.MultipartPart{
+				{
+					PartNumber: 1,
+					ETag:       tag,
+				},
+			}
+			require.NoError(t, u.CompleteMultipartUpload(t.Context(), path, id, parts))
+			file, err := s.FileSystem().Open(t.Context(), path)
+			require.NoError(t, err)
+			defer func() { require.NoError(t, file.Close()) }()
+			data, err := io.ReadAll(file)
+			require.NoError(t, err)
+			require.Equal(t, "hello storage", string(data))
+{{if .Has "redis"}}
+			if main != nil {
+				count, existsErr := main.Exists(t.Context(), "fs:multipart:"+id).Result()
+				require.NoError(t, existsErr)
+				require.Zero(t, count)
+			}
+{{- end}}
+		})
+	}
+}

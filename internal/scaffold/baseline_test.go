@@ -77,11 +77,13 @@ func TestPinnedAppTree(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			upstreamPaths := make(map[string]bool, len(baseline))
 			for name, e := range baseline {
 				// Contracts share app's layout and qualify descriptor filenames per service.
 				if strings.HasPrefix(name, "api/proto/common/v1/") || strings.HasPrefix(name, "api/generated/go/proto/common/v1/") {
 					name = path.Join(path.Dir(name), p.ProtoFilePrefix()+"_"+path.Base(name))
 				}
+				upstreamPaths[name] = true
 				f, found := files[name]
 				switch e.check {
 				case "-":
@@ -114,6 +116,16 @@ func TestPinnedAppTree(t *testing.T) {
 						t.Errorf("%s differs from app's shared source", name)
 					}
 				}
+			}
+			// Reject new framework files that only exist in the scaffold.
+			for _, name := range append(slices.Collect(maps.Keys(files)), outputs...) {
+				if upstreamPaths[name] || name == recordPath {
+					continue
+				}
+				if strings.Contains(name, "/hello/") || path.Base(name) == "hello.go" {
+					continue
+				}
+				t.Errorf("unexpected path outside the app layout or Hello module: %s", name)
 			}
 			checkAppConfig(t, p, files["configs/config.yaml"].Data)
 		})

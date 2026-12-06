@@ -158,7 +158,7 @@ func TestRealAdapters(t *testing.T) {
 			t.Fatal(err)
 		}
 		if state == "redis" {
-			key := cfg.App.Name + ":fs:multipart:" + id
+			key := "fs:multipart:" + id
 			if exists, err := clients.main.Exists(t.Context(), key).Result(); err != nil || exists != 1 {
 				t.Fatalf("missing multipart state on redis.main: %d, %v", exists, err)
 			}

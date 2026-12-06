@@ -25,7 +25,8 @@
           "github.com/google/uuid": "v1.6.0",
           "github.com/goairix/registry": "v0.1.0",
           "github.com/goairix/registry/backend/etcd": "v0.1.0",
-          "go.etcd.io/etcd/client/v3": "v3.6.14"
+          "go.etcd.io/etcd/client/v3": "v3.6.14",
+          "github.com/goairix/gateway/sdk": "v0.3.0"
         },
         "requires": [
           "http"
@@ -574,8 +575,8 @@
       "mode": 420
     },
     {
-      "source": "base/internal/infrastructure/pkg/logger/local_test.go.tmpl",
-      "target": "internal/infrastructure/pkg/logger/local_test.go",
+      "source": "base/internal/infrastructure/pkg/logger/logger_test.go.tmpl",
+      "target": "internal/infrastructure/pkg/logger/logger_test.go",
       "component": "base",
       "mode": 420
     },
@@ -772,12 +773,6 @@
       "mode": 420
     },
     {
-      "source": "components/config-center/internal/di/reload.go.tmpl",
-      "target": "internal/di/reload.go",
-      "component": "config-center",
-      "mode": 420
-    },
-    {
       "source": "components/config-center/internal/infrastructure/config/etcd_integration_test.go.raw",
       "target": "internal/infrastructure/config/etcd_integration_test.go",
       "component": "config-center",
@@ -922,6 +917,12 @@
       "mode": 420
     },
     {
+      "source": "components/gateway/internal/di/provider/gateway_test.go.tmpl",
+      "target": "internal/di/provider/gateway_test.go",
+      "component": "gateway",
+      "mode": 420
+    },
+    {
       "source": "components/gateway/internal/infrastructure/config/gateway.go.tmpl",
       "target": "internal/infrastructure/config/gateway.go",
       "component": "gateway",
@@ -934,8 +935,20 @@
       "mode": 420
     },
     {
+      "source": "components/grpc-client/internal/di/provider/grpc_clients_test.go.tmpl",
+      "target": "internal/di/provider/grpc_clients_test.go",
+      "component": "grpc-client",
+      "mode": 420
+    },
+    {
       "source": "components/grpc-client/internal/infrastructure/config/grpc_client.go.tmpl",
       "target": "internal/infrastructure/config/grpc_client.go",
+      "component": "grpc-client",
+      "mode": 420
+    },
+    {
+      "source": "components/grpc-client/internal/infrastructure/config/grpc_client_test.go.tmpl",
+      "target": "internal/infrastructure/config/grpc_client_test.go",
       "component": "grpc-client",
       "mode": 420
     },
@@ -1078,6 +1091,12 @@
       "mode": 420
     },
     {
+      "source": "components/http/internal/interfaces/http/middleware/trace_test.go.tmpl",
+      "target": "internal/interfaces/http/middleware/trace_test.go",
+      "component": "http",
+      "mode": 420
+    },
+    {
       "source": "components/http/internal/interfaces/http/register.go.tmpl",
       "target": "internal/interfaces/http/register.go",
       "component": "http",
@@ -1200,12 +1219,6 @@
     {
       "source": "components/observability/internal/infrastructure/config/monitor.go.tmpl",
       "target": "internal/infrastructure/config/monitor.go",
-      "component": "observability",
-      "mode": 420
-    },
-    {
-      "source": "components/observability/internal/infrastructure/pkg/logger/logger_test.go.tmpl",
-      "target": "internal/infrastructure/pkg/logger/logger_test.go",
       "component": "observability",
       "mode": 420
     },
@@ -1402,6 +1415,12 @@
       "mode": 420
     },
     {
+      "source": "components/storage/internal/infrastructure/pkg/storage/multipart_test.go.tmpl",
+      "target": "internal/infrastructure/pkg/storage/multipart_test.go",
+      "component": "storage",
+      "mode": 420
+    },
+    {
       "source": "components/storage/internal/infrastructure/pkg/storage/local_multipart.go.raw",
       "target": "internal/infrastructure/pkg/storage/local_multipart.go",
       "component": "storage",
@@ -1426,14 +1445,8 @@
       "mode": 420
     },
     {
-      "source": "components/websocket/internal/infrastructure/auth/jwt.go.tmpl",
-      "target": "internal/infrastructure/auth/jwt.go",
-      "component": "websocket",
-      "mode": 420
-    },
-    {
-      "source": "components/websocket/internal/infrastructure/config/security.go.tmpl",
-      "target": "internal/infrastructure/config/security.go",
+      "source": "components/websocket/internal/infrastructure/pkg/token/token.go.tmpl",
+      "target": "internal/infrastructure/pkg/token/token.go",
       "component": "websocket",
       "mode": 420
     },
@@ -1486,14 +1499,14 @@
       "mode": 420
     },
     {
-      "source": "components/websocket/internal/interfaces/websocket/handler_test.go.tmpl",
-      "target": "internal/interfaces/websocket/handler_test.go",
+      "source": "components/websocket/internal/interfaces/websocket/websocket.go.tmpl",
+      "target": "internal/interfaces/websocket/websocket.go",
       "component": "websocket",
       "mode": 420
     },
     {
-      "source": "components/websocket/internal/interfaces/websocket/websocket.go.tmpl",
-      "target": "internal/interfaces/websocket/websocket.go",
+      "source": "components/websocket/internal/interfaces/websocket/websocket_test.go.tmpl",
+      "target": "internal/interfaces/websocket/websocket_test.go",
       "component": "websocket",
       "mode": 420
     }

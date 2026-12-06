@@ -62,10 +62,10 @@ de3fa5a40fd33c7ba48096206f83647f4e57bd46	app-tests	-	internal/di/integration_tes
 38f925c59415d04b2839cd5a4d32a680d56364ea	hello-replaces	-	internal/di/multipart_cleanup_test.go
 9daffc5dd56f8bbb5e3db60785a1a58cf29d31e2	app-tests	-	internal/di/provider/endpoint_integration_test.go
 59645ae104a4e79f0737994972b576c38a525ac0	gateway	blob	internal/di/provider/gateway.go
-2d9670f9ac76989359b31599d55b741078af892d	app-tests	-	internal/di/provider/gateway_test.go
+2d9670f9ac76989359b31599d55b741078af892d	gateway	path	internal/di/provider/gateway_test.go
 019c9f51fe90cbb3c525fa1a74add4bebee9afe3	registry+grpc-server	path	internal/di/provider/grpc.go
 d8d5e5b70c88b2d8e6f0afdc34ffce26f74f9272	grpc-client	blob	internal/di/provider/grpc_clients.go
-b16c01726801abfec4d517296df9d7b494c1d771	app-tests	-	internal/di/provider/grpc_clients_test.go
+b16c01726801abfec4d517296df9d7b494c1d771	grpc-client	full-blob	internal/di/provider/grpc_clients_test.go
 49217cc494ddce685bace076063212a04de0fce4	base	path	internal/di/provider/infrastructure.go
 15124c5e990770408b7b495f914b4ef505a60364	database|mq	path	internal/di/provider/port.go
 d89ecdb50e19f2416b87a0e9cdcb0e7177fda7bc	app-tests	-	internal/di/provider/publications_test.go
@@ -130,7 +130,7 @@ e36d8c58a18829a5edb29c97becace1c10e4a601	config-center	blob	internal/infrastruct
 9b7bbbebc11060d598a5a7333cb76b38733713e2	hello-replaces	-	internal/infrastructure/config/file.go
 a0ddce5da53592aa63fb2ec1c6d956e7e5b1a67e	gateway	blob	internal/infrastructure/config/gateway.go
 54ee648b1cae3f49fe88a7ee2be11992c75e087d	grpc-client	blob	internal/infrastructure/config/grpc_client.go
-da455d4264eb44c0d23095fa82fbba1b20752911	app-tests	-	internal/infrastructure/config/grpc_client_test.go
+da455d4264eb44c0d23095fa82fbba1b20752911	grpc-client	full-blob	internal/infrastructure/config/grpc_client_test.go
 62d2aab9aca1435bc8715caf0758ee826972dd06	base	path	internal/infrastructure/config/loader.go
 92cf26293b4050df9853676f2fe4f911cad71969	base	path	internal/infrastructure/config/loader_test.go
 00098f8add547cb042f52b543d0cd15c2100028e	mq	path	internal/infrastructure/config/message_queue.go
@@ -199,7 +199,7 @@ e1bb9e282d22ac205fd918137576e7262bf85d7c	base	blob	internal/infrastructure/pkg/h
 c9798a95199471fe97649b551e62aedd95362e8b	base	blob	internal/infrastructure/pkg/helper/ternary.go
 abed827813c99d03366ecdb109991dbc17bd6435	base	blob	internal/infrastructure/pkg/helper/time.go
 31dba45b85f2accd62ca1956b470b8998f2a2d5e	base	path	internal/infrastructure/pkg/logger/logger.go
-5fce7d7b46cb2f1f2cac6c57c85a37e1bcbb6b23	observability	blob	internal/infrastructure/pkg/logger/logger_test.go
+5fce7d7b46cb2f1f2cac6c57c85a37e1bcbb6b23	base	full-blob	internal/infrastructure/pkg/logger/logger_test.go
 88d5e8f4071561f39452d2e39dc65f0047e688a5	base	full-blob	internal/infrastructure/pkg/logger/zap.go
 5cb7bb42c770377108672183e9da6e76a0d50020	database	blob	internal/infrastructure/pkg/model/array.go
 e79bb13b9bb7c8d40d3a783b47403392c9babc7a	database	blob	internal/infrastructure/pkg/model/charging.go
@@ -228,7 +228,7 @@ def3d2f3c44076bd93b952f8fd25945b14a86962	base	blob	internal/infrastructure/pkg/r
 e7a4f756975a0df9eff58d7b9a7c72e2d5ef9df6	storage	blob	internal/infrastructure/pkg/storage/config.go
 ec65d28e856356fe1918f683a4a1e5a2265cf9f1	storage	path	internal/infrastructure/pkg/storage/instance.go
 d1c05a9a69561f71c92f6ee58c7d64c9054c8a39	storage	path	internal/infrastructure/pkg/storage/local_multipart.go
-19d7e6c87b05e50350f852e6c0b33ec2c3c4d917	app-tests	-	internal/infrastructure/pkg/storage/multipart_test.go
+19d7e6c87b05e50350f852e6c0b33ec2c3c4d917	storage	path	internal/infrastructure/pkg/storage/multipart_test.go
 4256798ae6ee023151a1834ab19669df33d4ed7a	storage	blob	internal/infrastructure/pkg/storage/storage.go
 82c3a409dc5bfbffe40e68a51846453380092f55	observability	blob	internal/infrastructure/pkg/telemetry/metrics/metrics.go
 42118b33fde3c21fa4f34464fe1a8b755106c1f2	observability	blob	internal/infrastructure/pkg/telemetry/resource/service.go
@@ -245,7 +245,7 @@ fe4c5dc5c38a2b02639848966ac6da808a3f66a5	hello-replaces	-	internal/infrastructur
 fb72b26e66f705345ab8323d542e56cbc827cfc3	hello-replaces	-	internal/infrastructure/pkg/third_party/tts/driver/helper/helper.go
 1742e08d49ff774522d58b1f8eb8a9de7933be55	hello-replaces	-	internal/infrastructure/pkg/third_party/tts/driver/types.go
 cbf6ef7f803b2598b088e1f2eb51d8db2c51b28c	hello-replaces	-	internal/infrastructure/pkg/third_party/tts/tts.go
-e1e7780fb37a6952c9504827a5728b80cfab64e3	hello-replaces	-	internal/infrastructure/pkg/token/token.go
+e1e7780fb37a6952c9504827a5728b80cfab64e3	websocket	path	internal/infrastructure/pkg/token/token.go
 8df60f45111f8b6eb4f41d135e4ef32bc464cddd	app-tests	-	internal/infrastructure/pkg/token/token_test.go
 c6d52fa07e8136b53b68f6fdea21261ff07ca3ea	base	blob	internal/infrastructure/pkg/validator/idcard/idcard.go
 17d38628239a497671f5b1271cc04e48ab5dbc0b	base	blob	internal/infrastructure/pkg/validator/validator.go
@@ -279,7 +279,7 @@ d89abcbd1af0f44ea23767f2445c556e967597bd	app-tests	-	internal/infrastructure/ser
 2c5eef3cade6b3dea47caaa87ea588f9326df2e6	hello-replaces	-	internal/interfaces/http/handler/passport/passport.go
 31da6ddf1d2fcb477d0576fcfd4b0caa7478e5a1	http	path	internal/interfaces/http/middleware/middleware.go
 e2f113aa35ef02f9be69b7be1cb1e34c70f18301	http+observability	blob	internal/interfaces/http/middleware/trace.go
-0c4356d6ac2e7197131723046ffc5c8b56e52834	app-tests	-	internal/interfaces/http/middleware/trace_test.go
+0c4356d6ac2e7197131723046ffc5c8b56e52834	http+observability	path	internal/interfaces/http/middleware/trace_test.go
 738e4a9103b2f9977175dcfdb413b95bffb168b3	http	path	internal/interfaces/http/register.go
 fa3aa61332399d9c0a8c6916708f62f3b890e171	http	path	internal/interfaces/http/router/router.go
 125fceb4b6eee069d88ab610d113dfede34da367	http	path	internal/interfaces/http/validator/validator.go
@@ -288,7 +288,7 @@ e139ff1d0ed672e83c41319ee53eb9ffaceea936	hello-replaces	-	internal/interfaces/we
 af60a49ef24f69864dd5f9fe1f3dcf2297115230	hello-replaces	-	internal/interfaces/websocket/speech/manager.go
 2f8860cebbdadc06e597b35539731e685ee17fd4	app-tests	-	internal/interfaces/websocket/speech/manager_test.go
 2275b25e2ffe53c8c6dd8eaa5a3a201784fa3e21	websocket	path	internal/interfaces/websocket/websocket.go
-8c2c3a8627e2fb89559aa366ce1e08029638eae6	app-tests	-	internal/interfaces/websocket/websocket_test.go
+8c2c3a8627e2fb89559aa366ce1e08029638eae6	websocket	path	internal/interfaces/websocket/websocket_test.go
 3b0a9ae466deb1224013e6040099641fd41401cb	base	blob	main.go
 04a2fc735d16c250cda6fdea2f0c8ecd51724f5b	base	blob	scripts/hooks/commit-msg
 90904f335c5ef25472483c0e3ad6d2e86434f746	base	path	scripts/hooks/pre-commit

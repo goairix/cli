@@ -13,19 +13,19 @@ import (
 
 	hello "{{.Module}}/internal/application/hello/service"
 	domain "{{.Module}}/internal/domain/hello/service"
-	"{{.Module}}/internal/infrastructure/auth"
+	"{{.Module}}/internal/infrastructure/pkg/token"
 	memory "{{.Module}}/internal/infrastructure/persistence/repository/hello"
 	entry "{{.Module}}/internal/interfaces/websocket"
 )
 
 func TestWebSocketIdentity(t *testing.T) {
-	v := auth.Verifier{Issuer: "test", Audience: "greeter", Secret: "unit-test-secret"}
+	v := token.Verifier{Issuer: "test", Audience: "greeter", Secret: "unit-test-secret"}
 	svc := domain.NewHelloDomainService(memory.NewHelloMemoryRepository())
 	h := entry.New(v, hello.NewHelloApplicationService(svc, func() int { return 64 }))
 	s := httptest.NewServer(h)
 	defer s.Close()
 	url := "ws" + strings.TrimPrefix(s.URL, "http") + "/ws"
-	token := func(change func(jwt.MapClaims), secret string) string {
+	signToken := func(change func(jwt.MapClaims), secret string) string {
 		c := jwt.MapClaims{"iss": v.Issuer, "aud": v.Audience, "exp": time.Now().Add(time.Hour).Unix(), "token_use": "access", "user_type": "user", "sub": "123"}
 		if change != nil {
 			change(c)
@@ -36,7 +36,7 @@ func TestWebSocketIdentity(t *testing.T) {
 		}
 		return raw
 	}
-	for _, bad := range []string{"", token(nil, "different"), token(func(c jwt.MapClaims) { c["iss"] = "other" }, v.Secret), token(func(c jwt.MapClaims) { c["aud"] = "other" }, v.Secret), token(func(c jwt.MapClaims) { c["token_use"] = "refresh" }, v.Secret), token(func(c jwt.MapClaims) { c["exp"] = int64(1) }, v.Secret), token(func(c jwt.MapClaims) { delete(c, "exp") }, v.Secret)} {
+	for _, bad := range []string{"", signToken(nil, "different"), signToken(func(c jwt.MapClaims) { c["iss"] = "other" }, v.Secret), signToken(func(c jwt.MapClaims) { c["aud"] = "other" }, v.Secret), signToken(func(c jwt.MapClaims) { c["token_use"] = "refresh" }, v.Secret), signToken(func(c jwt.MapClaims) { c["exp"] = int64(1) }, v.Secret), signToken(func(c jwt.MapClaims) { delete(c, "exp") }, v.Secret)} {
 		conn, resp, err := websocket.DefaultDialer.Dial(url, http.Header{"Authorization": {"Bearer " + bad}})
 		if resp != nil {
 			_ = resp.Body.Close()
@@ -49,7 +49,7 @@ func TestWebSocketIdentity(t *testing.T) {
 			t.Fatalf("handshake error: %v", err)
 		}
 	}
-	valid := token(nil, v.Secret)
+	valid := signToken(nil, v.Secret)
 	authCases := []struct {
 		header string
 		want   bool
@@ -69,7 +69,7 @@ func TestWebSocketIdentity(t *testing.T) {
 			t.Fatalf("header authentication did not match expected precedence: success=%t, id=%q", tc.want, id)
 		}
 	}
-	conn, resp, err := websocket.DefaultDialer.Dial(url, http.Header{"Authorization": {"Bearer " + token(nil, v.Secret)}})
+	conn, resp, err := websocket.DefaultDialer.Dial(url, http.Header{"Authorization": {"Bearer " + signToken(nil, v.Secret)}})
 	if resp != nil {
 		_ = resp.Body.Close()
 	}
@@ -77,12 +77,19 @@ func TestWebSocketIdentity(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = conn.Close() }()
-	if err := conn.WriteJSON(map[string]string{"name": "Goairix"}); err != nil {
+	if err := conn.WriteJSON(map[string]string{"name": "Goairix", "padding": strings.Repeat(" ", 16*1024)}); err != nil {
 		t.Fatal(err)
 	}
 	var answer map[string]string
 	if err := conn.ReadJSON(&answer); err != nil || answer["greeting"] != "Hello, Goairix!" || answer["user_id"] != "123" {
 		t.Fatalf("%v: %v", answer, err)
+	}
+	if err := conn.SetReadDeadline(time.Now().Add(8 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	var heartbeat struct { Type string }
+	if err := conn.ReadJSON(&heartbeat); err != nil || heartbeat.Type != "heartbeat" {
+		t.Fatalf("idle connection heartbeat = %q, %v", heartbeat.Type, err)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()

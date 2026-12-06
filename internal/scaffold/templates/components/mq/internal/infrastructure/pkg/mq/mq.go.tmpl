@@ -19,9 +19,6 @@ import (
 	mqv2 "github.com/goairix/mq/v2"
 
 	"{{.Module}}/internal/infrastructure/config"
-{{- if .Has "redis"}}
-	appredis "{{.Module}}/internal/infrastructure/pkg/redis"
-{{- end}}
 )
 
 type backend interface {
@@ -88,11 +85,14 @@ func Open(ctx context.Context, cfg *config.Config, monitorEnabled bool) (*Client
 		if cfg.Redis.Enabled != nil && !*cfg.Redis.Enabled {
 			return nil, errors.New("message_queue.driver=redis requires redis.enabled")
 		}
+		broker, err := newRedisClient(cfg.Redis.MQ)
+		if err != nil {
+			return nil, err
+		}
 		connectCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 		defer cancel()
-		broker, err := appredis.Open(connectCtx, cfg.Redis.MQ)
-		if err != nil {
-			return nil, fmt.Errorf("connect Redis MQ: %w", err)
+		if pingErr := broker.Ping(connectCtx).Err(); pingErr != nil {
+			return nil, errors.Join(fmt.Errorf("connect Redis MQ: %w", pingErr), broker.Close())
 		}
 		adapter, err := redisadapter.New(broker, redisadapter.Options{Prefix: cfg.MessageQueue.Prefix})
 		if err != nil {

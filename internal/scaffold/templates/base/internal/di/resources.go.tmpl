@@ -118,8 +118,8 @@ func provideStorage(cfg *config.Config, req requirements{{if .Has "redis"}}, cli
 	}
 	var parts local.MultipartStorage
 {{- if .Has "redis"}}
-	if cfg.Storage.Driver == "local" && cfg.Storage.Local.MultipartStorage == "redis" {
-		parts = multipartredis.New(clients.main, cfg.App.Name+":fs:multipart:")
+	if cfg.Storage.Driver == "local" && cfg.Storage.Local.MultipartStorage == "redis" && clients.main != nil {
+		parts = multipartredis.New(clients.main, "")
 	}
 {{- end}}
 	store, err := storage.Open(cfg, parts)

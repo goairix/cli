@@ -1,6 +1,8 @@
 package storage
 
 import (
+	"errors"
+
 	"github.com/goairix/fs/driver/local"
 
 	"{{.Module}}/internal/infrastructure/config"
@@ -9,8 +11,11 @@ import (
 // Init opens storage with file-backed multipart state when no external client is needed.
 func Init(c *config.Config) (*Storage, error) { return Open(c, nil) }
 
-// Open uses the supplied multipart store, or file-backed state when it is nil.
+// Open uses file-backed state unless the configuration selects a Redis multipart store.
 func Open(c *config.Config, localMultipartStorage local.MultipartStorage) (*Storage, error) {
+	if c.Storage.Driver == "local" && c.Storage.Local.MultipartStorage == "redis" && localMultipartStorage == nil {
+		return nil, errors.New("storage.local.multipart_storage requires Redis")
+	}
 	cfg := Config{
 		Driver:    c.Storage.Driver,
 		CdnDomain: c.Storage.CdnDomain,
