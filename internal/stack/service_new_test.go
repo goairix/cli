@@ -34,6 +34,61 @@ func createFixtureCandidate(_ context.Context, dir *os.Root, p scaffold.Project)
 	return dir.Mkdir(".git", 0700)
 }
 
+func TestStackServiceNewDefaultDirectory(t *testing.T) {
+	base := t.TempDir()
+	root := filepath.Join(base, "dao")
+	writeTestFile(t, filepath.Join(root, ManifestFile), "schemaVersion: 1\nname: dao\n")
+	writeTestFile(t, filepath.Join(root, ".git", "HEAD"), "ref: refs/heads/main\n")
+	// The old sibling path may already belong to an unrelated repository.
+	writeTestFile(t, filepath.Join(base, "passport", "notes"), "keep")
+	c := serviceCreator{generate: createFixtureCandidate}
+	run := func(dry bool) error {
+		return c.run(t.Context(), root, "passport", "example.com/passport", "", []string{"http"}, dry)
+	}
+	before := snapshotService(t, base)
+	if err := run(true); err != nil {
+		t.Fatal(err)
+	}
+	if !maps.Equal(before, snapshotService(t, base)) {
+		t.Fatal("preview changed files")
+	}
+	if err := run(false); err != nil {
+		t.Fatal(err)
+	}
+	m, err := Load(root)
+	if err != nil || m.Services["passport"].Path != "passport" {
+		t.Fatalf("registered services = %v, error = %v", m.Services, err)
+	}
+	if _, err := BuildPlan(root, m); err != nil {
+		t.Fatal(err)
+	}
+	writeTestFile(t, filepath.Join(root, "passport", "notes"), "user edit")
+	before = snapshotService(t, base)
+	if err := run(false); err == nil {
+		t.Fatal("re-created existing service")
+	}
+	if err := AddService(t.Context(), root, "passport", "", false); err != nil {
+		t.Fatal(err)
+	}
+	if !maps.Equal(before, snapshotService(t, base)) {
+		t.Fatal("repeated command changed existing files")
+	}
+}
+
+func TestStackServiceNewProtectsStackDirectories(t *testing.T) {
+	root := t.TempDir()
+	writeTestFile(t, filepath.Join(root, ManifestFile), "schemaVersion: 1\nname: dao\n")
+	writeTestFile(t, filepath.Join(root, "existing", "go.mod"), "module example.com/existing\n")
+	for _, dir := range []string{".goairix", ".git", "local"} {
+		writeTestFile(t, filepath.Join(root, dir, "notes"), "keep")
+	}
+	for _, target := range []string{".", "..", ".goairix/service", ".git/service", "local/service", "existing/service", "goairix.stack.lock"} {
+		if err := NewService(t.Context(), root, "passport", "example.com/passport", target, []string{"http"}, true); err == nil {
+			t.Errorf("accepted %q", target)
+		}
+	}
+}
+
 func TestStackServiceNewRecovery(t *testing.T) {
 	fresh := func(t *testing.T) (string, string) {
 		base := t.TempDir()

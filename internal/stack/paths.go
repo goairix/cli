@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/goairix/cli/internal/locale"
 )
@@ -36,8 +37,9 @@ func resolveAncestor(path string) (string, error) {
 	return filepath.Join(resolved, filepath.Base(path)), nil
 }
 
-func rejectProjectAncestors(dir string) error {
-	for {
+// A service can live in its owning stack even when the stack has its own Git repository.
+func rejectProjectAncestors(dir, stopAt string) error {
+	for dir != stopAt {
 		for _, name := range []string{".git", "go.mod", ".goairix.yaml", "goairix.stack.yaml"} {
 			path := filepath.Join(dir, name)
 			if _, err := os.Lstat(path); err == nil {
@@ -52,6 +54,7 @@ func rejectProjectAncestors(dir string) error {
 		}
 		dir = parent
 	}
+	return nil
 }
 
 // CheckNewDirectory rejects occupied targets and writes inside other projects.
@@ -60,12 +63,42 @@ func CheckNewDirectory(path string) error {
 	if err != nil {
 		return err
 	}
+	if err := requireAbsent(path); err != nil {
+		return err
+	}
+	return rejectProjectAncestors(filepath.Dir(real), "")
+}
+
+func requireAbsent(path string) error {
 	if _, err := os.Lstat(path); err == nil {
 		return locale.Errorf("target already exists: %s", "目标已存在：%s", path)
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	return rejectProjectAncestors(filepath.Dir(real))
+	return nil
+}
+
+// serviceRelativePath keeps stack metadata out of service build contexts.
+// Both paths must be canonical so that a symlink cannot hide an overlap.
+func serviceRelativePath(root, target string) (string, error) {
+	rel, err := filepath.Rel(root, target)
+	if err != nil {
+		return "", err
+	}
+	if containsPath(target, root) {
+		return "", locale.Errorf("service path overlaps stack: %s", "服务路径与 stack 根目录重叠：%s", target)
+	}
+	if filepath.IsLocal(rel) {
+		first, _, _ := strings.Cut(filepath.ToSlash(rel), "/")
+		switch strings.ToLower(first) {
+		case ".git", ".gitignore", ".goairix", ".goairix.yaml", "go.mod", ManifestFile, "goairix.stack.lock", "local":
+			return "", locale.Errorf("reserved stack path: %s", "stack 保留路径：%s", target)
+		}
+		if err := rejectProjectAncestors(filepath.Dir(target), root); err != nil {
+			return "", err
+		}
+	}
+	return filepath.ToSlash(rel), nil
 }
 
 func checkStackDirectory(path string) (string, error) {
@@ -84,15 +117,14 @@ func checkStackDirectory(path string) (string, error) {
 			return "", err
 		}
 	}
-	return root, rejectProjectAncestors(filepath.Dir(root))
+	return root, rejectProjectAncestors(filepath.Dir(root), "")
+}
+
+func containsPath(parent, path string) bool {
+	rel, err := filepath.Rel(parent, path)
+	return err == nil && filepath.IsLocal(rel)
 }
 
 func overlaps(a, b string) bool {
-	for _, p := range [][2]string{{a, b}, {b, a}} {
-		rel, err := filepath.Rel(p[0], p[1])
-		if err == nil && filepath.IsLocal(rel) {
-			return true
-		}
-	}
-	return false
+	return containsPath(a, b) || containsPath(b, a)
 }

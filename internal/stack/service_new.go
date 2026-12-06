@@ -156,7 +156,7 @@ func (c serviceCreator) run(ctx context.Context, rootArg, name, module, dir stri
 		return locale.Errorf("invalid stack service alias %s", "stack 服务别名 %s 无效", name)
 	}
 	if dir == "" {
-		dir = filepath.Join("..", name)
+		dir = name
 	}
 	dest := servicePath(root, dir)
 	target, err := canonicalPath(dest)
@@ -221,7 +221,7 @@ func (t *creation) checkPaths() error {
 	if real != t.target {
 		return fmt.Errorf("target path changed: %s", t.dest)
 	}
-	return rejectProjectAncestors(filepath.Dir(real))
+	return rejectProjectAncestors(filepath.Dir(real), t.root)
 }
 
 // execute reloads the manifest and journal under the write lock, retaining the operator's selection.
@@ -259,7 +259,7 @@ func (t *creation) execute(preview bool) error {
 	hash := sha256.Sum256(t.original)
 	digest := hex.EncodeToString(hash[:])
 	if t.journal == nil {
-		if err := CheckNewDirectory(t.dest); err != nil {
+		if err := requireAbsent(t.dest); err != nil {
 			return err
 		}
 		if t.registered {
@@ -307,7 +307,7 @@ func (t *creation) execute(preview bool) error {
 		if t.registered || t.op.Stage == "registered" {
 			return fmt.Errorf("registered target disappeared: %s", t.target)
 		}
-		if err := CheckNewDirectory(t.dest); err != nil {
+		if err := requireAbsent(t.dest); err != nil {
 			return err
 		}
 		if err := t.prepareAndPublish(preview); err != nil || preview {

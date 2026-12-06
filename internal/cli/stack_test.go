@@ -48,7 +48,10 @@ func TestStackServiceInteractiveDryRun(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = os.Stat(filepath.Join(root, "greeting")); !os.IsNotExist(err) {
+	if !strings.Contains(out.String(), filepath.Join(dir, "greeting")) {
+		t.Fatalf("preview omitted the stack-local destination: %s", out.String())
+	}
+	if _, err = os.Stat(filepath.Join(dir, "greeting")); !os.IsNotExist(err) {
 		t.Fatal("dry run wrote service")
 	}
 	out.Reset()

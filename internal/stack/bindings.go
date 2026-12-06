@@ -306,8 +306,8 @@ func resolveService(root, alias string, b Service, m Manifest) (ServicePlan, err
 	if err != nil {
 		return s, err
 	}
-	if overlaps(stackPath, path) {
-		return s, errors.New("service path overlaps stack")
+	if _, err := serviceRelativePath(stackPath, path); err != nil {
+		return s, err
 	}
 	s.Path = path
 	dir, err := os.OpenRoot(path)

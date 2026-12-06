@@ -58,17 +58,14 @@ func readManifestSnapshot(r *os.Root, root string) (Manifest, []byte, error) {
 }
 
 func checkRegistration(root, target, alias, module string, m Manifest) (Service, bool, error) {
-	if overlaps(root, target) {
-		return Service{}, false, fmt.Errorf("stack and service directories overlap: %s, %s", root, target)
-	}
 	if err := (scaffold.Project{Name: alias, Module: module}).Validate(); err != nil {
 		return Service{}, false, err
 	}
-	relative, err := filepath.Rel(root, target)
+	relative, err := serviceRelativePath(root, target)
 	if err != nil {
 		return Service{}, false, err
 	}
-	entry := Service{Path: filepath.ToSlash(relative)}
+	entry := Service{Path: relative}
 	same := false
 	var aliases []string
 	for name := range m.Services {
@@ -209,7 +206,7 @@ func AttachService(ctx context.Context, root, path, alias string, choose Binding
 	if err != nil {
 		return err
 	}
-	if err := rejectProjectAncestors(filepath.Dir(target)); err != nil {
+	if err := rejectProjectAncestors(filepath.Dir(target), root); err != nil {
 		return err
 	}
 	source, err := os.OpenRoot(target)
@@ -273,7 +270,7 @@ func AttachService(ctx context.Context, root, path, alias string, choose Binding
 		if err := checkOpenPath(source, sourceArg); err != nil {
 			return err
 		}
-		if err := rejectProjectAncestors(filepath.Dir(target)); err != nil {
+		if err := rejectProjectAncestors(filepath.Dir(target), root); err != nil {
 			return err
 		}
 		if !write || same {
