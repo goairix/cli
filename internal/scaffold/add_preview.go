@@ -15,7 +15,7 @@ import (
 
 // Infer code generator outputs from the projected working tree. They become writes
 // only after validation shows a content change.
-func (c ChangeSet) regeneratedPaths(dir *os.Root) ([]string, error) {
+func (c ChangeSet) regeneratedPaths(dir *os.Root) ([]string, []string, error) {
 	paths := map[string]bool{}
 	for k, v := range c.inputs {
 		if v.Mode.IsRegular() {
@@ -47,10 +47,11 @@ func GeneratedPaths(files map[string]File) ([]string, error) {
 	for name := range files {
 		paths[name] = true
 	}
-	return generatedPaths(paths, paths["api/go.mod"], func(name string) ([]byte, error) { return files[name].Data, nil }, func(name string) bool { return paths[name] })
+	outputs, _, err := generatedPaths(paths, paths["api/go.mod"], func(name string) ([]byte, error) { return files[name].Data, nil }, func(name string) bool { return paths[name] })
+	return outputs, err
 }
 
-func generatedPaths(paths map[string]bool, apiModule bool, contents func(string) ([]byte, error), alreadyListed func(string) bool) ([]string, error) {
+func generatedPaths(paths map[string]bool, apiModule bool, contents func(string) ([]byte, error), alreadyListed func(string) bool) ([]string, []string, error) {
 	outputs := map[string]bool{"go.sum": true}
 	if apiModule {
 		outputs["api/go.mod"] = true
@@ -58,9 +59,10 @@ func generatedPaths(paths map[string]bool, apiModule bool, contents func(string)
 	}
 	gen, err := contents("api/buf.gen.yaml")
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	var buf struct {
+		Clean   bool
 		Plugins []struct {
 			Local, Out string
 			Opt        yaml.Node
@@ -72,7 +74,7 @@ func generatedPaths(paths map[string]bool, apiModule bool, contents func(string)
 	}
 	cfg, err := contents("api/buf.yaml")
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	var workspace struct{ Modules []struct{ Path string } }
 	if err := yaml.Unmarshal(cfg, &workspace); err != nil {
@@ -82,7 +84,7 @@ func generatedPaths(paths map[string]bool, apiModule bool, contents func(string)
 		if path.Dir(name) == "internal/di" && strings.HasSuffix(name, ".go") && !strings.HasSuffix(name, "_test.go") {
 			body, err := contents(name)
 			if err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 			if bytes.Contains(body, []byte("wire.Build(")) {
 				outputs["internal/di/wire_gen.go"] = true
@@ -130,7 +132,7 @@ func generatedPaths(paths map[string]bool, apiModule bool, contents func(string)
 			case "protoc-gen-go-grpc":
 				body, err := contents(name)
 				if err != nil {
-					return nil, err
+					return nil, nil, err
 				}
 				var tokens scanner.Scanner
 				tokens.Init(bytes.NewReader(body))
@@ -144,6 +146,28 @@ func generatedPaths(paths map[string]bool, apiModule bool, contents func(string)
 			}
 		}
 	}
+	var removed []string
+	if buf.Clean {
+		for name := range paths {
+			if outputs[name] || alreadyListed(name) || !strings.HasSuffix(name, ".pb.go") {
+				continue
+			}
+			for _, plugin := range buf.Plugins {
+				if !fs.ValidPath(plugin.Out) || !strings.HasPrefix(name, path.Join("api", plugin.Out)+"/") {
+					continue
+				}
+				body, err := contents(name)
+				if err != nil {
+					return nil, nil, err
+				}
+				if generatedGoFile(name, body) {
+					removed = append(removed, name)
+				}
+				break
+			}
+		}
+		slices.Sort(removed)
+	}
 	maps.DeleteFunc(outputs, func(name string, _ bool) bool { return alreadyListed(name) })
-	return slices.Sorted(maps.Keys(outputs)), nil
+	return slices.Sorted(maps.Keys(outputs)), removed, nil
 }

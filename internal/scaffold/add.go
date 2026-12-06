@@ -41,7 +41,7 @@ type replacement struct {
 // ChangeSet describes an add operation against one snapshot of the project.
 type ChangeSet struct {
 	Requested, Added, Notes, ConfigKeys []string
-	Regenerated                         []string
+	Regenerated, PossiblyRemoved        []string
 	root                                string
 	modulePaths                         []string
 	apiModule                           bool
@@ -342,7 +342,7 @@ func PlanAdd(ctx context.Context, root string, requested []string) (ChangeSet, e
 	if err != nil {
 		return c, err
 	}
-	c.Regenerated, err = c.regeneratedPaths(dir)
+	c.Regenerated, c.PossiblyRemoved, err = c.regeneratedPaths(dir)
 	return c, err
 }
 
