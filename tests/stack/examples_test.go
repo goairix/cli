@@ -113,8 +113,6 @@ func TestStackExamples(t *testing.T) {
 		return f.run("git", "-C", path, "status", "--porcelain=v1", "--untracked-files=all")
 	}
 	oldOrder, oldUser := status(order), status(user)
-	cli("service", "add", order, "--as", "order")
-	cli("service", "add", user, "--as", "user")
 	local := filepath.Join(f.root, "local")
 	if err := os.MkdirAll(local, 0700); err != nil {
 		t.Fatal(err)
@@ -137,15 +135,21 @@ func TestStackExamples(t *testing.T) {
 		m.ConfigCenter = &stack.ConfigCenter{Backend: "shared", KeyPrefix: "/config", Auth: etcd.Roles["config"], PublishAuth: etcd.Roles["publisher"]}
 		m.Registry = &stack.Registry{HTTP: &stack.RegistryBinding{Backend: "shared", Prefix: "/examples/http", Auth: etcd.Roles["httpwrite"], ReadAuth: etcd.Roles["httpread"]}, GRPC: &stack.RegistryBinding{Backend: "shared", Prefix: "/examples/grpc", Auth: etcd.Roles["grpcwrite"], ReadAuth: etcd.Roles["grpcread"]}}
 		m.Gateway = &stack.Gateway{Mode: "managed", Listen: addr, RoutesFrom: stack.RoutesFrom{Type: "file"}, Discovery: "registry"}
+	})
+	cli("service", "add", order, "--as", "order")
+	cli("service", "add", user, "--as", "user")
+	f.edit(func(m *stack.Manifest) {
 		o := m.Services["order"]
 		o.ConfigFile = "configs/stack-fixture.yaml"
-		o.ConfigKey = "/config/order"
 		o.EnvFile = "local/services.env"
-		o.HTTP = &stack.HTTPBinding{Route: &stack.Route{Prefix: "/api/order", StripPrefix: true}}
 		o.GRPCClients = map[string]stack.GRPCTarget{"user": {Mode: "discovery", ServiceName: "example-user.HelloService"}}
 		m.Services["order"] = o
 		u := m.Services["user"]
-		u.GRPC = &stack.GRPCBinding{Register: true}
+		// This fixture grants the config reader only /config/order. User uses its local config.
+		if u.ConfigKey != "/config/user" {
+			t.Fatalf("unexpected default config key for user: %q", u.ConfigKey)
+		}
+		u.ConfigKey = ""
 		u.EnvFile = o.EnvFile
 		m.Services["user"] = u
 	})
