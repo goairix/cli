@@ -228,6 +228,23 @@ goairix stack status
 
 服务的 `envFile` 在容器启动时加载。如果文件位于某个服务的源码目录，CLI 会按文件路径将它排除在该服务的 Docker 构建上下文之外，即使引用它的是另一个服务。
 
+### 打开托管 etcd 的管理页面
+
+每个 `mode: managed` 的 etcd 后端自带一个 [etcd-manager v0.1.0](https://github.com/goairix/etcd-manager/tree/v0.1.0) 管理页面。配置中心与注册发现共用同一后端时，从同一个页面查看。分别绑定不同后端时，每个页面只连接对应集群。已有托管集群执行 `goairix stack up` 即可接入管理端。外部 etcd 继续使用其原有的管理入口。
+
+```sh
+goairix stack status
+# 打开 etcd-manager <后端名> 所显示的 http://127.0.0.1:<端口>
+# 以 shared 后端为例，使用 admin 登录，初始密码从本机读取
+cat .goairix/manager-shared/admin-password
+```
+
+首次启动时 CLI 从锁定提交构建上游前后端镜像，并在隔离容器中设置随机管理员密码。只有 Web 页面发布到本机回环地址。重新创建容器后端口可能改变，可用 `stack status` 查询。
+
+管理端按本后端实际绑定的 `configCenter.keyPrefix`、`registry.http.prefix` 和 `registry.grpc.prefix` 创建环境。例如前缀分别为 `/dao/dev/config/`、`/dao/dev/gw-services/` 和 `/dao/dev/grpc-services/` 时，公共根为 `/dao/dev/`。网关路由配置另由 `gateway.routesFrom` 指定。只有集群而没有这些绑定时，直接使用集群状态和 KV 页面。相对路径和绝对路径无法共用一个根时，CLI 分别创建环境。v0.1.0 的 HTTP 服务页面无法表示 `gw-services/` 这样的单段相对前缀，此类键可在 KV 页面查看。
+
+环境只在首次创建。之后可在页面修改前缀、环境名称和账号密码。`down` 后再 `up` 会复用管理端的 SQLite 数据库和 JWT 密钥。备份时同时保留 etcd 数据卷和整个 `.goairix/manager-<后端名>/` 私有目录，后者包含账号、审计记录和密钥。
+
 ### 按需构建和重载一个服务
 
 在已运行的 stack 中开发时，可以先让开发者或 AI Agent 连续修改多个文件。保存文件不会触发部署。一批改动完成后，从 `goairix.stack.yaml` 所在目录运行一次命令，例如更新已登记为 `catalog` 的服务：
