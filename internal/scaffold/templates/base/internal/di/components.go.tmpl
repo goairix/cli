@@ -33,8 +33,11 @@ type requirements struct {
 func resolveComponents(cfg *config.Config{{if .Has "grpc-client"}}, targets []string{{end}}) (requirements, error) {
 	var req requirements
 {{- if or (.Has "database") (.Has "redis") (.Has "storage")}}
-	// Old configurations omit resource switches and enable the Hello backends with a business listener.
-	inbound := {{if .Has "http"}}cfg.Server.HTTP.Enabled{{else}}false{{end}}{{if .Has "grpc-server"}} || cfg.Server.GRPC.Enabled{{end}}{{if .Has "websocket"}} || cfg.Server.WebSocket.Enabled{{end}}
+	// 旧配置省略资源开关时，只有 HTTP 或 gRPC 入口会默认启用文件存储。
+	fileListener := {{if .Has "http"}}cfg.Server.HTTP.Enabled{{else if .Has "grpc-server"}}cfg.Server.GRPC.Enabled{{else}}false{{end}}{{if and (.Has "http") (.Has "grpc-server")}} || cfg.Server.GRPC.Enabled{{end}}
+{{- if or (.Has "database") (.Has "redis")}}
+	inbound := fileListener{{if .Has "websocket"}} || cfg.Server.WebSocket.Enabled{{end}}
+{{- end}}
 	enabled := func(setting *bool, fallback bool) bool {
 		if setting != nil {
 			return *setting
@@ -52,7 +55,7 @@ func resolveComponents(cfg *config.Config{{if .Has "grpc-client"}}, targets []st
 	}
 {{- end}}
 {{- if .Has "storage"}}
-	req.storage = enabled(cfg.Storage.Enabled, inbound)
+	req.storage = enabled(cfg.Storage.Enabled, fileListener)
 	if req.storage && cfg.Storage.Driver == "local" {
 		switch cfg.Storage.Local.MultipartStorage {
 		case "", "file":

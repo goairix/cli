@@ -52,6 +52,27 @@ func TestStandaloneComponentSwitches(t *testing.T) {
 {{- end}}
 }
 
+{{- if and (.Has "websocket") (.Has "storage")}}
+
+func TestWebSocketAloneDoesNotAcquireStorage(t *testing.T) {
+	cfg := &config.Config{}
+	cfg.Server.WebSocket.Enabled = true
+	cfg.Storage.Driver = "local"
+	cfg.Storage.Local.MultipartStorage = "redis"
+{{- if .Has "redis"}}
+	cfg.Redis.Enabled = new(false)
+{{- end}}
+	req, err := resolveComponents(cfg{{if .Has "grpc-client"}}, nil{{end}})
+	if err != nil || req.storage {
+		t.Fatalf("WebSocket alone requested storage: %v, err: %v", req.storage, err)
+	}
+	cfg.Storage.Enabled = new(true)
+	if _, err := resolveComponents(cfg{{if .Has "grpc-client"}}, nil{{end}}); err == nil {
+		t.Fatal("explicit Redis-backed multipart storage must validate its Redis dependency")
+	}
+}
+{{- end}}
+
 {{- if .Has "redis"}}
 
 func TestMemoryGreetingCacheRequiresNoCacheConnection(t *testing.T) {
