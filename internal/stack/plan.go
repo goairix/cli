@@ -7,8 +7,10 @@ import (
 
 // Plan keeps the offline view and runtime rendering on the same inputs.
 type Plan struct {
-	Manifest Manifest
-	Services []ServicePlan
+	Manifest        Manifest
+	Services        []ServicePlan
+	composeServices []string
+	lockPresent     bool
 }
 
 type ServicePlan struct {
@@ -35,10 +37,25 @@ func BuildPlan(root string, m Manifest) (Plan, error) {
 	if err := ValidateManifestKeyUses(m); err != nil {
 		return plan, err
 	}
+	var err error
+	plan.lockPresent, err = checkPlanLock(root)
+	if err != nil {
+		return plan, err
+	}
+	plan.composeServices, err = planComposeServices(m)
+	if err != nil {
+		return plan, err
+	}
+	if err := checkPlanPorts(m); err != nil {
+		return plan, err
+	}
 	for _, alias := range keys(m.Services) {
 		svc, err := resolveService(root, alias, m.Services[alias], m)
 		if err != nil {
 			return plan, fmt.Errorf("services.%s: %w", alias, err)
+		}
+		if err := checkPlanBuild(svc); err != nil {
+			return plan, fmt.Errorf("services.%s build: %w", alias, err)
 		}
 		for _, existing := range plan.Services {
 			if overlaps(existing.Path, svc.Path) || existing.Module == svc.Module || existing.Name == svc.Name {
@@ -56,6 +73,14 @@ func BuildPlan(root string, m Manifest) (Plan, error) {
 func (p Plan) String() string {
 	var out strings.Builder
 	fmt.Fprintf(&out, "Stack: %s\n", p.Manifest.Name)
+	if p.lockPresent {
+		fmt.Fprintln(&out, "Images: reuse goairix.stack.lock; platform and availability require online verification")
+	} else {
+		fmt.Fprintln(&out, "Images: resolve and write goairix.stack.lock during up")
+	}
+	if len(p.composeServices) > 0 {
+		fmt.Fprintf(&out, "Compose services: %s\n", strings.Join(p.composeServices, ", "))
+	}
 	for _, name := range keys(p.Manifest.Backends) {
 		b := p.Manifest.Backends[name]
 		fmt.Fprintf(&out, "Backend %s: %s %s", name, b.Mode, b.Driver)
@@ -68,6 +93,15 @@ func (p Plan) String() string {
 	}
 	if g := p.Manifest.Gateway; g != nil {
 		fmt.Fprintf(&out, "Gateway: %s, routes=%s, discovery=%s\n", g.Mode, g.RoutesFrom.Type, g.Discovery)
+		if g.Listen != "" {
+			fmt.Fprintf(&out, "  listen %s\n", g.Listen)
+		}
+		if g.Mode == "external" {
+			fmt.Fprintf(&out, "  entry %s\n", g.BaseURL)
+		}
+		if g.RoutesFrom.Type == "etcd" {
+			fmt.Fprintf(&out, "  route document %s on %s\n", g.RoutesFrom.Key, g.RoutesFrom.Backend)
+		}
 	}
 	if c := p.Manifest.ConfigCenter; c != nil {
 		fmt.Fprintf(&out, "Configuration: backend=%s, publish prefix=%s\n", c.Backend, c.KeyPrefix)

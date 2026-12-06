@@ -48,7 +48,7 @@ func TestStackBindingRoles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, k := range []string{"go.mod", ".goairix.yaml"} {
+	for _, k := range []string{"go.mod", "api/go.mod", ".goairix.yaml"} {
 		writeTestFile(t, filepath.Join(path, k), string(files[k].Data))
 	}
 	writeTestFile(t, filepath.Join(path, "configs", "config.yaml"), "app: {name: actual-order}\nhello: {max_name_runes: 3}\nserver: {http: {enabled: true, port: 8000}, grpc: {enabled: true, port: 9000}}\ngrpc_client: {targets: {user: {mode: fixed, address: old:9000}}}\n")
