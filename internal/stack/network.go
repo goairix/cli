@@ -112,7 +112,14 @@ func verifyPublisherDecoder(service string) error {
 	if err != nil {
 		return err
 	}
-	for _, file := range []string{"app.go", "gateway.go", "server.go", "loader.go"} {
+	fields := []string{"app.go", "gateway.go", "server.go", "loader.go"}
+	if project.Has("registry") {
+		fields = append(fields, "etcd.go")
+	}
+	if project.Has("grpc-client") {
+		fields = append(fields, "grpc_client.go")
+	}
+	for _, file := range fields {
 		path := "internal/infrastructure/config/" + file
 		got, err := regularFile(root, path)
 		if err != nil {
@@ -144,11 +151,13 @@ func pinStackAddress(ctx context.Context, p Plan, s *ServicePlan, network, ns st
 		return "", err
 	}
 	s.Environment["SERVER_HTTP_HOST"] = ips[edge]
+	s.Environment["SERVER_SERVER_HTTP_HOST"] = ips[edge]
 	if s.GRPCEnabled {
 		if err = put(doc, "server.grpc.host", ips[network]); err != nil {
 			return "", err
 		}
 		s.Environment["SERVER_GRPC_HOST"] = ips[network]
+		s.Environment["SERVER_SERVER_GRPC_HOST"] = ips[network]
 	}
 	s.Config, err = yaml.Marshal(doc)
 	if err != nil {

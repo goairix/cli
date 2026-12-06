@@ -359,6 +359,33 @@ func previewBindings(root string, p scaffold.Project, b Service, m Manifest) err
 	return prepareBindings(root, p, files[file].Data, &s, m)
 }
 
+// Viper Sub retains the parent path. Generated services also set that section as their
+// environment prefix, so AutomaticEnv checks e.g. SERVER_SERVER_HTTP_HOST before BindEnv.
+func pinSectionEnvironment(env map[string]string) {
+	for _, key := range keys(env) {
+		var auto string
+		switch {
+		case key == "APP_NAME":
+			auto = "APP_" + key
+		case strings.HasPrefix(key, "SERVER_"):
+			auto = "SERVER_" + key
+		case strings.HasPrefix(key, "GATEWAY_"):
+			auto = "GATEWAY_" + key
+		case strings.HasPrefix(key, "GRPC_CLIENT_"):
+			auto = "GRPC_CLIENT_" + key
+		case strings.HasPrefix(key, "GRPC_ETCD_"):
+			field := strings.TrimPrefix(key, "GRPC_ETCD_")
+			if field == "PREFIX" {
+				field = "KEY_PREFIX"
+			}
+			auto = "ETCD_ETCD_GRPC_" + field
+		}
+		if auto != "" {
+			env[auto] = env[key]
+		}
+	}
+}
+
 func prepareBindings(root string, p scaffold.Project, data []byte, s *ServicePlan, m Manifest) error {
 	b := s.Binding
 	doc, err := decodeDocument(data)
@@ -381,6 +408,7 @@ func prepareBindings(root string, p scaffold.Project, data []byte, s *ServicePla
 	if err = s.resolveBindings(root, m, p, doc); err != nil {
 		return err
 	}
+	pinSectionEnvironment(s.Environment)
 	if b.EnvFile != "" {
 		dir, err := os.OpenRoot(root)
 		if err != nil {

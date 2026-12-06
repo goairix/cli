@@ -80,3 +80,13 @@ func TestStackBindingRoles(t *testing.T) {
 		t.Fatalf("expected redacted environment conflict: %v", err)
 	}
 }
+
+func TestPinViperSubsectionEnvironment(t *testing.T) {
+	env := map[string]string{"SERVER_HTTP_HOST": "10.1.0.1", "SERVER_GRPC_HOST": "10.2.0.1", "GRPC_CLIENT_TARGETS_USER_ADDRESS": "user:9000", "GRPC_ETCD_PREFIX": "/dev/grpc", "GATEWAY_ETCD_PASSWORD": "${MY_PASSWORD:?}", "APP_NAME": "orders"}
+	pinSectionEnvironment(env)
+	for name, value := range map[string]string{"SERVER_SERVER_HTTP_HOST": "10.1.0.1", "SERVER_SERVER_GRPC_HOST": "10.2.0.1", "GRPC_CLIENT_GRPC_CLIENT_TARGETS_USER_ADDRESS": "user:9000", "ETCD_ETCD_GRPC_KEY_PREFIX": "/dev/grpc", "GATEWAY_GATEWAY_ETCD_PASSWORD": "${MY_PASSWORD:?}", "APP_APP_NAME": "orders"} {
+		if env[name] != value {
+			t.Errorf("%s not pinned", name)
+		}
+	}
+}

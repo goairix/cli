@@ -202,7 +202,7 @@ configCenter:
 `up` 逐个核对端点和用途。托管后端按需初始化配置，已有集群由维护者管理。显式 `config publish` 只允许发布该服务绑定的业务 key，预览后的并发修改会导致发布失败。
 
 - **已有静态网关**。设置 `gateway.mode: external`、`baseURL`、`routesFrom` 和 `discovery: static`。为服务声明 `http.publish`，使用网关可达的宿主地址。启动后查看 `.goairix/gateway-routes.yaml`，由网关维护者部署路由和上游配置。
-- **已有动态网关**。设置 `discovery: registry`，在 `network.external` 填网关所在的 Docker 网络，`registry.http` 指向它已经订阅的 etcd 和前缀。为真实的 `app.name` 指定池策略，例如 `gateway.pools: {example-order: dedicated}`。专用池有其他实例时终止注册；显式选 `join` 允许加入共享池。加入前会核对已有路由的目标和前缀剥离设置。文件路由将维护方当前配置放在 stack 目录，并在 `routesFrom.file` 填写相对路径。etcd 路由直接读取声明的 key。业务进程启动前从网关网络验证其实际注册地址。网关的路由文档仍由维护者发布。
+- **已有动态网关**。设置 `discovery: registry`，在 `network.external` 填网关所在的 Docker 网络，`registry.http` 指向它已经订阅的 etcd 和前缀。为真实的 `app.name` 指定池策略，例如 `gateway.pools: {example-order: dedicated}`。专用池有其他实例时终止注册；显式选 `join` 允许加入共享池。加入前会核对已有路由的目标和前缀剥离设置。文件路由将维护方当前配置放在 stack 目录，并在 `routesFrom.file` 填写相对路径。etcd 路由直接读取声明的 key。业务进程启动前从网关网络验证其实际注册地址。同时使用远程配置时，CLI 会核对项目中的启动配置解码器，确保远端修改无法把监听或注册移到其他地址。自定义解码器未通过核对时，可按上面的静态上游方案接入。网关的路由文档仍由维护者发布。
 - **验证转发**。在服务的 `http` 下可声明 `probe: {path: /api/order/version, contains: "order-service"}`。使用已有、只读且能识别上游的接口。`status` 核对 HTTP 状态和响应内容。受保护接口可用 `bearerEnv` 引用 HTTPS 探测凭据。
 - **服务直连**。普通 HTTP 服务只需 `http.publish`。gRPC 服务端通过 `grpc.register` 决定是否发布实例。调用方可声明 `grpcClients.user: {mode: fixed, address: "user:9090"}` 指向已有业务目标，或使用上例的发现名。
 
