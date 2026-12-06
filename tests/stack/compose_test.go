@@ -138,8 +138,9 @@ func freeAddr(t *testing.T) string {
 func TestStackHTTP(t *testing.T) {
 	f := newRuntimeFixture(t)
 	addr := freeAddr(t)
-	target := filepath.Join(f.base, "business with spaces")
-	f.run(f.cli, "stack", "service", "new", "hello", "--go-module", "example.com/test/hello", "--components", "http", "--dir", target)
+	target := filepath.Join(f.root, "business with spaces")
+	upstream := filepath.Join(f.base, "upstream")
+	f.run(f.cli, "stack", "service", "new", "hello", "--go-module", "example.com/test/hello", "--components", "http", "--dir", target, "--repo", upstream, "--branch", "dev")
 	configFile := filepath.Join(target, "configs", "config.yaml")
 	original, err := os.ReadFile(configFile)
 	if err != nil {
@@ -157,8 +158,20 @@ func TestStackHTTP(t *testing.T) {
 		s.HTTP = &stack.HTTPBinding{Publish: addr}
 		m.Services["hello"] = s
 	})
+	f.run("git", "-C", target, "switch", "-c", "dev")
+	f.run("git", "-C", target, "add", ".")
+	f.run("git", "-C", target, "-c", "core.hooksPath=/dev/null", "-c", "user.name=Test", "-c", "user.email=test@local", "commit", "-qm", "dev fixture")
 	before := f.run("git", "-C", target, "status", "--porcelain=v1")
+	if err := os.Rename(target, upstream); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.run(f.cli, "stack", "plan"); !strings.Contains(got, "clone branch dev") {
+		t.Fatal(got)
+	}
 	f.run(f.cli, "stack", "up")
+	if got := f.run("git", "-C", target, "branch", "--show-current"); got != "dev" {
+		t.Fatal(got)
+	}
 	c := http.Client{Timeout: 5 * time.Second}
 	resp, err := c.Get("http://" + addr + "/hello?name=Goairix")
 	if err != nil {

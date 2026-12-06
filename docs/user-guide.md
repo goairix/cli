@@ -22,8 +22,8 @@ goairix help
 | 服务根目录 | `goairix add <component...> [--dry-run]` | 追加一个或多个组件 |
 | 服务根目录 | `goairix module add <name> [--dry-run]` | 创建一个业务模块 |
 | stack 的父目录 | `goairix stack init <name>` | 创建部署清单 |
-| stack 根目录 | `goairix stack service add <path> [--as <alias>] [--dry-run]` | 登记已有服务 |
-| stack 根目录 | `goairix stack service new <name> --go-module <path> --components <list> [--dir <path>] [--dry-run]` | 生成服务并登记 |
+| stack 根目录 | `goairix stack service add <path> [--as <alias>] [--dry-run]` | 登记已有服务，可用 `--repo` 与 `--branch` 记录源码来源 |
+| stack 根目录 | `goairix stack service new <name> --go-module <path> --components <list> [--dir <path>] [--dry-run]` | 生成服务并登记，可用 `--repo` 与 `--branch` 记录源码来源 |
 | stack 根目录 | `goairix stack plan` | 离线检查清单并查看部署计划 |
 | stack 根目录 | `goairix stack up [--bootstrap]`、`goairix stack status`、`goairix stack down` | 启动、检查和停止部署 |
 | stack 根目录 | `goairix stack config publish <alias> --file <yaml>` | 将业务配置发布到服务绑定的 key |
@@ -176,6 +176,22 @@ goairix stack plan
 - 已登记的 `../greeter` 等路径仍按清单解析。创建中断后，用相同的目标目录重试。如果中断的是 v0.4.1 或更早版本在上级目录创建的服务，重试时显式传入原路径，例如 `--dir ../catalog`。
 - 本例中两个服务的 HTTP 路由分别为 `/api/greeter` 和 `/api/catalog`，默认转发时剥离前缀。只有 `catalog` 选择了 `config-center` 和 gRPC 注册所需组件，因此它会绑定 `/shop/config/catalog`，并向 `/shop/grpc` 前缀注册实例。
 - 已登记服务再次 `add` 会沿用保存的绑定。修改其配置 key、对外端口或路由前缀时，编辑 stack 清单中的 `services.<别名>`，再运行 `goairix stack plan`。
+
+### 从独立仓库克隆缺失的开发服务
+
+团队可以只检出部署仓库，在 stack 根目录执行 `goairix stack up`。为需要自动克隆的服务同时填写仓库地址和分支。例如，在 `dao/goairix.stack.yaml` 中这样登记 `passport`，首次启动时会将远端 `dev` 分支检出到 `dao/passport/`。
+
+```yaml
+services:
+  passport:
+    path: passport
+    repo: git@github.com:your-team/passport.git
+    branch: dev
+```
+
+也可以在登记或新建时传入 `--repo <地址> --branch <分支>`。已有登记可以直接编辑清单。新服务需先将代码推送到指定仓库的分支，其他开发者才能克隆。私有仓库使用本机 Git 的 SSH 或 HTTPS 身份凭据。
+
+`stack plan` 离线列出待克隆的服务。`stack up` 处理缺失的目录，检查检出的源码和绑定后再部署。已有目录沿用本地分支和未提交的修改，更新代码由开发者在服务仓库执行。自动克隆写入 stack 内的相对路径，并在 stack 仓库中忽略服务目录。已有的外部项目可以继续按原路径接入。服务的源码分支记录在清单中，镜像锁文件仍管理镜像和构建输入。
 
 ### 启动、发布配置和重启
 

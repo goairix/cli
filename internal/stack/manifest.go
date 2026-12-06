@@ -97,6 +97,8 @@ type RoutesFrom struct {
 // Service binds a checked-out project to the selected deployment resources.
 type Service struct {
 	Path        string                `yaml:"path"`
+	Repo        string                `yaml:"repo,omitempty"`
+	Branch      string                `yaml:"branch,omitempty"`
 	ConfigFile  string                `yaml:"configFile,omitempty"`
 	EnvFile     string                `yaml:"envFile,omitempty"`
 	ConfigKey   string                `yaml:"configKey,omitempty"`
@@ -296,6 +298,9 @@ func (m Manifest) Validate() error {
 		s := m.Services[a]
 		if !validName(a) || s.Path == "" {
 			return locale.Errorf("invalid service name or path %q", "服务名称或路径 %q 无效", a)
+		}
+		if err := s.ValidateSource(); err != nil {
+			return locale.Errorf("services.%s: %w", "服务 %s：%w", a, err)
 		}
 		if s.ConfigKey != "" && m.ConfigCenter == nil || s.SeedFile != "" && s.ConfigKey == "" {
 			return locale.Errorf("%s: configKey requires configCenter; seedFile requires configKey", "%s：configKey 需要 configCenter，seedFile 需要 configKey", a)

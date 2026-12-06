@@ -22,7 +22,7 @@ func splitLanguage(args []string) (locale.Language, []string, error) {
 			command = append(command, arg)
 			if !inline && i+1 < len(args) {
 				switch key {
-				case "--go-module", "-go-module", "--components", "-components", "--as", "-as", "--dir", "-dir", "--file", "-file":
+				case "--go-module", "-go-module", "--components", "-components", "--as", "-as", "--dir", "-dir", "--repo", "-repo", "--branch", "-branch", "--file", "-file":
 					i++
 					command = append(command, args[i])
 				}

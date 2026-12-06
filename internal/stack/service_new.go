@@ -350,7 +350,7 @@ func (t *creation) selectBindings(entry Service) error {
 // The candidate exists only in the selected template until generation; existing services use their checkouts.
 func (t *creation) resolveService(root, alias string, binding Service, m Manifest) (ServicePlan, error) {
 	if alias != t.project.Name {
-		return resolveService(root, alias, binding, m)
+		return previewService(root, alias, binding, m)
 	}
 	s := ServicePlan{
 		Alias:       alias,

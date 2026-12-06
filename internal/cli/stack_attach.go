@@ -77,6 +77,9 @@ func (p *stackPrompts) attachBindings(a stack.ServiceAttachment, tty bool) (stac
 func (p *stackPrompts) showBindings(title string, a stack.ServiceAttachment, s stack.Service) error {
 	var out strings.Builder
 	fmt.Fprintf(&out, p.lang.Text("%s for %s (app.name: %s)\n", "%s — %s（app.name: %s）\n"), title, a.Alias, a.Name)
+	if s.Repo != "" {
+		fmt.Fprintf(&out, p.lang.Text("  Clone if missing: %s (%s)\n", "  缺失时克隆：%s（%s）\n"), s.Repo, s.Branch)
+	}
 	if s.ConfigKey == "" {
 		fmt.Fprintln(&out, p.lang.Text("  Configuration: local", "  配置来源：本地"))
 	} else {

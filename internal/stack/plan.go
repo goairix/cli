@@ -20,6 +20,7 @@ type ServicePlan struct {
 	Config                    []byte
 	HTTPPort, GRPCPort        int
 	HTTPEnabled, GRPCEnabled  bool
+	PendingClone              bool
 	Binding                   Service
 	// Environment contains only deployment-owned, non-secret startup values.
 	Environment map[string]string
@@ -61,7 +62,7 @@ func buildPlan(root string, m Manifest, resolve func(string, string, Service, Ma
 			return plan, locale.Errorf("services.%s: %w", "services.%s：%w", alias, err)
 		}
 		for _, existing := range plan.Services {
-			if overlaps(existing.Path, svc.Path) || existing.Module == svc.Module || existing.Name == svc.Name {
+			if overlaps(existing.Path, svc.Path) || existing.Module != "" && existing.Module == svc.Module || existing.Name != "" && existing.Name == svc.Name {
 				return plan, locale.Errorf("service identity conflict between %s and %s", "服务 %s 与 %s 的标识冲突", existing.Alias, alias)
 			}
 			if existing.Binding.HTTP != nil && svc.Binding.HTTP != nil && existing.Binding.HTTP.Route != nil && svc.Binding.HTTP.Route != nil && existing.Binding.HTTP.Route.Prefix == svc.Binding.HTTP.Route.Prefix {
@@ -125,6 +126,10 @@ func (p Plan) Description(lang locale.Language) string {
 		}
 	}
 	for _, s := range p.Services {
+		if s.PendingClone {
+			fmt.Fprintf(&out, lang.Text("Service %s: clone branch %s into %s during up\n", "服务 %s：启动时将分支 %s 克隆到 %s\n"), s.Alias, s.Binding.Branch, s.Path)
+			continue
+		}
 		fmt.Fprintf(&out, lang.Text("Service %s: %s (%s)\n", "服务 %s：%s（%s）\n"), s.Alias, s.Name, s.Path)
 		cfg := s.Binding.ConfigFile
 		if cfg == "" {

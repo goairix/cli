@@ -355,7 +355,7 @@ func (r *runtimeState) apply(ctx context.Context, bootstrap bool) error {
 	if stackProject(m) != r.Project {
 		return errors.New("project identity changed; restore name and run down first")
 	}
-	p, err := BuildPlan(r.root, m)
+	p, err := prepareServiceSources(ctx, r.root, m)
 	if err != nil {
 		return err
 	}

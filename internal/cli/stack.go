@@ -58,7 +58,15 @@ func stackCommand(ctx context.Context, lang locale.Language, root string, args [
 		f := flag.NewFlagSet("stack service "+args[1], flag.ContinueOnError)
 
 		dry := f.Bool("dry-run", false, lang.Text("validate without writing", "预览修改"))
+		repo := f.String("repo", "", lang.Text("repository to clone if missing", "本地缺失时克隆的仓库地址"))
+		branch := f.String("branch", "", lang.Text("branch to clone", "克隆的分支"))
 		choose := func(a stack.ServiceAttachment) (stack.Service, error) {
+			if *repo != "" || *branch != "" {
+				a.Binding.Repo, a.Binding.Branch = *repo, *branch
+				if err := a.Binding.ValidateSource(); err != nil {
+					return a.Binding, err
+				}
+			}
 			return prompts.attachBindings(a, tty)
 		}
 		switch args[1] {
@@ -165,7 +173,7 @@ func stackCommand(ctx context.Context, lang locale.Language, root string, args [
 		if err != nil {
 			return err
 		}
-		p, err := stack.BuildPlan(root, m)
+		p, err := stack.PreviewPlan(root, m)
 		if err != nil {
 			return err
 		}

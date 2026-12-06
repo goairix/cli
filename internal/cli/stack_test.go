@@ -211,3 +211,51 @@ func TestStackServiceAddInheritsExistingStack(t *testing.T) {
 		})
 	}
 }
+
+func TestStackServiceCheckoutFlags(t *testing.T) {
+	root := t.TempDir()
+	manifest := filepath.Join(root, stack.ManifestFile)
+	const initial = "schemaVersion: 1\nname: dao\n"
+	if err := os.WriteFile(manifest, []byte(initial), 0600); err != nil {
+		t.Fatal(err)
+	}
+	service := filepath.Join(root, "sample")
+	if err := os.CopyFS(service, os.DirFS(moduleFixture(t, "http"))); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(service, "configs"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(service, "configs/config.yaml"), []byte("app: {name: sample}\nserver: {http: {enabled: true, port: 8080}}\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	const repo = "git@example.org:team/passport.git"
+	options := []string{"--repo", repo, "--branch", "dev", "--lang=zh"}
+	var out bytes.Buffer
+	for _, cmd := range [][]string{
+		{"stack", "service", "new", "passport", "--go-module", "example.com/passport", "--components", "http"},
+		{"stack", "service", "add", service},
+	} {
+		out.Reset()
+		args := append(append(cmd, options...), "--dry-run")
+		if err := Run(t.Context(), root, args, nil, &out, false); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(out.String(), "缺失时克隆") || !strings.Contains(out.String(), repo) {
+			t.Fatal(out.String())
+		}
+	}
+	if got, _ := os.ReadFile(manifest); string(got) != initial {
+		t.Fatal("preview changed manifest")
+	}
+	if err := Run(t.Context(), root, append([]string{"stack", "service", "add", service}, options...), nil, &out, false); err != nil {
+		t.Fatal(err)
+	}
+	if ignore, err := os.ReadFile(filepath.Join(root, ".gitignore")); err != nil || !strings.Contains(string(ignore), "/sample/") {
+		t.Fatalf("registered source directory missing from stack .gitignore: %s, %v", ignore, err)
+	}
+	m, err := stack.Load(root)
+	if err != nil || m.Services["sample"].Repo != repo || m.Services["sample"].Branch != "dev" {
+		t.Fatal(m.Services, err)
+	}
+}

@@ -87,6 +87,12 @@ func checkRegistration(root, target, alias, module string, m Manifest) (Service,
 			return entry, false, fmt.Errorf("service %s (%s) conflicts with %s (%s)", name, other, alias, target)
 		}
 		d, err := os.OpenRoot(other)
+		if errors.Is(err, os.ErrNotExist) && s.Repo != "" {
+			if _, err := cloneDestination(root, s.Path); err != nil {
+				return entry, false, err
+			}
+			continue // Its module identity is checked once the missing source is available.
+		}
 		if err != nil {
 			return entry, false, err
 		}
@@ -113,11 +119,11 @@ func (m Manifest) withService(alias string, s Service) Manifest {
 }
 
 func validateRegistration(root, alias string, s Service, m Manifest) error {
-	_, err := BuildPlan(root, m.withService(alias, s))
+	_, err := PreviewPlan(root, m.withService(alias, s))
 	return err
 }
 
-// AddService reads the business repository and commits only the stack manifest.
+// AddService reads the business repository and records its deployment bindings in the stack.
 func AddService(ctx context.Context, root, path, alias string, dry bool) error {
 	return AttachService(ctx, root, path, alias, nil, dry)
 }
@@ -272,6 +278,11 @@ func AttachService(ctx context.Context, root, path, alias string, choose Binding
 		}
 		if err := checkAttachmentAncestors(target, root); err != nil {
 			return err
+		}
+		if s.Repo != "" {
+			if err := ignoreNewService(r, s.Path, write); err != nil {
+				return err
+			}
 		}
 		if !write || same {
 			return nil
