@@ -42,6 +42,10 @@ func TestAppLayout(t *testing.T) {
 				t.Errorf("missing Hello entry point %s", name)
 			}
 		}
+		if !p.Has("database") && !p.Has("redis") &&
+			!bytes.Contains(files["internal/di/modules/hello.go"].Data, []byte("repository.NewHelloMemoryRepository,")) {
+			t.Error("HelloModuleSet must wire the memory repository constructor directly")
+		}
 		// A downstream Go project depends on these same developer commands.
 		targets := map[string]bool{}
 		for _, line := range strings.Split(string(files["Makefile"].Data), "\n") {

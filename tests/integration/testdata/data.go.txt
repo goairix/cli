@@ -22,10 +22,10 @@ import (
 	"go.uber.org/zap/zaptest/observer"
 
 	diEvent "corp.example/data/v2/internal/di/event"
-	"corp.example/data/v2/internal/di/modules"
 	"corp.example/data/v2/internal/di/provider"
 	"corp.example/data/v2/internal/infrastructure/config"
 	"corp.example/data/v2/internal/infrastructure/event"
+	"corp.example/data/v2/internal/infrastructure/persistence/repository/cache"
 	"corp.example/data/v2/internal/infrastructure/persistence/transactions"
 	"corp.example/data/v2/internal/infrastructure/pkg/telemetry"
 	httpServer "corp.example/data/v2/internal/infrastructure/server/http"
@@ -82,7 +82,7 @@ func TestRealAdapters(t *testing.T) {
 		if !tx.GetTx(t.Context()).Migrator().HasTable("hello_greeting") {
 			t.Fatalf("%s did not preserve the hello_greeting table", driver)
 		}
-		base := modules.ProvideHelloRepository(t.Context(), tx, nil)
+		base := cache.NewCachedHelloRepository(t.Context(), tx, nil)
 		if v, e := base.Greeting(t.Context()); e != nil || v != "Hello, {name}!" {
 			t.Fatal(driver, v, e)
 		}
@@ -99,7 +99,7 @@ func TestRealAdapters(t *testing.T) {
 	store := provideGreetingCache(cfg, clients, owner)
 	key := cfg.Redis.Cache.KeyPrefix + ":hello:greeting"
 	for _, source := range []transactions.TransactionManager{nil, tx} {
-		repo := modules.ProvideHelloRepository(t.Context(), source, store)
+		repo := cache.NewCachedHelloRepository(t.Context(), source, store)
 		if err = clients.cache.Del(t.Context(), key).Err(); err != nil {
 			t.Fatal(err)
 		}
@@ -124,7 +124,7 @@ func TestRealAdapters(t *testing.T) {
 	}
 	cfg.Cache.Driver = "memory"
 	memoryCache := provideGreetingCache(cfg, clients, owner)
-	memoryRepo := modules.ProvideHelloRepository(t.Context(), tx, memoryCache)
+	memoryRepo := cache.NewCachedHelloRepository(t.Context(), tx, memoryCache)
 	if v, e := memoryRepo.Greeting(t.Context()); e != nil || v != "Hello, {name}!" {
 		t.Fatalf("memory greeting read from Redis: %q, %v", v, e)
 	}

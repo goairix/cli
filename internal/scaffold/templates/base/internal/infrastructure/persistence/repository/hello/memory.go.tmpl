@@ -1,7 +1,17 @@
 package hello
 
-import "context"
+import (
+	"context"
 
+	"{{.Module}}/internal/domain/hello/repository"
+)
+
+// Memory supplies the default greeting without external storage.
 type Memory struct{}
+
+// NewHelloMemoryRepository creates the in-memory implementation of the domain contract.
+func NewHelloMemoryRepository() repository.HelloRepository {
+	return Memory{}
+}
 
 func (Memory) Greeting(context.Context) (string, error) { return "Hello, {name}!", nil }

@@ -6,12 +6,38 @@ import (
 
 	"{{.Module}}/internal/domain/hello/repository"
 	"{{.Module}}/internal/infrastructure/persistence/cache/contracts"
+	"{{.Module}}/internal/infrastructure/persistence/repository/hello"
+{{- if .Has "database"}}
+	"{{.Module}}/internal/infrastructure/persistence/transactions"
+{{- end}}
 )
 
 // Greetings caches the pattern returned by the selected repository.
 type Greetings struct {
 	Cache contracts.Cache
 	Source repository.HelloRepository
+}
+
+// NewCachedHelloRepository wraps the selected repository when a cache is available.
+func NewCachedHelloRepository(
+{{- if .Has "database"}}
+	ctx context.Context,
+	tx transactions.TransactionManager,
+{{- end}}
+	store contracts.Cache,
+) repository.HelloRepository {
+{{- if .Has "database"}}
+	source := hello.NewHelloSQLRepository(ctx, tx)
+{{- else}}
+	source := hello.NewHelloMemoryRepository()
+{{- end}}
+	if store == nil {
+		return source
+	}
+	return Greetings{
+		Cache:  store,
+		Source: source,
+	}
 }
 
 func (r Greetings) Greeting(ctx context.Context) (string, error) {

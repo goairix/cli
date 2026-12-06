@@ -5,10 +5,20 @@ import (
 
 	"gorm.io/gorm"
 
+	"{{.Module}}/internal/domain/hello/repository"
 	entity "{{.Module}}/internal/infrastructure/persistence/entity/hello"
+	"{{.Module}}/internal/infrastructure/persistence/transactions"
 )
 
 type Greetings struct{ DB *gorm.DB }
+
+// NewHelloSQLRepository uses the default greeting when the database is disabled.
+func NewHelloSQLRepository(ctx context.Context, tx transactions.TransactionManager) repository.HelloRepository {
+	if tx == nil {
+		return NewHelloMemoryRepository()
+	}
+	return Greetings{DB: tx.GetTx(ctx)}
+}
 
 func (r Greetings) Greeting(ctx context.Context) (string, error) {
 	var row entity.HelloGreeting

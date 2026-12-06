@@ -1,24 +1,15 @@
 package modules
 
 import (
-{{if .Has "database"}}	"context"
+	"github.com/google/wire"
 
-{{end}}	"github.com/google/wire"
-
-	domainRepo "{{.Module}}/internal/domain/hello/repository"
-	repository "{{.Module}}/internal/infrastructure/persistence/repository/hello"
-{{- if .Has "database"}}
-	"{{.Module}}/internal/infrastructure/persistence/transactions"
-{{- end}}
-{{- if .Has "redis"}}
-	"{{.Module}}/internal/infrastructure/persistence/repository/cache"
-	"{{.Module}}/internal/infrastructure/persistence/cache/contracts"
-{{- end}}
-{{- if .Has "websocket"}}
-	"{{.Module}}/internal/infrastructure/config"
-{{- end}}
 	application "{{.Module}}/internal/application/hello/service"
 	domain "{{.Module}}/internal/domain/hello/service"
+{{- if .Has "redis"}}
+	"{{.Module}}/internal/infrastructure/persistence/repository/cache"
+{{- else}}
+	repository "{{.Module}}/internal/infrastructure/persistence/repository/hello"
+{{- end}}
 {{- if .Has "http"}}
 	"{{.Module}}/internal/interfaces/http/handler/hello"
 {{- end}}
@@ -27,6 +18,7 @@ import (
 {{- end}}
 {{- if .Has "websocket"}}
 	"{{.Module}}/internal/infrastructure/auth"
+	"{{.Module}}/internal/infrastructure/config"
 	"{{.Module}}/internal/interfaces/websocket"
 {{- end}}
 {{- if .Has "mq"}}
@@ -36,7 +28,13 @@ import (
 
 // HelloModuleSet connects the greeting repository, use case and installed protocol adapters.
 var HelloModuleSet = wire.NewSet(
-	ProvideHelloRepository,
+{{- if .Has "redis"}}
+	cache.NewCachedHelloRepository,
+{{- else if .Has "database"}}
+	repository.NewHelloSQLRepository,
+{{- else}}
+	repository.NewHelloMemoryRepository,
+{{- end}}
 	domain.NewHelloDomainService,
 	application.NewHelloApplicationService,
 {{- if .Has "http"}}
@@ -54,32 +52,9 @@ var HelloModuleSet = wire.NewSet(
 {{- end}}
 )
 {{- if .Has "websocket"}}
+
 func ProvideWebSocketVerifier(cfg *config.Config) application.IdentityVerifier {
 	c := cfg.Security.JWT
 	return auth.Verifier{Issuer: c.Issuer, Audience: c.Audience, Secret: c.Secret}
 }
 {{- end}}
-
-// ProvideHelloRepository selects the configured greeting store and cache.
-func ProvideHelloRepository(
-{{- if .Has "database"}}
-	ctx context.Context,
-	tx transactions.TransactionManager,
-{{- end}}
-{{- if .Has "redis"}}
-	store contracts.Cache,
-{{- end}}
-) domainRepo.HelloRepository {
-	var base domainRepo.HelloRepository = repository.Memory{}
-{{- if .Has "database"}}
-	if tx != nil {
-		base = repository.Greetings{DB: tx.GetTx(ctx)}
-	}
-{{- end}}
-{{- if .Has "redis"}}
-	if store != nil {
-		return cache.Greetings{Cache: store, Source: base}
-	}
-{{- end}}
-	return base
-}

@@ -20,7 +20,8 @@ import (
 
 func TestWebSocketIdentity(t *testing.T) {
 	v := auth.Verifier{Issuer: "test", Audience: "greeter", Secret: "unit-test-secret"}
-	h := entry.New(v, hello.NewHelloApplicationService(domain.NewHelloDomainService(memory.Memory{}), func() int { return 64 }))
+	svc := domain.NewHelloDomainService(memory.NewHelloMemoryRepository())
+	h := entry.New(v, hello.NewHelloApplicationService(svc, func() int { return 64 }))
 	s := httptest.NewServer(h)
 	defer s.Close()
 	url := "ws" + strings.TrimPrefix(s.URL, "http") + "/ws"
