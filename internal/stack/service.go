@@ -96,7 +96,7 @@ func checkRegistration(root, target, alias, module string, m Manifest) (Service,
 		pr, err := scaffold.ReadProject(d)
 		_ = d.Close()
 		if err != nil {
-			return entry, false, fmt.Errorf("service %s: %w", name, err)
+			return entry, false, locale.Errorf("service %s: %w", "服务 %s：%w", name, err)
 		}
 		if pr.Module == module {
 			return entry, false, fmt.Errorf("services %s and %s share Go module %s", name, alias, module)
@@ -261,7 +261,7 @@ func AttachService(ctx context.Context, root, path, alias string, choose Binding
 			}
 			preview = deployment
 		} else if !same && !reflect.DeepEqual(deployment, preview) {
-			return errors.New("stack manifest changed since the binding preview; retry service add")
+			return locale.Errorf("stack manifest changed since the binding preview; retry service add", "绑定预览后 stack 清单发生变化，请重新执行 service add")
 		}
 		if same && !reflect.DeepEqual(s, selected) {
 			return fmt.Errorf("%s already registered; edit %s to change its bindings", alias, ManifestFile)

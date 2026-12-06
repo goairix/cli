@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/goairix/cli/internal/locale"
 )
 
 // RouteProbe describes a read-only business endpoint the operator explicitly selected for status.
@@ -35,50 +37,50 @@ func validRouteProbe(route *Route, p *RouteProbe) bool {
 	return u.Path == prefix || strings.HasPrefix(u.Path, prefix+"/")
 }
 
-func gatewayProbe(ctx context.Context, base string, p RouteProbe) string {
+func gatewayProbe(ctx context.Context, base string, p RouteProbe, lang locale.Language) string {
 	u, err := url.Parse(base)
 	if err != nil {
-		return "invalid gateway URL"
+		return lang.Text("invalid gateway URL", "网关 URL 无效")
 	}
 	relative, err := url.ParseRequestURI(p.Path)
 	if err != nil {
-		return "invalid probe path"
+		return lang.Text("invalid probe path", "探测路径无效")
 	}
 	u.Path = strings.TrimRight(u.Path, "/") + relative.Path
 	u.RawQuery = relative.RawQuery
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
 	if err != nil {
-		return "invalid probe"
+		return lang.Text("invalid probe", "探测请求无效")
 	}
 	if p.BearerEnv != "" {
 		if u.Scheme != "https" {
-			return "unverified (bearer probe requires HTTPS)"
+			return lang.Text("unverified (bearer probe requires HTTPS)", "尚未验证（携带令牌的探测需要 HTTPS）")
 		}
 		token := os.Getenv(p.BearerEnv)
 		if token == "" {
-			return "unverified (missing bearer credential)"
+			return lang.Text("unverified (missing bearer credential)", "尚未验证（缺少访问令牌）")
 		}
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
 	client := &http.Client{Timeout: 3 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	resp, err := client.Do(req)
 	if err != nil {
-		return "unverified (gateway unreachable)"
+		return lang.Text("unverified (gateway unreachable)", "尚未验证（无法连接网关）")
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return fmt.Sprintf("unverified (HTTP %d)", resp.StatusCode)
+		return fmt.Sprintf(lang.Text("unverified (HTTP %d)", "尚未验证（HTTP %d）"), resp.StatusCode)
 	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil || !bytes.Contains(data, []byte(p.Contains)) {
-		return "unverified (expected upstream response absent)"
+		return lang.Text("unverified (expected upstream response absent)", "尚未验证（缺少预期的上游响应）")
 	}
-	return fmt.Sprintf("verified (HTTP %d, expected upstream response)", resp.StatusCode)
+	return fmt.Sprintf(lang.Text("verified (HTTP %d, expected upstream response)", "已验证（HTTP %d，收到预期的上游响应）"), resp.StatusCode)
 }
 
-func reportGatewayProbes(ctx context.Context, m Manifest) string {
+func reportGatewayProbes(ctx context.Context, m Manifest, lang locale.Language) string {
 	if m.Gateway == nil {
-		return "gateway forwarding: disabled\n"
+		return lang.Text("gateway forwarding: disabled\n", "网关转发：已关闭\n")
 	}
 	g := m.Gateway
 	base := g.BaseURL
@@ -91,14 +93,14 @@ func reportGatewayProbes(ctx context.Context, m Manifest) string {
 		if h == nil || h.Route == nil {
 			continue
 		}
-		result := "unverified (no read-only probe configured)"
+		result := lang.Text("unverified (no read-only probe configured)", "尚未验证（未配置只读探测）")
 		if h.Probe != nil && validRouteProbe(h.Route, h.Probe) {
-			result = gatewayProbe(ctx, base, *h.Probe)
+			result = gatewayProbe(ctx, base, *h.Probe, lang)
 		}
-		fmt.Fprintf(&out, "%s gateway forwarding %s: %s\n", g.Mode, alias, result)
+		fmt.Fprintf(&out, lang.Text("%s gateway forwarding %s: %s\n", "%s 网关转发 %s：%s\n"), g.Mode, alias, result)
 	}
 	if out.Len() == 0 {
-		return g.Mode + " gateway forwarding: no service routes\n"
+		return g.Mode + lang.Text(" gateway forwarding: no service routes\n", " 网关转发：未配置服务路由\n")
 	}
 	return out.String()
 }

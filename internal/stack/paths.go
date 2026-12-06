@@ -2,9 +2,10 @@ package stack
 
 import (
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
+
+	"github.com/goairix/cli/internal/locale"
 )
 
 // canonicalPath resolves the existing ancestor before appending missing components.
@@ -40,7 +41,7 @@ func rejectProjectAncestors(dir string) error {
 		for _, name := range []string{".git", "go.mod", ".goairix.yaml", "goairix.stack.yaml"} {
 			path := filepath.Join(dir, name)
 			if _, err := os.Lstat(path); err == nil {
-				return fmt.Errorf("directory belongs to existing project at %s", path)
+				return locale.Errorf("directory belongs to existing project at %s", "目录属于已有项目：%s", path)
 			} else if !errors.Is(err, os.ErrNotExist) {
 				return err
 			}
@@ -60,7 +61,7 @@ func CheckNewDirectory(path string) error {
 		return err
 	}
 	if _, err := os.Lstat(path); err == nil {
-		return fmt.Errorf("target already exists: %s", path)
+		return locale.Errorf("target already exists: %s", "目标已存在：%s", path)
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
@@ -78,7 +79,7 @@ func checkStackDirectory(path string) (string, error) {
 	}
 	for _, marker := range []string{"go.mod", ".goairix.yaml"} {
 		if _, err := os.Lstat(filepath.Join(root, marker)); err == nil {
-			return "", fmt.Errorf("stack root %s contains %s", root, marker)
+			return "", locale.Errorf("stack root %s contains %s", "stack 根目录 %s 包含 %s，请使用独立的部署目录", root, marker)
 		} else if !errors.Is(err, os.ErrNotExist) {
 			return "", err
 		}

@@ -11,8 +11,10 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/goairix/cli/internal/scaffold"
 	"gopkg.in/yaml.v3"
+
+	"github.com/goairix/cli/internal/locale"
+	"github.com/goairix/cli/internal/scaffold"
 )
 
 // decodeDocument accepts exactly one mapping; a second document would silently change the deployment contract.
@@ -156,10 +158,10 @@ func (s *ServicePlan) resolveBindings(root string, m Manifest, p scaffold.Projec
 	wantHTTP := binding.HTTP != nil && binding.HTTP.Route != nil
 	wantsGateway := wantHTTP && m.Gateway.Discovery == "registry"
 	if binding.HTTP != nil && !s.HTTPEnabled {
-		return errors.New("HTTP binding requires the http component and an enabled listener")
+		return locale.Errorf("HTTP binding requires the http component and an enabled listener", "HTTP 绑定需要 http 组件和已启用的监听器")
 	}
 	if wantsGateway && !p.Has("gateway") {
-		return errors.New("gateway registration requires goairix add gateway")
+		return locale.Errorf("gateway registration requires goairix add gateway", "网关注册需要先执行 goairix add gateway")
 	}
 	if p.Has("gateway") {
 		env["GATEWAY_ENABLED"] = strconv.FormatBool(wantsGateway)
@@ -185,46 +187,46 @@ func (s *ServicePlan) resolveBindings(root string, m Manifest, p scaffold.Projec
 		}
 		if m.Gateway.Mode == "external" {
 			if m.Network == nil || m.Network.External == "" {
-				return errors.New("external registry gateway requires network.external")
+				return locale.Errorf("external registry gateway requires network.external", "使用注册中心的外部网关需要 network.external")
 			}
 			if m.Backends[b.Backend].Mode != "external" {
-				return errors.New("external gateway requires its reachable external HTTP registry")
+				return locale.Errorf("external gateway requires its reachable external HTTP registry", "外部网关需要可访问的外部 HTTP 注册中心")
 			}
 			if m.Gateway.Pools[s.Name] == "" {
-				return fmt.Errorf("gateway.pools requires dedicated or join for %s", s.Name)
+				return locale.Errorf("gateway.pools requires dedicated or join for %s", "请为 %s 在 gateway.pools 中选择 dedicated 或 join", s.Name)
 			}
 		}
 	} else if wantHTTP && m.Gateway.Mode == "external" && binding.HTTP.Publish == "" {
-		return errors.New("external static gateway requires http.publish")
+		return locale.Errorf("external static gateway requires http.publish", "静态外部网关需要 http.publish")
 	}
 	reg := binding.GRPC != nil && binding.GRPC.Register
 	if reg && (!s.GRPCEnabled || !p.Has("registry")) {
-		return errors.New("gRPC publication requires an enabled grpc-server and goairix add registry")
+		return locale.Errorf("gRPC publication requires an enabled grpc-server and goairix add registry", "注册 gRPC 服务需要启用 grpc-server 并执行 goairix add registry")
 	}
 	discover := false
 	targets, _ := at(doc, "grpc_client.targets").(map[string]any)
 	for _, name := range keys(binding.GRPCClients) {
 		t := binding.GRPCClients[name]
 		if !p.Has("grpc-client") || targets[name] == nil {
-			return fmt.Errorf("gRPC client target %q must already exist in a grpc-client project", name)
+			return locale.Errorf("gRPC client target %q must already exist in a grpc-client project", "目标 %q 必须已在启用 grpc-client 的项目中配置", name)
 		}
 		if strings.ContainsAny(name, ".\n") || name == "" {
-			return fmt.Errorf("invalid gRPC target name %q", name)
+			return locale.Errorf("invalid gRPC target name %q", "gRPC 目标名 %q 无效", name)
 		}
 		item := map[string]any{"mode": t.Mode, "address": t.Address, "service_name": t.ServiceName}
 		switch t.Mode {
 		case "discovery":
 			if t.ServiceName == "" || strings.ContainsAny(t.ServiceName, "/ \n") || t.Address != "" {
-				return fmt.Errorf("invalid discovery target %s", name)
+				return locale.Errorf("invalid discovery target %s", "服务发现目标 %s 无效", name)
 			}
 			discover = true
 		case "fixed":
 			h, _, e := net.SplitHostPort(t.Address)
 			if e != nil || h == "" || !checkSocket(t.Address) || t.ServiceName != "" {
-				return fmt.Errorf("invalid fixed target %s", name)
+				return locale.Errorf("invalid fixed target %s", "固定地址目标 %s 无效", name)
 			}
 		default:
-			return fmt.Errorf("invalid target mode %q", t.Mode)
+			return locale.Errorf("invalid target mode %q", "目标模式 %q 无效，请选择 fixed 或 discovery", t.Mode)
 		}
 		targets[name] = item
 		for field, v := range item {
@@ -240,7 +242,7 @@ func (s *ServicePlan) resolveBindings(root string, m Manifest, p scaffold.Projec
 	if reg || discover {
 		clearBackendAuth(doc, "etcd", "grpc")
 		if !p.Has("registry") || m.Registry == nil || m.Registry.GRPC == nil {
-			return errors.New("gRPC discovery requires registry component and registry.grpc binding")
+			return locale.Errorf("gRPC discovery requires registry component and registry.grpc binding", "gRPC 服务发现需要 registry 组件和 registry.grpc 绑定")
 		}
 		b := m.Registry.GRPC
 		urls := backendURLs(m, b.Backend)

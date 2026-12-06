@@ -100,7 +100,7 @@ func ReadProject(root *os.Root) (Project, error) {
 		return p, err
 	}
 	if !f.Present {
-		return p, fmt.Errorf("%s is missing: add requires a project created by goairix new", recordPath)
+		return p, locale.Errorf("%s is missing: add requires a project created by goairix new", "缺少 %s，请在 goairix new 创建的项目中运行", recordPath)
 	}
 	if err := yaml.Unmarshal(f.Data, &p); err != nil {
 		return p, fmt.Errorf("%s: invalid project record", recordPath)
@@ -177,11 +177,11 @@ func PlanAdd(ctx context.Context, root string, requested []string) (ChangeSet, e
 			for _, name := range requested {
 				_, existed := pack.Catalog.Components[name]
 				if item, ok := embedded.Catalog.Components[name]; ok && !existed && item.Since != "" {
-					return c, fmt.Errorf("template %s: %w (component %s introduced in %s)", p.Template.Version, err, name, item.Since)
+					return c, locale.Errorf("template %s: %w (component %s introduced in %s)", "模板 %s：%w（组件 %s 自 %s 起提供）", p.Template.Version, err, name, item.Since)
 				}
 			}
 		}
-		return c, fmt.Errorf("template %s: %w", p.Template.Version, err)
+		return c, locale.Errorf("template %s: %w", "模板 %s：%w", p.Template.Version, err)
 	}
 	for _, component := range components {
 		if !slices.Contains(p.Components, component) {

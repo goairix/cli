@@ -1,15 +1,15 @@
 package stack
 
 import (
-	"strings"
-
 	"bytes"
 	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 
+	"github.com/goairix/cli/internal/locale"
 	"github.com/goairix/cli/internal/stack/helper/wire"
 )
 
@@ -79,6 +79,19 @@ func TestStackRouteTargets(t *testing.T) {
 	for _, invalid := range []string{"", "routes: [secret-value]", "routes: []\n---\n{}", "routes: [{prefix: /api, service: orders}, {prefix: /api, service: other}]"} {
 		if _, err := wire.RouteTargets([]byte(invalid)); err == nil || strings.Contains(err.Error(), "secret-value") {
 			t.Fatal("unredacted or missing route validation error")
+		}
+	}
+}
+
+func TestChineseDiffSummary(t *testing.T) {
+	for input, want := range map[string]string{
+		"identical bytes":                  "内容相同",
+		"document changed (9 -> 43 bytes)": "文档已更改（9 → 43 字节）",
+		"2 top-level fields added, 3 changed, 4 removed (9 -> 43 bytes)": "顶层字段新增 2 个、修改 3 个、移除 4 个（9 → 43 字节）",
+		"unexpected secret": "无法解析变更摘要",
+	} {
+		if got := diffSummary(locale.Chinese, input); got != want {
+			t.Errorf("got %q, want %q", got, want)
 		}
 	}
 }

@@ -4,13 +4,14 @@ package scaffold
 import (
 	"crypto/sha256"
 	"encoding/hex"
-	"fmt"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
 
 	"golang.org/x/mod/module"
+
+	"github.com/goairix/cli/internal/locale"
 )
 
 // Version identifies the CLI that writes a new project record.
@@ -38,13 +39,16 @@ var validName = regexp.MustCompile(`^[a-z][a-z0-9]*(-[a-z0-9]+)*$`)
 // Validate checks user-controlled directory and Go module names before filesystem access.
 func (p Project) Validate() error {
 	if len(p.Name) > 100 || !validName.MatchString(p.Name) || !filepath.IsLocal(p.Name) {
-		return fmt.Errorf("invalid project name %q (use lowercase letters, digits and hyphens)", p.Name)
+		return locale.Errorf("invalid project name %q (use lowercase letters, digits and hyphens)", "项目名 %q 无效，请使用小写字母、数字和连字符", p.Name)
 	}
 	switch strings.ToUpper(p.Name) {
 	case "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9":
-		return fmt.Errorf("reserved project name %q", p.Name)
+		return locale.Errorf("reserved project name %q", "%q 是保留的项目名", p.Name)
 	}
-	return module.CheckPath(p.Module)
+	if err := module.CheckPath(p.Module); err != nil {
+		return locale.Errorf("%w", "Go 模块路径无效：%w", err)
+	}
+	return nil
 }
 
 // Has reports whether a component contributes to this service.

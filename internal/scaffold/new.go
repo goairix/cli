@@ -12,6 +12,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"github.com/goairix/cli/internal/locale"
 )
 
 // NewProject resolves user choices and pins the archive used to render them.
@@ -41,7 +43,7 @@ func Create(ctx context.Context, parent string, project Project) error {
 	}
 	defer func() { _ = r.Close() }()
 	if _, err = r.Lstat(project.Name); err == nil {
-		return fmt.Errorf("target already exists: %s", filepath.Join(parent, project.Name))
+		return locale.Errorf("target already exists: %s", "目标已存在：%s", filepath.Join(parent, project.Name))
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}

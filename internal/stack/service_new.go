@@ -153,7 +153,7 @@ func (c serviceCreator) run(ctx context.Context, rootArg, name, module, dir stri
 		return err
 	}
 	if !validName(name) {
-		return fmt.Errorf("invalid stack service alias %s", name)
+		return locale.Errorf("invalid stack service alias %s", "stack 服务别名 %s 无效", name)
 	}
 	if dir == "" {
 		dir = filepath.Join("..", name)
@@ -263,7 +263,7 @@ func (t *creation) execute(preview bool) error {
 			return err
 		}
 		if t.registered {
-			return fmt.Errorf("service %s already registered", t.project.Name)
+			return locale.Errorf("service %s already registered", "服务 %s 已登记", t.project.Name)
 		}
 		if preview {
 			if err := t.selectBindings(entry); err != nil {

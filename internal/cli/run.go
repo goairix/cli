@@ -30,9 +30,20 @@ const moduleUsage = "goairix module add <name> [--dry-run]"
 const usage = "goairix new <name> --go-module <path> --components <list> [--dry-run]\ngoairix add <component...> [--dry-run]\n" + moduleUsage + "\n" + stackUsage + "\ngoairix version"
 
 // Run executes one command in root. Interactive prompts share flag validation.
-func Run(ctx context.Context, root string, args []string, in io.Reader, out io.Writer, tty bool) error {
+func Run(ctx context.Context, root string, args []string, in io.Reader, out io.Writer, tty bool) (result error) {
 	lang, args, err := splitLanguage(args)
 	if err != nil {
+		return err
+	}
+	defer func() {
+		if errors.Is(result, flag.ErrHelp) {
+			result = nil
+		} else {
+			result = lang.Localize(result)
+		}
+	}()
+	if cmd := helpCommand(args); cmd != "" {
+		_, err = fmt.Fprintln(out, commandUsage(lang, cmd))
 		return err
 	}
 	help := lang.Text(usage, helpZH) + "\n\n" +
@@ -56,7 +67,7 @@ func Run(ctx context.Context, root string, args []string, in io.Reader, out io.W
 		if err != nil {
 			return err
 		}
-		if _, err := fmt.Fprintf(out, "goairix %s\ntemplates %s sha256=%s\napp %s\n", scaffold.Version, p.Lock.Version, p.Lock.SHA256, p.Lock.AppCommit); err != nil {
+		if _, err := fmt.Fprintf(out, lang.Text("goairix %s\ntemplates %s sha256=%s\napp %s\n", "goairix %s\n模板 %s sha256=%s\napp %s\n"), scaffold.Version, p.Lock.Version, p.Lock.SHA256, p.Lock.AppCommit); err != nil {
 			return err
 		}
 		return nil
@@ -73,14 +84,14 @@ func Run(ctx context.Context, root string, args []string, in io.Reader, out io.W
 
 func create(ctx context.Context, lang locale.Language, root string, args []string, in io.Reader, out io.Writer, tty bool) error {
 	if len(args) == 0 || strings.HasPrefix(args[0], "-") {
-		return errors.New(lang.Text("usage: ", "用法：") + strings.Split(usage, "\n")[0])
+		return errors.New(commandUsage(lang, "new"))
 	}
 	flags := flag.NewFlagSet("new", flag.ContinueOnError)
-	flags.SetOutput(out)
+
 	module := flags.String("go-module", "", lang.Text("Go module path", "Go 模块路径"))
 	choices := flags.String("components", "", lang.Text("comma-separated component names", "组件名称，用逗号分隔"))
 	dry := flags.Bool("dry-run", false, lang.Text("preview project", "预览生成的项目"))
-	if err := flags.Parse(args[1:]); err != nil {
+	if err := parseFlags(flags, args[1:], lang, out); err != nil {
 		return err
 	}
 	if flags.NArg() != 0 {
@@ -90,7 +101,7 @@ func create(ctx context.Context, lang locale.Language, root string, args []strin
 	if err != nil {
 		return err
 	}
-	read := newPromptReader(ctx, in, out)
+	read := newPromptReader(ctx, lang, in, out)
 	var missing []string
 	prompt := func(value *string, key, question, fallback string) error {
 		if *value != "" {
@@ -231,7 +242,7 @@ func add(ctx context.Context, lang locale.Language, root string, args []string, 
 func addModule(ctx context.Context, lang locale.Language, root string, args []string, out io.Writer) error {
 	dry := len(args) == 3 && args[2] == "--dry-run"
 	if (len(args) != 2 && !dry) || args[0] != "add" {
-		return errors.New(lang.Text("usage: ", "用法：") + moduleUsage)
+		return errors.New(commandUsage(lang, "module add"))
 	}
 	if !dry {
 		if err := scaffold.RecoverAdd(ctx, root); err != nil {

@@ -1,10 +1,11 @@
 package scaffold
 
 import (
-	"fmt"
 	"slices"
 	"sort"
 	"strings"
+
+	"github.com/goairix/cli/internal/locale"
 )
 
 // Catalog describes the choices supported by one template pack.
@@ -40,7 +41,7 @@ func (c Catalog) Resolve(existing, requested []string) ([]string, error) {
 		}
 		item, ok := c.Components[name]
 		if !ok {
-			return nil, fmt.Errorf("unknown component %q", name)
+			return nil, locale.Errorf("unknown component %q", "未知组件 %q", name)
 		}
 		selected[name] = true
 		pending = append(pending, item.Requires...)
@@ -53,11 +54,11 @@ func (c Catalog) Resolve(existing, requested []string) ([]string, error) {
 	for _, name := range result {
 		anyOf := c.Components[name].RequiresAny
 		if len(anyOf) > 0 && !slices.ContainsFunc(anyOf, func(k string) bool { return selected[k] }) {
-			return nil, fmt.Errorf("%s requires one of %s", name, strings.Join(anyOf, ", "))
+			return nil, locale.Errorf("%s requires one of %s", "%s 至少需要一个配套组件：%s", name, strings.Join(anyOf, ", "))
 		}
 	}
 	if !slices.ContainsFunc(c.Entries, func(k string) bool { return selected[k] }) {
-		return nil, fmt.Errorf("select a service entry (%s)", strings.Join(c.Entries, ", "))
+		return nil, locale.Errorf("select a service entry (%s)", "请至少选择一个服务入口（%s）", strings.Join(c.Entries, ", "))
 	}
 	return result, nil
 }

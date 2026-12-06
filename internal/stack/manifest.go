@@ -16,6 +16,8 @@ import (
 	"strings"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/goairix/cli/internal/locale"
 )
 
 const ManifestFile = "goairix.stack.yaml"
@@ -146,7 +148,7 @@ func Load(root string) (Manifest, error) {
 	}
 	var trailing yaml.Node
 	if err = d.Decode(&trailing); !errors.Is(err, io.EOF) {
-		return m, fmt.Errorf("%s must contain one YAML document", ManifestFile)
+		return m, locale.Errorf("%s must contain one YAML document", "%s 必须包含一个 YAML 文档", ManifestFile)
 	}
 	return m, m.Validate()
 }
@@ -158,7 +160,7 @@ func checkAuth(a Auth) error {
 		return nil
 	}
 	if !validEnvName.MatchString(a.UsernameEnv) || !validEnvName.MatchString(a.PasswordEnv) {
-		return errors.New("usernameEnv and passwordEnv must name environment variables")
+		return locale.Errorf("usernameEnv and passwordEnv must name environment variables", "usernameEnv 和 passwordEnv 必须填写环境变量名")
 	}
 	return nil
 }
@@ -170,29 +172,29 @@ func checkWebURL(raw string) bool {
 
 func checkBackend(b Backend) error {
 	if b.Driver != "etcd" {
-		return fmt.Errorf("unsupported backend driver %q", b.Driver)
+		return locale.Errorf("unsupported backend driver %q", "不支持的后端驱动 %q", b.Driver)
 	}
 	switch b.Mode {
 	case "managed":
 		if b.Members != 1 && b.Members != 3 {
-			return errors.New("managed etcd members must be 1 or 3")
+			return locale.Errorf("managed etcd members must be 1 or 3", "托管 etcd 的节点数必须为 1 或 3")
 		}
 		if b.ClusterID != "" || len(b.Endpoints) > 0 || b.Auth != (Auth{}) || b.TLS != (TLS{}) {
-			return errors.New("external connection settings on managed etcd")
+			return locale.Errorf("external connection settings on managed etcd", "托管 etcd 无需填写外部连接配置")
 		}
 	case "external":
 		id, err := strconv.ParseUint(b.ClusterID, 16, 64)
 		if err != nil || id == 0 || len(b.Endpoints) == 0 || b.Members != 0 {
-			return errors.New("external etcd needs endpoints and a hexadecimal clusterID, without members")
+			return locale.Errorf("external etcd needs endpoints and a hexadecimal clusterID, without members", "外部 etcd 需要端点和十六进制 clusterID，请移除 members 配置")
 		}
 		for _, ep := range b.Endpoints {
 			if !checkWebURL(ep) {
-				return errors.New("expected an HTTP(S) etcd endpoint without credentials or query")
+				return locale.Errorf("expected an HTTP(S) etcd endpoint without credentials or query", "etcd 端点须为 HTTP(S) 地址，地址中不能包含凭据或查询参数")
 			}
 		}
 		return checkAuth(b.Auth)
 	default:
-		return errors.New("backend mode must be external or managed")
+		return locale.Errorf("backend mode must be external or managed", "后端模式应为 external 或 managed")
 	}
 	return nil
 }
@@ -205,10 +207,10 @@ func checkSocket(address string) bool {
 
 func (m Manifest) checkBinding(backend, location string, a Auth) error {
 	if _, ok := m.Backends[backend]; !ok {
-		return fmt.Errorf("unknown backend %q", backend)
+		return locale.Errorf("unknown backend %q", "未知后端 %q", backend)
 	}
 	if location == "" {
-		return errors.New("empty etcd key or prefix")
+		return locale.Errorf("empty etcd key or prefix", "etcd 键或前缀不能为空")
 	}
 	return checkAuth(a)
 }
@@ -216,19 +218,19 @@ func (m Manifest) checkBinding(backend, location string, a Auth) error {
 // Validate checks cross-references before planning or creating resources.
 func (m Manifest) Validate() error {
 	if m.SchemaVersion != 1 || !validName(m.Name) {
-		return errors.New("stack requires schemaVersion 1 and a lowercase project name")
+		return locale.Errorf("stack requires schemaVersion 1 and a lowercase project name", "stack 的 schemaVersion 应为 1，项目名须使用小写格式")
 	}
 	for _, key := range keys(m.Backends) {
 		if !validName(key) {
-			return fmt.Errorf("invalid backend name %q", key)
+			return locale.Errorf("invalid backend name %q", "后端名称 %q 无效", key)
 		}
 		if err := checkBackend(m.Backends[key]); err != nil {
-			return fmt.Errorf("backends.%s: %w", key, err)
+			return locale.Errorf("backends.%s: %w", "backends.%s：%w", key, err)
 		}
 	}
 	if c := m.ConfigCenter; c != nil {
 		if err := m.checkBinding(c.Backend, c.KeyPrefix, c.Auth); err != nil {
-			return fmt.Errorf("configCenter: %w", err)
+			return locale.Errorf("configCenter: %w", "configCenter：%w", err)
 		}
 		if err := checkAuth(c.PublishAuth); err != nil {
 			return err
@@ -241,7 +243,7 @@ func (m Manifest) Validate() error {
 					return err
 				}
 				if err := m.checkBinding(b.Backend, b.Prefix, b.Auth); err != nil {
-					return fmt.Errorf("registry: %w", err)
+					return locale.Errorf("registry: %w", "registry：%w", err)
 				}
 			}
 		}
@@ -250,66 +252,66 @@ func (m Manifest) Validate() error {
 		switch g.Mode {
 		case "external":
 			if !checkWebURL(g.BaseURL) || g.Listen != "" {
-				return errors.New("external gateway needs baseURL and cannot own a listener")
+				return locale.Errorf("external gateway needs baseURL and cannot own a listener", "外部网关需要 baseURL，请移除监听地址配置")
 			}
 		case "managed":
 			if !checkSocket(g.Listen) || g.BaseURL != "" {
-				return errors.New("managed gateway needs a listen address")
+				return locale.Errorf("managed gateway needs a listen address", "托管网关需要有效的监听地址")
 			}
 		default:
-			return errors.New("invalid gateway mode")
+			return locale.Errorf("invalid gateway mode", "网关模式无效，请选择 none、managed 或 external")
 		}
 		switch g.Discovery {
 		case "registry":
 			if m.Registry == nil || m.Registry.HTTP == nil {
-				return errors.New("gateway discovery requires registry.http")
+				return locale.Errorf("gateway discovery requires registry.http", "网关服务发现需要配置 registry.http")
 			}
 		case "static":
 		default:
-			return errors.New("gateway discovery must be registry or static")
+			return locale.Errorf("gateway discovery must be registry or static", "网关服务发现方式应为 registry 或 static")
 		}
 		r := g.RoutesFrom
 		if r.File != "" && (r.Type != "file" || g.Mode != "external" || !filepath.IsLocal(r.File)) {
-			return errors.New("routesFrom.file must be a stack-relative external gateway route file")
+			return locale.Errorf("routesFrom.file must be a stack-relative external gateway route file", "routesFrom.file 必须是相对于 stack 目录的外部网关路由文件")
 		}
 		switch r.Type {
 		case "file":
 			if r.Backend != "" || r.Key != "" || r.Auth != (Auth{}) {
-				return errors.New("file routes cannot bind etcd")
+				return locale.Errorf("file routes cannot bind etcd", "文件路由不支持绑定 etcd")
 			}
 		case "etcd":
 			if err := m.checkBinding(r.Backend, r.Key, r.Auth); err != nil {
-				return fmt.Errorf("routesFrom: %w", err)
+				return locale.Errorf("routesFrom: %w", "routesFrom：%w", err)
 			}
 		default:
-			return errors.New("routesFrom.type must be file or etcd")
+			return locale.Errorf("routesFrom.type must be file or etcd", "routesFrom.type 应为 file 或 etcd")
 		}
 		for _, pool := range g.Pools {
 			if pool != "dedicated" && pool != "join" {
-				return errors.New("gateway pool must be dedicated or join")
+				return locale.Errorf("gateway pool must be dedicated or join", "网关服务池策略应为 dedicated 或 join")
 			}
 		}
 	}
 	for _, a := range keys(m.Services) {
 		s := m.Services[a]
 		if !validName(a) || s.Path == "" {
-			return fmt.Errorf("invalid service name or path %q", a)
+			return locale.Errorf("invalid service name or path %q", "服务名称或路径 %q 无效", a)
 		}
 		if s.ConfigKey != "" && m.ConfigCenter == nil || s.SeedFile != "" && s.ConfigKey == "" {
-			return fmt.Errorf("%s: configKey requires configCenter; seedFile requires configKey", a)
+			return locale.Errorf("%s: configKey requires configCenter; seedFile requires configKey", "%s：configKey 需要 configCenter，seedFile 需要 configKey", a)
 		}
 		if s.GRPC != nil && s.GRPC.Register && (m.Registry == nil || m.Registry.GRPC == nil) {
-			return fmt.Errorf("%s: missing registry.grpc", a)
+			return locale.Errorf("%s: missing registry.grpc", "%s：缺少 registry.grpc", a)
 		}
 		if h := s.HTTP; h != nil {
 			if h.Probe != nil && !validRouteProbe(h.Route, h.Probe) {
-				return fmt.Errorf("%s: invalid read-only route probe", a)
+				return locale.Errorf("%s: invalid read-only route probe", "%s：只读路由探测配置无效", a)
 			}
 			if h.Route != nil && (m.Gateway == nil || !strings.HasPrefix(h.Route.Prefix, "/")) {
-				return fmt.Errorf("%s: route requires gateway and absolute prefix", a)
+				return locale.Errorf("%s: route requires gateway and absolute prefix", "%s：路由需要网关和以 / 开头的前缀", a)
 			}
 			if h.Publish != "" && !checkSocket(h.Publish) {
-				return fmt.Errorf("%s: invalid http.publish", a)
+				return locale.Errorf("%s: invalid http.publish", "%s：http.publish 地址无效", a)
 			}
 		}
 	}

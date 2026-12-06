@@ -58,14 +58,14 @@ func buildPlan(root string, m Manifest, resolve func(string, string, Service, Ma
 	for _, alias := range keys(m.Services) {
 		svc, err := resolve(root, alias, m.Services[alias], m)
 		if err != nil {
-			return plan, fmt.Errorf("services.%s: %w", alias, err)
+			return plan, locale.Errorf("services.%s: %w", "services.%s：%w", alias, err)
 		}
 		for _, existing := range plan.Services {
 			if overlaps(existing.Path, svc.Path) || existing.Module == svc.Module || existing.Name == svc.Name {
-				return plan, fmt.Errorf("service identity conflict between %s and %s", existing.Alias, alias)
+				return plan, locale.Errorf("service identity conflict between %s and %s", "服务 %s 与 %s 的标识冲突", existing.Alias, alias)
 			}
 			if existing.Binding.HTTP != nil && svc.Binding.HTTP != nil && existing.Binding.HTTP.Route != nil && svc.Binding.HTTP.Route != nil && existing.Binding.HTTP.Route.Prefix == svc.Binding.HTTP.Route.Prefix {
-				return plan, fmt.Errorf("HTTP route conflict between %s and %s", existing.Alias, alias)
+				return plan, locale.Errorf("HTTP route conflict between %s and %s", "服务 %s 与 %s 的 HTTP 路由冲突", existing.Alias, alias)
 			}
 		}
 		plan.Services = append(plan.Services, svc)

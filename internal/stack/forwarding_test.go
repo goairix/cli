@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/goairix/cli/internal/locale"
 )
 
 func TestExternalGatewayEvidence(t *testing.T) {
@@ -41,11 +43,14 @@ func TestExternalGatewayEvidence(t *testing.T) {
 	defer server.Close()
 	gateway.BaseURL = server.URL
 	h.Probe = &RouteProbe{Path: "/api/check", Contains: "instance=upstream"}
-	if got := reportGatewayProbes(t.Context(), p.Manifest); !strings.Contains(got, "verified (HTTP 200, expected upstream response)") {
+	if got := reportGatewayProbes(t.Context(), p.Manifest, locale.English); !strings.Contains(got, "verified (HTTP 200, expected upstream response)") {
+		t.Fatal(got)
+	}
+	if got := reportGatewayProbes(t.Context(), p.Manifest, locale.Chinese); !strings.Contains(got, "已验证（HTTP 200，收到预期的上游响应）") {
 		t.Fatal(got)
 	}
 	h.Probe.Path = "/api/private"
-	if got := reportGatewayProbes(t.Context(), p.Manifest); !strings.Contains(got, "unverified (HTTP 401)") {
+	if got := reportGatewayProbes(t.Context(), p.Manifest, locale.English); !strings.Contains(got, "unverified (HTTP 401)") {
 		t.Fatal(got)
 	}
 	for _, bad := range []string{"https://another.host/api/check", "//another.host/check", "/api/../health", "/health", "/api/%2e%2e/health"} {

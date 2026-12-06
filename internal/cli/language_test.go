@@ -98,3 +98,45 @@ func TestLanguageFlagLeavesLiteralArgumentsAlone(t *testing.T) {
 		t.Fatalf("lang=%q, args=%q, err=%v", lang, rest, err)
 	}
 }
+
+func TestChineseCommandHelpAndErrors(t *testing.T) {
+	for _, tc := range []struct {
+		command, want string
+		fail          bool
+	}{
+		{"new --help", "<模块路径>", false},
+		{"new hello --help", "组件名称", false},
+		{"module add hello -h", "<名称>", false},
+		{"add http --help", "<组件...>", false},
+		{"stack init --help", "<名称>", false},
+		{"stack service new --help", "<模块路径>", false},
+		{"stack service add missing --help", "服务别名", false},
+		{"stack config publish hello -h", "配置文件", false},
+		{"new hello --components", "选项缺少参数", true},
+		{"new hello --oops", "未知选项", true},
+		{"new hello --dry-run=wrong", "请输入 true 或 false", true},
+		{"new hello --go-module example.org/hello --components nope", "未知组件", true},
+		{"new Invalid --go-module example.org/hello --components http", "项目名", true},
+		{"module add Invalid", "模块名", true},
+		{"stack init Invalid", "小写", true},
+		{"version", "模板 ", false},
+	} {
+		t.Run(tc.command, func(t *testing.T) {
+			dir := t.TempDir()
+			var out bytes.Buffer
+			err := Run(t.Context(), dir, append([]string{"--lang=zh"}, strings.Fields(tc.command)...), nil, &out, false)
+			if (err != nil) != tc.fail {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if err != nil {
+				out.WriteString(err.Error())
+			}
+			if !strings.Contains(out.String(), tc.want) || strings.Contains(out.String(), "Usage of") {
+				t.Errorf("output = %q, want %q", out.String(), tc.want)
+			}
+			if entries, err := os.ReadDir(dir); err != nil || len(entries) != 0 {
+				t.Fatalf("unexpected side effects: %v %v", entries, err)
+			}
+		})
+	}
+}

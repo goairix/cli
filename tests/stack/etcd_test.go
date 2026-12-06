@@ -25,11 +25,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/goairix/cli/internal/stack"
-	"github.com/goairix/cli/internal/stack/helper/wire"
 	clientv3 "go.etcd.io/etcd/client/v3"
 	"go.uber.org/zap"
 	"gopkg.in/yaml.v3"
+
+	"github.com/goairix/cli/internal/locale"
+	"github.com/goairix/cli/internal/stack"
+	"github.com/goairix/cli/internal/stack/helper/wire"
 )
 
 const fixtureImage = "quay.io/coreos/etcd@sha256:a3ccd299377af4b9968d8cbaaf9722fe354297f11908f74a846075e1e5f4ee89"
@@ -424,7 +426,7 @@ func realEtcdConsumers(t *testing.T) {
 		t.Fatal(err)
 	}
 	docfile := fixturePrivateFile(t, "update.yaml", []byte("hello:\n  max_name_runes: 3\n"))
-	if err := stack.PublishStackConfig(t.Context(), root, "order", docfile, rt, func(summary string) error { return nil }); err != nil {
+	if err := stack.PublishStackConfig(t.Context(), root, "order", docfile, rt, locale.English, func(summary string) error { return nil }); err != nil {
 		t.Fatal(err)
 	}
 	wait(func() bool { code, _ := call(); return code == 0 })

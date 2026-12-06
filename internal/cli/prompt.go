@@ -11,16 +11,18 @@ import (
 
 	"github.com/muesli/cancelreader"
 	"golang.org/x/term"
+
+	"github.com/goairix/cli/internal/locale"
 )
 
 // newPromptReader shares one editor across questions so pasted answers stay buffered.
-func newPromptReader(ctx context.Context, in io.Reader, out io.Writer) func(string) (string, error) {
+func newPromptReader(ctx context.Context, lang locale.Language, in io.Reader, out io.Writer) func(string) (string, error) {
 	input, ok := in.(*os.File)
 	if !ok || !term.IsTerminal(int(input.Fd())) {
 		reader := bufio.NewReader(in)
 		return func(label string) (string, error) {
 			if err := ctx.Err(); err != nil {
-				return "", err
+				return "", lang.Localize(err)
 			}
 			if _, err := fmt.Fprint(out, label); err != nil {
 				return "", err
@@ -44,7 +46,7 @@ func newPromptReader(ctx context.Context, in io.Reader, out io.Writer) func(stri
 	editor := term.NewTerminal(&stream, "")
 	return func(label string) (line string, err error) {
 		if err := ctx.Err(); err != nil {
-			return "", err
+			return "", lang.Localize(err)
 		}
 		fd := int(input.Fd())
 		state, err := term.MakeRaw(fd)
@@ -92,10 +94,10 @@ func newPromptReader(ctx context.Context, in io.Reader, out io.Writer) func(stri
 		if ctx.Err() != nil || errors.Is(err, io.EOF) {
 			_, _ = fmt.Fprint(stream.Writer, "\r\n")
 			if ctx.Err() != nil {
-				return "", ctx.Err()
+				return "", lang.Localize(ctx.Err())
 			}
 			// The editor returns EOF for Ctrl+C and for Ctrl+D on an empty line.
-			return "", context.Canceled
+			return "", lang.Localize(context.Canceled)
 		}
 		if errors.Is(err, term.ErrPasteIndicator) {
 			return line, nil

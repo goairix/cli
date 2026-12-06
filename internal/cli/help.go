@@ -1,0 +1,104 @@
+package cli
+
+import (
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"slices"
+	"strings"
+
+	"github.com/goairix/cli/internal/locale"
+)
+
+// Command syntax is shared by explicit help and invalid invocations.
+var syntax = map[string]locale.Message{
+	"new":                  {En: "goairix new <name> --go-module <path> --components <list> [--dry-run]", Zh: "goairix new <名称> [--go-module <模块路径>] [--components <组件列表>] [--dry-run]"},
+	"add":                  {En: "goairix add <component...> [--dry-run]", Zh: "goairix add <组件...> [--dry-run]"},
+	"module":               {En: moduleUsage, Zh: "goairix module add <名称> [--dry-run]"},
+	"module add":           {En: moduleUsage, Zh: "goairix module add <名称> [--dry-run]"},
+	"version":              {En: "goairix version", Zh: "goairix version"},
+	"stack init":           {En: "goairix stack init <name>", Zh: "goairix stack init <名称>"},
+	"stack service":        {En: "goairix stack service add <path> [--as alias] | new <name> --go-module <module> --components <list> [--dir path] [--dry-run]", Zh: "goairix stack service add <路径> 或 goairix stack service new <名称>，使用 --help 查看选项"},
+	"stack service add":    {En: "goairix stack service add <path> [--as alias] [--dry-run]", Zh: "goairix stack service add <路径> [--as <别名>] [--dry-run]"},
+	"stack service new":    {En: "goairix stack service new <name> [--go-module <module>] [--components <list>] [--dir path] [--dry-run]", Zh: "goairix stack service new <名称> [--go-module <模块路径>] [--components <组件列表>] [--dir <目录>] [--dry-run]"},
+	"stack config":         {En: "goairix stack config publish <alias> --file <yaml>", Zh: "goairix stack config publish <服务别名> --file <配置文件>"},
+	"stack config publish": {En: "goairix stack config publish <alias> --file <yaml>", Zh: "goairix stack config publish <服务别名> --file <配置文件>"},
+	"stack up":             {En: "goairix stack up [--bootstrap]", Zh: "goairix stack up [--bootstrap]"},
+	"stack down":           {En: "goairix stack down", Zh: "goairix stack down"},
+	"stack status":         {En: "goairix stack status", Zh: "goairix stack status"},
+	"stack plan":           {En: "goairix stack plan", Zh: "goairix stack plan"},
+}
+
+func commandUsage(lang locale.Language, cmd string) string {
+	return lang.Text("usage: ", "用法：") + syntax[cmd].In(lang)
+}
+
+func isHelp(arg string) bool { return arg == "-h" || arg == "--help" }
+
+// Recognize command help before a token can be consumed as a name or path.
+// Commands with value-taking options delegate trailing help to their FlagSet.
+func helpCommand(args []string) string {
+	for n := min(3, len(args)-1); n > 0; n-- {
+		cmd := strings.Join(args[:n], " ")
+		if _, known := syntax[cmd]; !known {
+			continue
+		}
+		if isHelp(args[n]) {
+			return cmd
+		}
+		switch cmd {
+		case "add", "module add", "stack init", "stack up":
+			if isHelp(args[len(args)-1]) && !slices.Contains(args[n:], "--") {
+				return cmd
+			}
+		}
+		break
+	}
+	return ""
+}
+
+// Named flag sets also accept help after the positional argument.
+func parseFlags(f *flag.FlagSet, args []string, lang locale.Language, out io.Writer) error {
+	if lang != locale.Chinese {
+		f.SetOutput(out)
+		return f.Parse(args)
+	}
+	// The standard flag package prints English diagnostics before returning its error.
+	f.SetOutput(io.Discard)
+	f.Usage = func() {}
+	err := f.Parse(args)
+	if err == nil {
+		return nil
+	}
+	if errors.Is(err, flag.ErrHelp) {
+		if _, writeErr := fmt.Fprintln(out, commandUsage(lang, f.Name())); writeErr != nil {
+			return writeErr
+		}
+		var writeErr error
+		f.VisitAll(func(option *flag.Flag) {
+			if writeErr == nil {
+				_, writeErr = fmt.Fprintf(out, "  --%s  %s\n", option.Name, option.Usage)
+			}
+		})
+		if writeErr != nil {
+			return writeErr
+		}
+		return err
+	}
+	msg := err.Error()
+	for _, p := range []struct{ prefix, label string }{
+		{"flag provided but not defined: ", "未知选项 "}, {"flag needs an argument: ", "选项缺少参数："},
+		{"bad flag syntax: ", "选项格式错误："},
+	} {
+		if value, ok := strings.CutPrefix(msg, p.prefix); ok {
+			return errors.New(p.label + value)
+		}
+	}
+	// Only --dry-run is boolean. All other registered flag values are strings.
+	var value string
+	if _, scanErr := fmt.Sscanf(msg, "invalid boolean value %q for -dry-run:", &value); scanErr == nil {
+		return fmt.Errorf("--dry-run 的值 %q 无效，请输入 true 或 false", value)
+	}
+	return fmt.Errorf("选项无效：%w", err)
+}

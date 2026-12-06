@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/goairix/cli/internal/locale"
 )
 
 type serviceObservation struct {
@@ -90,7 +92,35 @@ func waitListening(ctx context.Context, builder, id string, o serviceObservation
 	return nil
 }
 
-func Status(ctx context.Context, root string) (string, error) {
+// Stage names are persisted by older versions. Translate only the display copy.
+func statusStage(lang locale.Language, stage string) string {
+	if stage == "" {
+		return lang.Text("not applied", "尚未部署")
+	}
+	if lang != locale.Chinese {
+		return stage
+	}
+	switch stage {
+	case "applied":
+		return "已部署"
+	case "stopped":
+		return "已停止"
+	}
+	for _, p := range []struct{ prefix, label string }{
+		{"creating network ", "正在创建网络 "}, {"creating ", "正在创建 "}, {"created ", "已创建 "},
+		{"removing ", "正在移除 "}, {"removed ", "已移除 "}, {"withdrawn ", "已注销 "},
+	} {
+		if name, ok := strings.CutPrefix(stage, p.prefix); ok {
+			return p.label + name
+		}
+	}
+	if subject, ok := strings.CutPrefix(stage, "verified "); ok && strings.HasSuffix(subject, " registration") {
+		return "已验证注册：" + strings.TrimSuffix(subject, " registration")
+	}
+	return stage
+}
+
+func Status(ctx context.Context, root string, lang locale.Language) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
 	real, err := checkStackDirectory(root)
@@ -112,20 +142,17 @@ func Status(ctx context.Context, root string) (string, error) {
 		return "", err
 	}
 	var out strings.Builder
-	stage := r.Stage
-	if stage == "" {
-		stage = "not applied"
-	}
-	fmt.Fprintf(&out, "Project %s: %s\n", r.Project, stage)
+	stage := statusStage(lang, r.Stage)
+	fmt.Fprintf(&out, lang.Text("Project %s: %s\n", "项目 %s：%s\n"), r.Project, stage)
 	var l imageLock
 	if b, e := os.ReadFile(filepath.Join(real, "goairix.stack.lock")); e == nil {
 		_ = yaml.Unmarshal(b, &l)
 	}
 	evidence := func(enabled bool) string {
 		if enabled {
-			return "unverified"
+			return lang.Text("unverified", "尚未验证")
 		}
-		return "disabled"
+		return lang.Text("disabled", "已关闭")
 	}
 	for _, name := range keys(r.Resources) {
 		rec := r.Resources[name][0]
@@ -135,9 +162,9 @@ func Status(ctx context.Context, root string) (string, error) {
 		}
 		state := a.State
 		if a.ID == "" {
-			state = "absent"
+			state = lang.Text("absent", "不存在")
 		} else if rec.Kind == "network" {
-			state = "present"
+			state = lang.Text("present", "已存在")
 		}
 		fmt.Fprintf(&out, "%s %s: %s (%s)\n", rec.Kind, name, state, a.ID)
 		if rec.Kind != "container" {
@@ -151,14 +178,14 @@ func Status(ctx context.Context, root string) (string, error) {
 				name, host string
 				port       int
 			}{{"HTTP", s.HTTPHost, s.HTTP}, {"gRPC", s.GRPCHost, s.GRPC}} {
-				state := "disabled"
+				state := lang.Text("disabled", "已关闭")
 				if p.port > 0 {
-					state = "unverified"
+					state = lang.Text("unverified", "尚未验证")
 					if a.State == "running" && l.Builder != "" {
 						if err := checkListen(ctx, l.Builder, a.ID, p.host, p.port); err == nil {
-							state = "listening"
+							state = lang.Text("listening", "正在监听")
 						} else {
-							state = "TCP probe failed"
+							state = lang.Text("TCP probe failed", "TCP 探测失败")
 						}
 					}
 				}
@@ -166,29 +193,29 @@ func Status(ctx context.Context, root string) (string, error) {
 			}
 			registered := func(proto string, enabled bool) string {
 				if !enabled {
-					return "disabled"
+					return lang.Text("disabled", "已关闭")
 				}
 				if a.State != "running" {
-					return "unverified (container not running)"
+					return lang.Text("unverified (container not running)", "尚未验证（容器未运行）")
 				}
 				rows, err := r.registered(ctx, r.ObservedManifest, s, a.ID, proto)
 				if err != nil {
-					return "unverified (" + err.Error() + ")"
+					return lang.Text("unverified (", "尚未验证 (") + err.Error() + ")"
 				}
 				if len(rows) == 0 {
-					return "absent (registry read)"
+					return lang.Text("absent (registry read)", "注册中心无此实例")
 				}
 				var parts []string
 				for _, row := range rows {
-					parts = append(parts, fmt.Sprintf("%s %s lease %x", row.Instance.Service, row.Instance.Address, row.Instance.Lease))
+					parts = append(parts, fmt.Sprintf(lang.Text("%s %s lease %x", "%s %s 租约 %x"), row.Instance.Service, row.Instance.Address, row.Instance.Lease))
 				}
-				return "registered (" + strings.Join(parts, ", ") + ")"
+				return lang.Text("registered (", "已注册 (") + strings.Join(parts, ", ") + ")"
 			}
-			discovery := "disabled"
+			discovery := lang.Text("disabled", "已关闭")
 			if s.Outbound {
-				discovery = "configured (client connection unverified)"
+				discovery = lang.Text("configured (client connection unverified)", "已配置（尚未验证客户端连接）")
 			}
-			fmt.Fprintf(&out, "  HTTP registration: %s\n  gRPC registration: %s\n  outbound gRPC discovery: %s\n  remote config adopted: %s\n  message consumer: unverified\n", registered("http", s.HTTPRegistry), registered("grpc", s.GRPCRegistry), discovery, evidence(s.RemoteConfig))
+			fmt.Fprintf(&out, lang.Text("  HTTP registration: %s\n  gRPC registration: %s\n  outbound gRPC discovery: %s\n  remote config adopted: %s\n  message consumer: unverified\n", "  HTTP 注册：%s\n  gRPC 注册：%s\n  出站 gRPC 服务发现：%s\n  远程配置已生效：%s\n  消息消费者：尚未验证\n"), registered("http", s.HTTPRegistry), registered("grpc", s.GRPCRegistry), discovery, evidence(s.RemoteConfig))
 		}
 	}
 	for _, alias := range keys(r.Managed) {
@@ -205,20 +232,20 @@ func Status(ctx context.Context, root string) (string, error) {
 		}
 		ready, err := c.verifyMembers(ctx)
 		if ready {
-			fmt.Fprintf(&out, "etcd %s: quorum and leader verified (cluster %s, %d/%d endpoints", alias, c.ClusterID, len(c.online), len(c.Volumes))
+			fmt.Fprintf(&out, lang.Text("etcd %s: quorum and leader verified (cluster %s, %d/%d endpoints", "etcd %s：已验证多数派和主节点（集群 %s，%d/%d 个端点"), alias, c.ClusterID, len(c.online), len(c.Volumes))
 			if len(c.online) < len(c.Volumes) {
-				out.WriteString(", degraded")
+				out.WriteString(lang.Text(", degraded", "，已降级"))
 			}
-			out.WriteString(")\n")
+			out.WriteString(lang.Text(")\n", "）\n"))
 			for _, member := range keys(c.Volumes) {
-				state := "offline"
+				state := lang.Text("offline", "离线")
 				if slices.Contains(c.online, member) {
-					state = "verified member " + c.Members[member]
+					state = lang.Text("verified member ", "已验证成员 ") + c.Members[member]
 				}
 				fmt.Fprintf(&out, "  %s: %s\n", memberURL(member, 2379), state)
 			}
 		} else {
-			fmt.Fprintf(&out, "etcd %s: unavailable (%v)\n", alias, err)
+			fmt.Fprintf(&out, lang.Text("etcd %s: unavailable (%v)\n", "etcd %s：不可用（%v）\n"), alias, err)
 		}
 	}
 	if r.Observer.HelperImage != "" {
@@ -229,7 +256,7 @@ func Status(ctx context.Context, root string) (string, error) {
 			}
 			binding, ok := observedEndpointKey(r.ObservedManifest, name)
 			for _, ep := range b.Endpoints {
-				result := "unverified (no read scope)"
+				result := lang.Text("unverified (no read scope)", "尚未验证（没有读取权限）")
 				if ok {
 					b.Endpoints = []string{ep}
 					binding.Root = real
@@ -240,14 +267,14 @@ func Status(ctx context.Context, root string) (string, error) {
 					if e != nil {
 						result = e.Error()
 					} else if len(response) > 0 {
-						result = "verified cluster " + response[0].ClusterID
+						result = lang.Text("verified cluster ", "已验证集群 ") + response[0].ClusterID
 					}
 				}
-				fmt.Fprintf(&out, "etcd %s endpoint %s: %s\n", name, ep, result)
+				fmt.Fprintf(&out, lang.Text("etcd %s endpoint %s: %s\n", "etcd %s 端点 %s：%s\n"), name, ep, result)
 			}
 		}
 	}
-	out.WriteString(reportGatewayProbes(ctx, r.AppliedManifest))
+	out.WriteString(reportGatewayProbes(ctx, r.AppliedManifest, lang))
 	return out.String(), nil
 }
 

@@ -2,15 +2,17 @@ package stack_test
 
 import (
 	"context"
-	"github.com/goairix/cli/internal/stack"
-	"gopkg.in/yaml.v3"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
-	"github.com/goairix/cli/internal/stack/helper/wire"
 	clientv3 "go.etcd.io/etcd/client/v3"
+	"gopkg.in/yaml.v3"
+
+	"github.com/goairix/cli/internal/locale"
+	"github.com/goairix/cli/internal/stack"
+	"github.com/goairix/cli/internal/stack/helper/wire"
 )
 
 func TestStackConfigTransactions(t *testing.T) {
@@ -198,8 +200,8 @@ func configFromContainerNetwork(t *testing.T) {
 		t.Fatal("external startup wrote to etcd")
 	}
 	var rev int64
-	err = stack.PublishStackConfig(ctx, root, "order", cfg, rt, func(view string) error {
-		if strings.Contains(view, "sensitive") || strings.Contains(view, "foo") || !strings.Contains(view, f.ClusterID) || !strings.Contains(view, "/config/order") {
+	err = stack.PublishStackConfig(ctx, root, "order", cfg, rt, locale.Chinese, func(view string) error {
+		if !strings.Contains(view, "预览修订号") || strings.Contains(view, "sensitive") || strings.Contains(view, "foo") || !strings.Contains(view, f.ClusterID) || !strings.Contains(view, "/config/order") {
 			t.Errorf("unexpected preview: %s", view)
 		}
 		put, e := f.Client.Put(ctx, "/config/order", "human: latest")
@@ -216,7 +218,7 @@ func configFromContainerNetwork(t *testing.T) {
 	}
 	m.Gateway.RoutesFrom.Key = "/config/order"
 	save()
-	err = stack.PublishStackConfig(ctx, root, "order", cfg, rt, func(string) error { t.Fatal("allowed reserved route preview"); return nil })
+	err = stack.PublishStackConfig(ctx, root, "order", cfg, rt, locale.English, func(string) error { t.Fatal("allowed reserved route preview"); return nil })
 	if err == nil || !strings.Contains(err.Error(), "routes") {
 		t.Fatal(err)
 	}
@@ -225,7 +227,7 @@ func configFromContainerNetwork(t *testing.T) {
 	}
 	m.Gateway.RoutesFrom.Key = "/config/routes"
 	save()
-	if err := stack.PublishStackConfig(ctx, root, "order", cfg, rt, func(string) error { return nil }); err != nil {
+	if err := stack.PublishStackConfig(ctx, root, "order", cfg, rt, locale.English, func(string) error { return nil }); err != nil {
 		t.Fatal(err)
 	}
 	if v, _ := snapshot(); v != "sensitive: foo" {

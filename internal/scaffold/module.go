@@ -18,6 +18,8 @@ import (
 	"text/template"
 
 	"golang.org/x/mod/module"
+
+	"github.com/goairix/cli/internal/locale"
 )
 
 // These additive recipes use the project's Go module and inbound component selection.
@@ -103,7 +105,7 @@ func modulePaths(layout []moduleSource, name string) []string {
 func moduleAvailable(root *os.Root, paths []string) error {
 	for _, path := range paths {
 		if _, err := root.Lstat(path); err == nil {
-			return fmt.Errorf("module conflicts with existing %s", path)
+			return locale.Errorf("module conflicts with existing %s", "业务模块与已有路径 %s 冲突", path)
 		} else if !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}
@@ -114,11 +116,11 @@ func moduleAvailable(root *os.Root, paths []string) error {
 // PlanModule previews the complete, add-only business scaffold in a goairix project.
 func PlanModule(ctx context.Context, root, name string) (ChangeSet, error) {
 	if len(name) > 100 || !businessName.MatchString(name) || token.Lookup(name).IsKeyword() || module.CheckFilePath(name) != nil {
-		return ChangeSet{}, fmt.Errorf("invalid module name %q: use a lowercase Go package name", name)
+		return ChangeSet{}, locale.Errorf("invalid module name %q: use a lowercase Go package name", "模块名 %q 无效，请使用小写 Go 包名", name)
 	}
 	switch name {
 	case "main", "init", "internal", "vendor", "testdata", "shared", "secrets", "uploads":
-		return ChangeSet{}, fmt.Errorf("reserved module name %q", name)
+		return ChangeSet{}, locale.Errorf("reserved module name %q", "%q 是保留的模块名", name)
 	}
 	c, dir, err := openPlan(root)
 	if err != nil {
@@ -182,7 +184,7 @@ func PlanModule(ctx context.Context, root, name string) (ChangeSet, error) {
 			return c, err
 		}
 		if before.Present {
-			return c, fmt.Errorf("%s already exists", src.path)
+			return c, locale.Errorf("%s already exists", "%s 已存在", src.path)
 		}
 		data.Package, data.Type, data.Boundary = src.pkg, src.typ, src.boundary
 		var buf bytes.Buffer

@@ -39,7 +39,7 @@ goairix --lang=zh new greeter
 goairix stack init shop --lang=zh
 ```
 
-确认问题支持输入“是”“否”或 `yes`、`no`，回车接受默认值。组件名、路径和写入清单的选项使用原值。例如，接入已有 etcd 时输入 `external`。运行时诊断和外部工具报错保留原文。
+确认问题支持输入“是”“否”或 `yes`、`no`，回车接受默认值。组件名、路径和写入清单的选项使用原值。例如，接入已有 etcd 时输入 `external`。子命令的 `--help`、输入校验、`stack status` 的状态摘要和配置发布预览会使用中文。Docker 返回的状态码和外部工具的原始诊断仍可用于排查。
 
 ## 创建服务
 

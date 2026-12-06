@@ -24,6 +24,9 @@ func TestStackLifecycleRecovery(t *testing.T) {
 	if out := f.run(f.cli, "stack", "status"); !strings.Contains(out, "quorum and leader verified") {
 		t.Fatal(out)
 	}
+	if out := f.run(f.cli, "--lang=zh", "stack", "status"); !strings.Contains(out, "已部署") || !strings.Contains(out, "已验证多数派和主节点") {
+		t.Fatal(out)
+	}
 	if err := os.Rename(filepath.Join(f.root, stack.ManifestFile), filepath.Join(f.root, "moved.yaml")); err != nil {
 		t.Fatal(err)
 	}

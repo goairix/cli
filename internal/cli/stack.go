@@ -31,14 +31,14 @@ func stackCommand(ctx context.Context, lang locale.Language, root string, args [
 	if len(args) == 0 {
 		return errors.New(help)
 	}
-	prompts := stackPrompts{lang: lang, read: newPromptReader(ctx, in, out), output: out}
+	prompts := stackPrompts{lang: lang, read: newPromptReader(ctx, lang, in, out), output: out}
 	switch args[0] {
 	case "help", "--help", "-h":
 		_, err := fmt.Fprintln(out, help)
 		return err
 	case "init":
 		if len(args) != 2 {
-			return errors.New(lang.Text("usage: ", "用法：") + "goairix stack init <name>")
+			return errors.New(commandUsage(lang, "stack init"))
 		}
 		m := stack.Manifest{SchemaVersion: 1, Name: args[1]}
 		if tty {
@@ -53,10 +53,10 @@ func stackCommand(ctx context.Context, lang locale.Language, root string, args [
 		return err
 	case "service":
 		if len(args) < 3 {
-			return errors.New(lang.Text("usage: ", "用法：") + "goairix stack service add <path> [--as alias] | new <name> --go-module <module> --components <list> [--dir path] [--dry-run]")
+			return errors.New(commandUsage(lang, "stack service"))
 		}
 		f := flag.NewFlagSet("stack service "+args[1], flag.ContinueOnError)
-		f.SetOutput(out)
+
 		dry := f.Bool("dry-run", false, lang.Text("validate without writing", "预览修改"))
 		choose := func(a stack.ServiceAttachment) (stack.Service, error) {
 			return prompts.attachBindings(a, tty)
@@ -64,7 +64,7 @@ func stackCommand(ctx context.Context, lang locale.Language, root string, args [
 		switch args[1] {
 		case "add":
 			as := f.String("as", "", lang.Text("service alias", "服务别名"))
-			if err := f.Parse(args[3:]); err != nil {
+			if err := parseFlags(f, args[3:], lang, out); err != nil {
 				return err
 			}
 			if f.NArg() != 0 {
@@ -78,7 +78,7 @@ func stackCommand(ctx context.Context, lang locale.Language, root string, args [
 			module := f.String("go-module", "", lang.Text("Go module", "Go 模块路径"))
 			components := f.String("components", "", lang.Text("comma-separated components", "组件名，用逗号分隔"))
 			dir := f.String("dir", "", lang.Text("new destination", "新服务目录"))
-			if err := f.Parse(args[3:]); err != nil {
+			if err := parseFlags(f, args[3:], lang, out); err != nil {
 				return err
 			}
 			if f.NArg() != 0 {
@@ -125,19 +125,19 @@ func stackCommand(ctx context.Context, lang locale.Language, root string, args [
 		return err
 	case "up":
 		if len(args) > 2 || len(args) == 2 && args[1] != "--bootstrap" {
-			return errors.New(lang.Text("usage: ", "用法：") + "goairix stack up [--bootstrap]")
+			return errors.New(commandUsage(lang, "stack up"))
 		}
 		return stack.Up(ctx, root, len(args) == 2)
 	case "down":
 		if len(args) != 1 {
-			return errors.New(lang.Text("usage: ", "用法：") + "goairix stack down")
+			return errors.New(commandUsage(lang, "stack down"))
 		}
 		return stack.Down(ctx, root)
 	case "status":
 		if len(args) != 1 {
-			return errors.New(lang.Text("usage: ", "用法：") + "goairix stack status")
+			return errors.New(commandUsage(lang, "stack status"))
 		}
-		status, err := stack.Status(ctx, root)
+		status, err := stack.Status(ctx, root, lang)
 		if err != nil {
 			return err
 		}
@@ -145,21 +145,21 @@ func stackCommand(ctx context.Context, lang locale.Language, root string, args [
 		return err
 	case "config":
 		if len(args) < 3 || args[1] != "publish" {
-			return errors.New(lang.Text("usage: ", "用法：") + "goairix stack config publish <alias> --file <yaml>")
+			return errors.New(commandUsage(lang, "stack config"))
 		}
 		f := flag.NewFlagSet("stack config publish", flag.ContinueOnError)
-		f.SetOutput(out)
+
 		file := f.String("file", "", lang.Text("YAML document", "YAML 配置文件"))
-		if err := f.Parse(args[3:]); err != nil {
+		if err := parseFlags(f, args[3:], lang, out); err != nil {
 			return err
 		}
 		if *file == "" || f.NArg() != 0 {
 			return errors.New(lang.Text("config publish requires --file <yaml>", "config publish 需要提供 --file <yaml>"))
 		}
-		return stack.Publish(ctx, root, args[2], *file, func(message string) error { _, err := fmt.Fprintln(out, message); return err })
+		return stack.Publish(ctx, root, args[2], *file, lang, func(message string) error { _, err := fmt.Fprintln(out, message); return err })
 	case "plan":
 		if len(args) != 1 {
-			return errors.New(lang.Text("usage: ", "用法：") + "goairix stack plan")
+			return errors.New(commandUsage(lang, "stack plan"))
 		}
 		m, err := stack.Load(root)
 		if err != nil {
@@ -213,6 +213,9 @@ func (p *stackPrompts) backend(m *stack.Manifest, purpose string) string {
 		n := p.ask(p.lang.Text("etcd members (1/3)", "etcd 节点数（1 或 3）"), "3")
 		if p.err == nil {
 			b.Members, p.err = strconv.Atoi(n)
+			if p.err != nil {
+				p.err = fmt.Errorf(p.lang.Text("invalid etcd member count %q (use 1 or 3)", "etcd 节点数 %q 无效，请输入 1 或 3"), n)
+			}
 		}
 	case "external":
 		b.Endpoints = strings.FieldsFunc(p.ask(p.lang.Text("etcd URLs (comma separated)", "etcd 地址（多个 URL 用逗号分隔）"), ""), func(r rune) bool { return r == ',' || r == ' ' })

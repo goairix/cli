@@ -10,8 +10,10 @@ import (
 	"path/filepath"
 	"reflect"
 
-	"github.com/goairix/cli/internal/stack/helper/wire"
 	"gopkg.in/yaml.v3"
+
+	"github.com/goairix/cli/internal/locale"
+	"github.com/goairix/cli/internal/stack/helper/wire"
 )
 
 func validateConfigDocument(doc []byte) error {
@@ -94,7 +96,7 @@ func SeedStackDocuments(ctx context.Context, root string, m Manifest, r EtcdRunt
 	return nil
 }
 
-func PublishStackConfig(ctx context.Context, root, alias, file string, r EtcdRuntime, preview func(string) error) error {
+func PublishStackConfig(ctx context.Context, root, alias, file string, r EtcdRuntime, lang locale.Language, preview func(string) error) error {
 	m, err := Load(root)
 	if err != nil {
 		return err
@@ -129,7 +131,7 @@ func PublishStackConfig(ctx context.Context, root, alias, file string, r EtcdRun
 	if err != nil {
 		return err
 	}
-	if err := preview(fmt.Sprintf("cluster %s, key %q, preview revision %d, %s", b.ClusterID, s.ConfigKey, resp.Revision, resp.Diff)); err != nil {
+	if err := preview(fmt.Sprintf(lang.Text("cluster %s, key %q, preview revision %d, %s", "集群 %s，配置键 %q，预览修订号 %d，%s"), b.ClusterID, s.ConfigKey, resp.Revision, diffSummary(lang, resp.Diff))); err != nil {
 		return err
 	}
 	current, err := Load(root)
@@ -144,4 +146,23 @@ func PublishStackConfig(ctx context.Context, root, alias, file string, r EtcdRun
 	}
 	_, err = binding.execute(ctx, wire.Request{Operation: "publish", Revision: resp.Revision, Document: doc})
 	return err
+}
+
+// Existing helper images return a redacted summary in one of three wire formats.
+func diffSummary(lang locale.Language, diff string) string {
+	if lang != locale.Chinese {
+		return diff
+	}
+	if diff == "identical bytes" {
+		return "内容相同"
+	}
+	var added, changed, removed, before, after int
+	const fields = "%d top-level fields added, %d changed, %d removed (%d -> %d bytes)"
+	if _, err := fmt.Sscanf(diff, fields, &added, &changed, &removed, &before, &after); err == nil {
+		return fmt.Sprintf("顶层字段新增 %d 个、修改 %d 个、移除 %d 个（%d → %d 字节）", added, changed, removed, before, after)
+	}
+	if _, err := fmt.Sscanf(diff, "document changed (%d -> %d bytes)", &before, &after); err == nil {
+		return fmt.Sprintf("文档已更改（%d → %d 字节）", before, after)
+	}
+	return "无法解析变更摘要"
 }

@@ -37,7 +37,7 @@ func splitLanguage(args []string) (locale.Language, []string, error) {
 		case locale.English, locale.Chinese:
 			lang = locale.Language(value)
 		default:
-			return lang, nil, fmt.Errorf("invalid --lang %q (en, zh)", value)
+			return lang, nil, fmt.Errorf(lang.Text("invalid --lang %q (en, zh)", "--lang 的值 %q 无效，请使用 en 或 zh"), value)
 		}
 	}
 	return lang, command, nil

@@ -10,6 +10,8 @@ import (
 	"strings"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/goairix/cli/internal/locale"
 )
 
 // gatewayCommit is the peeled, immutable source of the published gateway v0.3.0.
@@ -183,7 +185,7 @@ func prepareStackRuntime(ctx context.Context, root string, p Plan, network, buil
 	return SeedStackDocuments(ctx, root, m, r, routes)
 }
 
-func Publish(ctx context.Context, root, alias, file string, preview func(string) error) error {
+func Publish(ctx context.Context, root, alias, file string, lang locale.Language, preview func(string) error) error {
 	return WithStackLock(ctx, root, func() error {
 		m, err := Load(root)
 		if err != nil {
@@ -193,7 +195,7 @@ func Publish(ctx context.Context, root, alias, file string, preview func(string)
 			return err
 		}
 		if m.Services[alias].ConfigKey == "" {
-			return fmt.Errorf("service %s has no configKey", alias)
+			return fmt.Errorf(lang.Text("service %s has no configKey", "服务 %s 未绑定 configKey"), alias)
 		}
 		network, builder, managed, err := RuntimeInputs(ctx, root)
 		if err != nil {
@@ -203,6 +205,6 @@ func Publish(ctx context.Context, root, alias, file string, preview func(string)
 		if err != nil {
 			return err
 		}
-		return PublishStackConfig(ctx, root, alias, file, runtime, preview)
+		return PublishStackConfig(ctx, root, alias, file, runtime, lang, preview)
 	})
 }
