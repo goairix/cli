@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"bufio"
 	"context"
 	"errors"
 	"flag"
@@ -20,6 +19,7 @@ func stackCommand(ctx context.Context, root string, args []string, in io.Reader,
 	if len(args) == 0 {
 		return errors.New(stackUsage)
 	}
+	prompts := stackPrompts{read: newPromptReader(ctx, in, out), output: out}
 	switch args[0] {
 	case "help", "--help", "-h":
 		_, err := fmt.Fprintln(out, stackUsage)
@@ -30,7 +30,7 @@ func stackCommand(ctx context.Context, root string, args []string, in io.Reader,
 		}
 		m := stack.Manifest{SchemaVersion: 1, Name: args[1]}
 		if tty {
-			if err := stackWizard(&m, in, out); err != nil {
+			if err := prompts.initStack(&m); err != nil {
 				return err
 			}
 		}
@@ -46,7 +46,6 @@ func stackCommand(ctx context.Context, root string, args []string, in io.Reader,
 		f := flag.NewFlagSet("stack service "+args[1], flag.ContinueOnError)
 		f.SetOutput(out)
 		dry := f.Bool("dry-run", false, "validate without writing")
-		prompts := stackPrompts{reader: bufio.NewReader(in), output: out}
 		choose := func(a stack.ServiceAttachment) (stack.Service, error) {
 			return prompts.attachBindings(a, tty)
 		}
@@ -166,7 +165,7 @@ func stackCommand(ctx context.Context, root string, args []string, in io.Reader,
 }
 
 type stackPrompts struct {
-	reader *bufio.Reader
+	read   func(string) (string, error)
 	output io.Writer
 	err    error
 }
@@ -175,11 +174,8 @@ func (p *stackPrompts) ask(label, fallback string) string {
 	if p.err != nil {
 		return ""
 	}
-	if _, p.err = fmt.Fprintf(p.output, "%s [%s]: ", label, fallback); p.err != nil {
-		return ""
-	}
 	var line string
-	line, p.err = p.reader.ReadString('\n')
+	line, p.err = p.read(fmt.Sprintf("%s [%s]: ", label, fallback))
 	if p.err != nil {
 		return ""
 	}
@@ -195,6 +191,9 @@ func (p *stackPrompts) backend(m *stack.Manifest, purpose string) string {
 		return name
 	}
 	mode := p.ask("etcd source (managed/external)", "managed")
+	if p.err != nil {
+		return name
+	}
 	b := stack.Backend{Driver: "etcd", Mode: mode}
 	switch mode {
 	case "managed":
@@ -236,8 +235,7 @@ func (p *stackPrompts) grpcTargets(s *stack.Service) {
 	}
 }
 
-func stackWizard(m *stack.Manifest, in io.Reader, out io.Writer) error {
-	p := stackPrompts{reader: bufio.NewReader(in), output: out}
+func (p *stackPrompts) initStack(m *stack.Manifest) error {
 	m.Backends = map[string]stack.Backend{}
 	mode := p.ask("HTTP gateway (none/managed/external)", "none")
 	if mode != "none" {
@@ -284,6 +282,6 @@ func stackWizard(m *stack.Manifest, in io.Reader, out io.Writer) error {
 	if err := m.Validate(); err != nil {
 		return err
 	}
-	_, err := fmt.Fprint(out, (stack.Plan{Manifest: *m}).String())
+	_, err := fmt.Fprint(p.output, (stack.Plan{Manifest: *m}).String())
 	return err
 }

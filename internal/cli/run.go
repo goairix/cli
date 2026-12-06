@@ -2,7 +2,6 @@
 package cli
 
 import (
-	"bufio"
 	"context"
 	"errors"
 	"flag"
@@ -76,7 +75,7 @@ func create(ctx context.Context, root string, args []string, in io.Reader, out i
 	if err != nil {
 		return err
 	}
-	reader := bufio.NewReader(in)
+	read := newPromptReader(ctx, in, out)
 	var missing []string
 	prompt := func(value *string, key, question, fallback string) error {
 		if *value != "" {
@@ -86,11 +85,8 @@ func create(ctx context.Context, root string, args []string, in io.Reader, out i
 			missing = append(missing, key)
 			return nil
 		}
-		if _, err := fmt.Fprint(out, question); err != nil {
-			return err
-		}
-		line, e := reader.ReadString('\n')
-		if e != nil && len(line) == 0 {
+		line, e := read(question)
+		if e != nil && (line == "" || !errors.Is(e, io.EOF)) {
 			return e
 		}
 		*value = strings.TrimSpace(line)

@@ -3,6 +3,7 @@ module github.com/goairix/cli
 go 1.26.11
 
 require (
+	github.com/muesli/cancelreader v0.2.2
 	go.etcd.io/etcd/client/v3 v3.6.14
 	go.uber.org/zap v1.27.0
 	golang.org/x/mod v0.41.0
