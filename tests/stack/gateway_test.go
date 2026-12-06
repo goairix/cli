@@ -292,6 +292,26 @@ func TestStackGatewayAdmission(t *testing.T) {
 		if err != nil || len(next.Kvs) != 1 || next.Kvs[0].Lease != first.Kvs[0].Lease {
 			t.Fatal("lease changed")
 		}
+		// A targeted reload republishes this service on its existing network namespace.
+		holder := f.project + "-ns-hello"
+		holderID := f.run("docker", "inspect", "-f", "{{.Id}} {{.State.StartedAt}}", holder)
+		configPath := filepath.Join(serviceDir, "configs", "config.yaml")
+		source, err := os.ReadFile(configPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(configPath, append(source, []byte("\ndev_revision: 2\n")...), 0600); err != nil {
+			t.Fatal(err)
+		}
+		f.run(f.cli, "stack", "dev", "hello")
+		if got := f.run("docker", "inspect", "-f", "{{.Id}} {{.State.StartedAt}}", holder); got != holderID {
+			t.Fatalf("dev replaced namespace holder: %s -> %s", holderID, got)
+		}
+		if updated := readObserved(); updated.Lease == 0 || updated.Lease == first.Kvs[0].Lease {
+			t.Fatalf("target registration did not renew: %+v", updated)
+		}
+		checkProtocolAddresses(t, f, backend, netName, serviceDir)
+		gatewayHello(t, addr)
 		lease, err := backend.Client.Grant(t.Context(), 180)
 		if err != nil {
 			t.Fatal(err)
