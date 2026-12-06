@@ -9,13 +9,13 @@ import (
 	"{{.Module}}/internal/infrastructure/config"
 )
 
-func (a *App) update(next *config.Config) {
+func (app *App) update(next *config.Config) {
 	config.Publish(next)
-	a.limit.Store(int64(next.Hello.MaxNameRunes))
+	app.limit.Store(int64(next.Hello.MaxNameRunes))
 	var keys []string
-	changedKeys(reflect.ValueOf(*a.Config), reflect.ValueOf(*next), "", &keys)
+	changedKeys(reflect.ValueOf(*app.Config), reflect.ValueOf(*next), "", &keys)
 	if len(keys) > 0 {
-		a.Logger.Info("configuration changes require restart", zap.Strings("fields", keys))
+		app.Logger.Info("configuration changes require restart", zap.Strings("fields", keys))
 	}
 }
 
