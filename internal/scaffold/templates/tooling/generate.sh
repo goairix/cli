@@ -11,7 +11,7 @@ all|proto)
   (cd api && PATH="$(dirname "$gen"):$(dirname "$grpc"):$PATH" "$buf" generate)
   if [ -d api/generated/go ]; then
    imports=$("$tools/resolve.sh" goimports)
-   find api/generated/go -type f -name '*_grpc.pb.go' -exec gofmt -w -r 'interface{} -> any' {} +
+   find api/generated/go -type f -name '*_grpc.pb.go' -exec gofmt -w -r 'interface{ } -> any' {} +
    find api/generated/go -type f -name '*.pb.go' -exec "$imports" -w {} +
   fi
   if [ -f api/go.mod ]; then (cd api && go mod tidy); fi

@@ -59,7 +59,7 @@ proto: proto-lint proto-format proto-gen
 
 proto-gen:
 	cd api && buf generate
-	find api/generated/go -name '*_grpc.pb.go' -exec gofmt -w -r 'interface{} -> any' {} +
+	find api/generated/go -name '*_grpc.pb.go' -exec gofmt -w -r 'interface{ } -> any' {} +
 	goimports -w api/generated/go
 
 proto-lint:
