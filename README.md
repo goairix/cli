@@ -34,7 +34,7 @@ goairix version
 ```sh
 goairix new greeter --go-module example.com/team/greeter --components http
 cd greeter
-make run
+GOWORK=off go run .
 ```
 
 在另一个终端验证 Hello 接口：
@@ -44,11 +44,21 @@ curl 'http://localhost:8080/hello?name=Goairix'
 # {"greeting":"Hello, Goairix!"}
 ```
 
-`new` 会初始化 Git 的 `main` 分支并安装提交钩子。运行配置在 `configs/config.yaml`。将 `.goairix.yaml` 随代码提交，它记录组件选择、模板版本、摘要和 app 基线。其他开发者检出这个服务后，可用 `make install-hooks` 安装钩子。
+`new` 会初始化 Git 的 `main` 分支并安装提交钩子。运行配置在 `configs/config.yaml`。将 `.goairix.yaml` 随代码提交，它记录组件选择、模板版本、摘要和 app 基线。检出服务后执行 `make init` 可准备开发工具、安装钩子并从示例创建本地 `.env`。将 Go 可执行目录加入 `PATH` 后，`make run` 会重新生成 Wire 装配，随后通过 Fresh 监听源码变化并重启服务。
 
 ## 生成项目的结构
 
 当前模板以 `goairix/app@326935d` 为基线。业务目录只包含 `hello`，从接口层调用应用用例、领域服务和仓储。Wire 在 `internal/di/wire.go` 中通过一个 `initApp` 装配整个服务。所选组件的启停由生成项目的配置控制。
+
+| 路径 | 在项目中的职责 |
+| --- | --- |
+| `main.go`、`cmd/app/` | 进程入口、配置路径、启动与优雅关闭 |
+| `configs/`、`.env.example` | 默认配置和可用的环境变量。只生成所选组件的配置 |
+| `internal/interfaces/` | HTTP、gRPC 和 WebSocket 入站协议适配，随组件生成 |
+| `internal/application/hello/`、`internal/domain/hello/` | Hello 用例、领域规则与仓储契约 |
+| `internal/infrastructure/` | 配置、资源生命周期所用的适配器、仓储实现和服务监听 |
+| `internal/di/` | Wire 的 `initApp`、基础设施 provider 及 `modules/hello.go` 业务集合 |
+| `Makefile`、`dev-run.conf`、`scripts/` | 日常生成、热重载、测试、Git hooks，以及 gRPC 项目使用的 IDE 配置 |
 
 选择 `grpc-server` 后，服务同时拥有独立的 `api/go.mod`、Hello 协议和生成的客户端。首次创建时根模块从同仓库的 `./api` 加载契约，可直接构建。如何独立发布契约、供其他服务按版本引用，见生成项目的 `api/README.md`。
 
@@ -73,6 +83,8 @@ goairix add redis
 ```
 
 预览会列出涉及的文件和配置键。正式追加时，CLI 使用项目锁定的模板，在副本中生成、构建并测试；与本地修改冲突时会报告具体位置。升级 CLI 后仍可追加组件，缺少历史模板时会从对应 Release 下载并校验。连接外部服务前，在项目配置中填写地址和凭据并启用对应组件。
+
+使用 Redis 保存本地分片上传状态时，本版与 app 共用默认前缀 `fs:multipart:`。旧模板项目继续用原锁追加组件时仍使用原前缀。若手工迁移已上线的骨架，先完成使用旧项目前缀的在途上传，或迁移对应的 Redis 状态。
 
 ## 添加业务模块
 
@@ -107,3 +119,28 @@ internal/
 如果早期项目已经用 `internal/di/gateway.go` 声明业务模块的 `GatewayModuleSet`，先把该文件重命名为同目录的 `gateway_module.go`，再运行 `goairix add gateway`。
 
 领域服务和应用服务的构造函数返回接口。添加模块后，在对应接口中定义用例或领域规则，并在默认实现中实现方法。当前模板在 `internal/di/module.go` 的 `ModulesSet` 汇总业务集合。接入实际用例时，把 `modules.UserModuleSet` 加入集合，让对应入口的构造函数接收处理器，运行 `make wire`，再注册 HTTP 路由、RPC 方法或消息订阅。生成骨架本身不会对外开放新接口。
+
+## 工具如何工作
+
+生成服务只需要安装 CLI、Go 和 Git。首次运行时需要能下载所选组件及其生成工具。服务提交了 Wire 代码和所选协议的 Go 绑定，其他开发者检出后可直接执行 `GOWORK=off go test ./...`。需要改装配或协议时，可在服务根目录运行以下命令。
+
+| 命令 | 用途 |
+| --- | --- |
+| `make init` | 安装 Fresh、Wire 和钩子使用的 goimports、shadow、golangci-lint。gRPC 服务端另装 Buf 和两个 Go 代码生成插件 |
+| `make wire`、`make wire-show` | 更新 `internal/di/wire_gen.go` 或查看 Wire 装配 |
+| `make run` | 生成 Wire 并按 `dev-run.conf` 热重载 |
+| `make proto`、`make proto-breaking` | gRPC 服务端检查、格式化、生成契约，或与已有 API 标签比较 |
+| `make test`、`make lint` | 执行测试与静态检查。选择 gRPC 服务端时，`make test` 也覆盖独立的 `api` 模块 |
+
+CLI 维护者在 `internal/scaffold/templates/` 下维护模板。公共骨架位于 `base/`，组件在 `components/`，`manifest.json` 记录来源、输出路径和权限。模板格式 3 的 `tooling/` 只供 CLI 在临时目录使用。
+
+| CLI 内部文件 | 实际用途 |
+| --- | --- |
+| `tooling/versions.lock` | 指定每个可执行工具的命令、版本、源码和校验依据 |
+| `tooling/source/go.mod.raw`、`go.sum.raw` | 锁定构建工具所用的 Go 模块图及校验和，例如可在 Go 1.26 下运行的 Wire 与 x/tools 组合 |
+| `tooling/resolve.sh` | 按锁构建工具，按工具链、平台和锁摘要缓存。每次复用都检查可执行文件的摘要 |
+| `tooling/publish.go.raw` | 将构建成功的可执行文件目录原子移入本机缓存，供并发生成复用 |
+| `tooling/modules.sum` | 为生成项目的 Go 依赖提供已知校验和。与已有项目校验和冲突时，停止生成 |
+| `tooling/generate.sh` | 在待生成的服务目录执行 Buf、整理依赖、运行 Wire。首次创建和追加组件都使用项目锁定模板包里的这份脚本 |
+
+`GOAIRIX_TOOL_CACHE` 可指定可执行工具的缓存目录。模板归档单独按 `.goairix.yaml` 中的 SHA-256 校验和缓存。历史格式 1、2 的项目继续使用各自模板包里的生成流程。新项目的 Makefile 和 Git 钩子直接从 `PATH` 调用开发工具，团队成员可以在自己的开发环境使用它们。

@@ -1,14 +1,165 @@
 # {{.Name}}
 
-模块 `{{.Module}}`。初始业务为 Hello，领域规则、应用用例、协议入口和基础设施分别在 `internal/` 对应的层中。
+`{{.Module}}` 是一个独立的 Go 服务，初始业务为 Hello。给定姓名，应用会读取问候模板并返回一句问候。当前项目包含 {{range $i, $component := .Components}}{{if $i}}、{{end}}`{{$component}}`{{end}} 组件。
 
-```sh
-make install-hooks
-make test
-make run
+## 本地启动
+
+在项目根目录使用 Go 1.26.11。`goairix new` 已生成 Wire 装配代码{{if .Has "grpc-server"}}和 Protobuf 绑定{{end}}。检出完整项目后，可以直接用 Go 命令运行，也可以使用 Makefile 初始化开发环境。
+
+{{if or (.Has "database") (.Has "redis") (.Has "mq") (and (.Has "grpc-server") (.Has "registry"))}}首次只想在本机运行 Hello 时，在 [configs/config.yaml](configs/config.yaml) 中调整以下设置，即可使用本地资源。
+
+{{if .Has "database"}}- 将 `database.enabled` 和 `database.migration.enabled` 都设为 `false`，问候模板从内存读取。
+{{end}}{{if .Has "redis"}}- 将 `redis.enabled` 设为 `false`，将 `cache.driver` 设为 `memory`，问候模板缓存在本进程。
+{{end}}{{if .Has "mq"}}- 将 `message_queue.driver` 设为 `memory`，保留 `message_queue.enabled` 与 `server.event.enabled`，在本进程收发消息。
+{{end}}{{if and (.Has "grpc-server") (.Has "registry")}}- 将 `etcd.grpc.enabled` 设为 `false`，本地 gRPC 可直接调用。
+{{end}}
+{{end}}```sh
+export GOWORK=off
+go run .
 ```
 
-{{if .Has "http"}}HTTP 问候示例 `curl 'http://localhost:8080/hello?name=Goairix'`。
-{{end}}{{if .Has "grpc-server"}}客户端导入、本地联调及 `api/vX.Y.Z` 标签发布方式见 [gRPC 契约说明](api/README.md)。
+服务会持续运行，按 Ctrl+C 退出。默认读取工作目录下的 `configs/config.yaml`，也可用 `go run . -config /path/to/config.yaml` 指定文件。需要覆盖单项配置时，将 [.env.example](.env.example) 复制为 `.env` 并取消相应行的注释。已有进程环境变量优先于 `.env`，两者均可覆盖对应的 YAML 配置项。
+
+## 验证服务
+{{if not (or (.Has "http") (.Has "grpc-server") (.Has "websocket"))}}
+此项目的运行入口为{{if .Has "mq"}}消息消费{{if .Has "health"}}和健康监听{{end}}{{else}}健康监听{{end}}。要单独验证 Hello 的问候逻辑，可运行 `go test ./internal/application/hello/service -run TestSayHelloUsesCurrentLimitAndGreeting`。
+{{end}}{{if .Has "http"}}
+### HTTP
+
+在另一个终端请求默认的 Gin 监听端口。请求头 `X-Request-ID` 可用于在服务日志中查找本次调用。
+
+```sh
+curl -sS -H 'X-Request-ID: demo-1' 'http://127.0.0.1:8080/hello?name=Goairix'
+# {"greeting":"Hello, Goairix!"}
+curl -sS http://127.0.0.1:8080/health
+# {"status":"ok"}
+```
+
+空姓名或超长姓名返回 HTTP 400。修改监听地址使用 `server.http.host` 和 `server.http.port`，端口也可用 `SERVER_HTTP_PORT` 覆盖。
+{{end}}{{if .Has "grpc-server"}}
+### gRPC
+
+服务默认监听 3000 端口。安装了 `grpcurl` 时，可在项目根目录使用本地协议描述调用 Hello。
+
+```sh
+grpcurl -plaintext -import-path api -proto proto/hello/v1/{{.ProtoFilePrefix}}_hello.proto \
+  -d '{"name":"Goairix","requestId":"demo-1"}' 127.0.0.1:3000 \
+  {{.ProtoNamespace}}.hello.v1.HelloService/SayHello
+```
+
+响应包含问候语、请求 ID 和处理请求的实例名。`INSTANCE_ID` 可区分同一服务的多个实例，缺省取 `app.name`。客户端导入、协议生成、兼容性检查和独立模块发布见 [gRPC 契约说明](api/README.md)。
+{{end}}{{if .Has "websocket"}}
+### WebSocket
+
+WebSocket 使用独立端口，默认地址为 `ws://127.0.0.1:4000/ws`。将 `SECURITY_JWT_ISSUER`、`SECURITY_JWT_AUDIENCE` 和 `SECURITY_JWT_SECRET` 配成与签发方一致的值。握手时用 `Authorization: Bearer <token>` 传入 HS256 访问令牌，浏览器客户端也可通过 `?token=<token>` 传入。令牌须含匹配的 `iss`、`aud`、有效期 `exp`、用户标识 `sub`、`token_use: "access"` 和 `user_type: "user"`。
+
+连接成功后发送文本帧 `{"name":"Goairix"}`，响应中的 `greeting` 为问候语，`user_id` 对应令牌的 `sub`。凭据无效时握手返回 HTTP 401。
+{{end}}{{if .Has "mq"}}
+### 消息消费
+
+`server.event.enabled` 控制 Hello 消费者，`message_queue.enabled` 控制收发所用的队列。默认使用 RabbitMQ，地址和凭据在 `message_queue.amqp` 中。{{if .Has "redis"}}选择 `message_queue.driver: redis` 时，连接使用 `redis.mq`。{{end}}同一进程内联调可使用 `memory` 驱动，跨进程联调使用共享的消息代理和相同的 `message_queue.prefix`。
+
+启动消费者后，向逻辑主题 `hello.greeted.v1` 发布 JSON 消息，例如 `{"request_id":"demo-1","served_by":"{{.Name}}"}`。消费者记录 `hello event consumed` 及两个字段。内存收发与事件处理可单独验证。
+
+```sh
+go test ./internal/infrastructure/pkg/mq -run TestEnabledQueueRoundTrip
+go test ./internal/infrastructure/event -run TestConsumeHelloJSON
+```
+{{end}}{{if .Has "health"}}
+### 健康监听
+
+独立健康端口使用 TCP，连接成功时写回 `running` 并关闭连接。可将容器 TCP 探针指向 `server.health.port`，默认端口为 5000。装有 netcat 时可在本机验证。
+
+```sh
+nc 127.0.0.1 5000
+```
 {{end}}
-组件选择与模板摘要保存在 `.goairix.yaml`。在项目根目录执行 `goairix add <组件> --dry-run` 查看追加内容。运行配置在 `configs/config.yaml`，启用外部服务前请配置相应地址与凭据。
+## 目录与调用流程
+
+| 路径 | 职责 |
+| --- | --- |
+| `main.go`、`cmd/app/` | 解析配置路径，启动服务，处理退出信号并释放资源 |
+{{if or (.Has "http") (.Has "grpc-server") (.Has "websocket")}}| `internal/interfaces/` | {{if .Has "http"}}`http/` 将查询参数映射为用例命令。{{end}}{{if .Has "grpc-server"}}`grpc/` 在服务注册表绑定 Protobuf 处理器。{{end}}{{if .Has "websocket"}}`websocket/` 校验握手身份并处理消息帧。{{end}} |
+{{end}}| `internal/application/hello/` | `dto/command/` 和 `dto/response/` 定义用例输入输出，`service/` 编排 SayHello |
+| `internal/domain/hello/` | `valueobject/` 校验姓名，`service/` 通过仓储接口读取模板，`model/` 生成问候语 |
+| `internal/infrastructure/` | `config/` 加载配置，`persistence/repository/hello/` 实现仓储，`server/` 管理监听器 |
+| `internal/di/` | `wire.go` 定义注入入口，`modules/hello.go` 声明 Hello 的构造函数，`module.go` 汇总业务模块 |
+{{if .Has "grpc-server"}}| `api/` | 独立的 Go 契约模块，维护协议和生成的客户端、服务端绑定 |
+{{end}}| `scripts/hooks/`、`var/` | Git 钩子，以及本地日志、数据和临时文件目录 |
+
+以 `SayHello` 为例，应用服务把原始姓名和当前字符数上限交给领域服务。领域服务去除首尾空白，校验非空、UTF-8 和长度，再通过 `HelloRepository.Greeting` 获取模板，将 `{name}` 替换为通过校验的姓名。默认上限为 64 个 Unicode 字符，可通过 `hello.max_name_runes` 或 `HELLO_MAX_NAME_RUNES` 调整。
+
+扩展业务时，可先用 `goairix module add catalog --dry-run` 预览新模块，再执行 `goairix module add catalog`。实现用例后，将生成的 provider set 加入 `internal/di/module.go`，在对应入口注册处理器，运行 `make wire` 刷新装配代码。追加基础设施组件可用 `goairix add <组件> --dry-run` 预览改动。将记录组件、模板版本和摘要的 `.goairix.yaml` 随项目提交。
+{{if or (.Has "database") (.Has "redis") (.Has "storage")}}
+## 数据与存储
+{{if .Has "database"}}
+- **SQL 仓储** 使用 GORM，`database.driver` 支持 `postgres` 或 `mysql`。先创建目标数据库，填写 `MAIN_DB_HOST`、`MAIN_DB_PORT`、`MAIN_DB_DATABASE`、`MAIN_DB_USERNAME` 和 `MAIN_DB_PASSWORD`。默认在启动时执行迁移 `0001_hello_greeting`，创建 `hello_greeting` 表并为 ID 1 写入初始模板。后续启动会保留已有模板。关闭自动迁移时，需预先准备表和这条记录。
+{{end}}{{if .Has "redis"}}
+- **问候缓存** 通过 `redis.cache` 连接 Redis，`CACHE_REDIS_HOST`、`CACHE_REDIS_PORT` 和 `CACHE_REDIS_PASSWORD` 覆盖连接参数。默认缓存问候模板 1 分钟。按部署在 YAML 中选择 `standalone`、`cluster` 或 `sentinel`。
+{{end}}{{if .Has "storage"}}
+- **文件存储** 通过 `App.Storage` 提供给需要读写文件的用例。默认 `storage.driver: local` 将文件写入 `uploads/`。切换到 `minio` 时需填写对应的 endpoint、bucket、访问密钥等参数。多副本运行时，为需要跨实例读取的文件配置共享存储。
+{{end}}{{end}}{{if or (.Has "gateway") (.Has "grpc-client") (and (.Has "registry") (.Has "grpc-server"))}}
+## 服务注册与调用
+{{if .Has "gateway"}}
+- **HTTP 网关** 默认关闭。启用 `gateway.enabled` 和 `server.http.enabled`，将 `gateway.etcd.endpoints` 和 `gateway.etcd.prefix` 与网关的发现配置对齐。服务就绪后使用 `app.name` 和实际监听地址注册，在网关为该服务名配置路由。多网卡主机可将 `server.http.host` 绑定到网关可达的地址。
+{{end}}{{if and (.Has "registry") (.Has "grpc-server")}}
+- **gRPC 发布** 随 `server.grpc.enabled` 开启，在 `etcd.grpc.addr` 注册逻辑名 `<app.name>.HelloService`，默认是 `{{.Name}}.HelloService`。`GRPC_ETCD_ENABLED=false` 可关闭发布，客户端仍可通过固定地址访问。{{if .Has "gateway"}}HTTP 和 gRPC 使用同一 etcd 集群时，两者前缀须彼此独立。默认分别为 `/services/` 和 `/app/`。{{end}}
+{{end}}{{if .Has "grpc-client"}}
+- **出站 gRPC 客户端** 在 `grpc_client.targets` 中按逻辑名声明下游，默认列表为空。例如 `greeter: {mode: fixed, address: "127.0.0.1:3000"}` 建立固定目标，业务代码可把 `App.GRPCClients.Conn("greeter")` 交给下游生成的客户端。{{if .Has "registry"}}动态发现使用 `mode: discovery`，并将 `service_name` 设为下游注册的逻辑名。通过 `etcd.grpc.addr` 和 `etcd.grpc.key_prefix` 与服务端对齐。{{end}}
+{{end}}{{end}}{{if .Has "config-center"}}
+## 配置中心
+
+默认 `config_center.type: static` 使用本地文件。要接入 etcd，将 `CONFIG_CENTER_TYPE` 设为 `etcd`，填写 `CONFIG_CENTER_ETCD_ENDPOINTS` 和 `CONFIG_CENTER_ETCD_KEY`（默认 `/{{.Name}}/config`）。该键存放 YAML，可只覆盖需要远程管理的字段。进程环境变量和 `.env` 中的绑定值优先。
+
+远程更新通过校验后，`hello.max_name_runes` 对后续问候立即生效。监听端口、连接池等启动配置变更会在日志中列出，需重启应用。
+{{end}}
+## 日志{{if .Has "observability"}}与可观测性{{end}}
+
+Zap 将 JSON 日志写入 `var/logs/`，当前日志可通过 `var/logs/<app.name>.log` 读取。日志按日轮转，保留 30 天。`APP_DEBUG=true` 时同时向标准输出写日志并启用 Debug 级别。
+{{if .Has "observability"}}
+`monitor.enabled` 控制 OpenTelemetry。追踪、指标和日志分别在 `monitor.tracer`、`monitor.metrics` 和 `monitor.log` 下配置，三个 OTLP 导出器默认关闭。要将追踪发送到本机 Collector 的 HTTP 接收器，在 `.env` 中设置以下值并重启。
+
+```dotenv
+MONITOR_TRACER_OTLP_ENABLED=true
+MONITOR_TRACER_OTLP_PROTOCOL=http/protobuf
+MONITOR_TRACER_OTLP_ENDPOINT=http://127.0.0.1:4318
+```
+
+使用 Collector 的 gRPC 接收器时，将协议改为 `grpc`，端点改为对应的 URL（本机常用 `http://127.0.0.1:4317`）。`MONITOR_SERVICE_NAME` 和 `MONITOR_SERVICE_VERSION` 标识上报来源。`MONITOR_LOG_OTLP_ENABLED=true` 时业务日志也会上报。
+{{end}}
+## 开发与验证
+
+首次使用 Make 开发流程时，将 Go 安装工具的目录加入 `PATH`，在项目根目录执行以下命令。
+
+```sh
+bindir="$(go env GOBIN)"
+gopath="$(go env GOPATH)"
+export PATH="${bindir:-${gopath%%:*}/bin}:$PATH"
+make init
+```
+
+`make init` 安装开发工具、下载依赖、安装 Git 钩子，并在缺少 `.env` 时复制示例配置。Wire 用于依赖注入，Fresh 根据 `dev-run.conf` 监听源文件变更并重新构建服务。{{if .Has "grpc-server"}}修改协议后执行 `make proto-lint proto-gen test`，检查协议、更新 Go 绑定并验证服务。{{end}}
+
+`goairix new` 已为创建项目的工作副本安装 Git 钩子，其他工作副本可用 `make install-hooks` 单独安装。`pre-commit` 格式化暂存的 Go 文件，并运行 vet、shadow 检查和 lint。`commit-msg` 检查提交信息，例如 `feat(hello): 支持自定义问候模板`。
+
+```sh
+make run         # 重新生成 Wire 装配代码并启动 Fresh
+make wire        # 修改构造函数或 provider set 后重新生成依赖注入代码
+make wire-show   # 查看依赖装配关系
+make lint        # 运行 golangci-lint
+make test        # 运行{{if .Has "grpc-server"}}服务及 api 模块的{{end}}测试
+GOWORK=off go test -race ./...
+{{if .Has "grpc-server"}}(cd api && GOWORK=off go test -race ./...)
+{{end}}```
+
+## 部署
+
+在项目根目录构建二进制，将它与 `configs/config.yaml` 一起部署。从部署目录启动，并给运行用户授予 `var/logs/` 的写权限。{{if .Has "storage"}}使用本地存储时，`storage.local.root_path` 也需可写。{{end}}
+
+```sh
+mkdir -p bin
+GOWORK=off go build -o bin/{{.Name}} .
+APP_ENV=prod APP_DEBUG=false ./bin/{{.Name}} -config configs/config.yaml
+```
+
+服务收到 SIGTERM 或 SIGINT 时{{if or (.Has "gateway") (and (.Has "grpc-server") (.Has "registry"))}}先撤销注册，再{{end}}关闭监听并释放已打开的资源。进程管理器或容器编排平台可为这一过程预留 45 秒的退出时间。
