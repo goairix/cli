@@ -72,6 +72,9 @@ func (p *Pack) Render(project Project) (map[string]File, error) {
 		if (f.Component != "base" && f.Component != "" && !project.Has(f.Component)) || strings.HasPrefix(f.Source, "base/_partials/") {
 			continue
 		}
+		if f.Component == "grpc-server" && strings.HasPrefix(f.Target, "api/proto/") && strings.Contains(f.Target, "__contract__") {
+			f.Target = strings.ReplaceAll(f.Target, "__contract__", project.ProtoFilePrefix())
+		}
 		if _, ok := files[f.Target]; ok || f.Target == ".goairix.yaml" {
 			return nil, fmt.Errorf("%s collides with project file %s", f.Source, f.Target)
 		}

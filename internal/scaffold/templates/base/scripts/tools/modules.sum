@@ -7,6 +7,8 @@ github.com/BurntSushi/xgb v0.0.0-20160522181843-27f122750802/go.mod h1:IVnqGOEym
 github.com/HdrHistogram/hdrhistogram-go v1.1.2/go.mod h1:yDgFjdqOqDEKOvasDdhWNXYg9BVp4O+o5f6V/ehm6Oo=
 github.com/QcloudApi/qcloud_sign_golang v0.0.0-20141224014652-e4130a326409/go.mod h1:1pk82RBxDY/JZnPQrtqHlUFfCctgdorsd9M06fMynOM=
 github.com/ajstarks/svgo v0.0.0-20180226025133-644b8db467af/go.mod h1:K08gAheRH3/J6wwsYMMT4xOr94bZjxIelGM0+d/wbFw=
+github.com/alicebob/miniredis/v2 v2.38.0 h1:nZAzCR+Lj+Vxk4ZXzm2NuKq2O33RXj1XxJ2e2uP9jiw=
+github.com/alicebob/miniredis/v2 v2.38.0/go.mod h1:TcL7YfarKPGDAthEtl5NBeHZfeUQj6OXMm/+iu5cLMM=
 github.com/aliyun/alibaba-cloud-sdk-go v1.61.1376/go.mod h1:9CMdKNL3ynIGPpfTcdwTvIm8SGuAZYYC4jFVSSvE1YQ=
 github.com/aliyun/alibaba-cloud-sdk-go v1.63.107 h1:qagvUyrgOnBIlVRQWOyCZGVKUIYbMBdGdJ104vBpRFU=
 github.com/aliyun/alibaba-cloud-sdk-go v1.63.107/go.mod h1:SOSDHfe1kX91v3W5QiBsWSLqeLxImobbMX1mxrFHsVQ=
@@ -137,12 +139,16 @@ github.com/goairix/config/source/etcd v0.1.0 h1:QECVLa4HQzsQHThxH9X2FOHQRQNZV/bZ
 github.com/goairix/config/source/etcd v0.1.0/go.mod h1:y5pJVrFg8RgA+UjID5gGQQZfysveva8APrFIBgO/wW8=
 github.com/goairix/fs v0.3.12 h1:v6DtUmujmflwuXUuXjw/O5RM+dvh6TKmn0NTGIUjw7U=
 github.com/goairix/fs v0.3.12/go.mod h1:Ju8sAM/0gxKDd9lGimKBsffCqY3En+G2Uf+d9Uu+62I=
+github.com/goairix/fs/driver/local/redis v0.1.0 h1:xFM5v/V7OSgIWFQopABoH+vv/hlgpTXRGNz6nX6hbMU=
+github.com/goairix/fs/driver/local/redis v0.1.0/go.mod h1:HZZTj7Q/ybwx+hNmsoOAsS745dP37Ge0CPaSzV6wJhw=
 github.com/goairix/gateway/sdk v0.3.0 h1:h1LuIyvArK9L9fOOp3Fw5jTOuXRsZrH+oVzOxqiAmok=
 github.com/goairix/gateway/sdk v0.3.0/go.mod h1:uJAMt1QNJEwO1pktTJ6+BpM0RxjNQECga0xJ9x0xCDw=
 github.com/goairix/mq/adapters/memory/v2 v2.0.0 h1:1jL7sELjcO0t6ocBf3MNGuB19jqoTtiOdN2g+q1wPUE=
 github.com/goairix/mq/adapters/memory/v2 v2.0.0/go.mod h1:BCQKR4s77jnRSFm5aI0XzcZ2Q2wNxMqBXJmkcHHRKFQ=
 github.com/goairix/mq/adapters/rabbitmq/v2 v2.0.0 h1:6pOB9hkifqnRQi+dWQtz6VTJKP9OzqtTFtNZmC0JdcE=
 github.com/goairix/mq/adapters/rabbitmq/v2 v2.0.0/go.mod h1:ciTdBfK33XNCFp1/oBVzcz7c5nixPkUt4V4Il4wKrRM=
+github.com/goairix/mq/adapters/rabbitmq/v2 v2.1.0 h1:p272EsArDDobJ45d2WcbfET1r9l2q8aZOwmNYJl0uA4=
+github.com/goairix/mq/adapters/rabbitmq/v2 v2.1.0/go.mod h1:AWVAzBACVMQF2UyDMwAL0zEQmimm4HKNs6Av9rFQGGA=
 github.com/goairix/mq/adapters/redis/v2 v2.0.0 h1:eLgF3d9JJbRV73ij/9j+AckxIvJnIscPaA/7sLHzqLk=
 github.com/goairix/mq/adapters/redis/v2 v2.0.0/go.mod h1:+YtXN+1dKNMJEf+r3LDAcBqQcq9FibELyAs/ZqU+SAU=
 github.com/goairix/mq/observability/otel/v2 v2.0.0 h1:nVfeIah/y446ammjgLEMwR2JDpIVY61OK1G1jPOByYU=
@@ -232,6 +238,8 @@ github.com/klauspost/compress v1.18.0 h1:c/Cqfb0r+Yi+JtIEq73FWXVkRonBlf0CRNYc8Zt
 github.com/klauspost/compress v1.18.0/go.mod h1:2Pp+KzxcywXVXMr50+X0Q/Lsb43OQHYWRCY2AiWywWQ=
 github.com/klauspost/compress v1.20.2 h1:v5tiZvm1KGLyg5d5oXdXe3lsSPrbEUiKoXGia//I7Qo=
 github.com/klauspost/compress v1.20.2/go.mod h1:LUdAzn7YLVvxLpc7y3V1m40wESHTgc1422pwwBSKYuI=
+github.com/klauspost/compress v1.20.3 h1:zWNoFqq/lSuYQRim3dUXlXeA0IqwuZGicdG5ZTfY5j4=
+github.com/klauspost/compress v1.20.3/go.mod h1:LUdAzn7YLVvxLpc7y3V1m40wESHTgc1422pwwBSKYuI=
 github.com/klauspost/cpuid/v2 v2.0.1/go.mod h1:FInQzS24/EEf25PyTYn52gqo7WaD8xa0213Md/qVLRg=
 github.com/klauspost/cpuid/v2 v2.3.0 h1:S4CRMLnYUhGeDFDqkGriYKdfoFlDnMtqTiI/sFzhA9Y=
 github.com/klauspost/cpuid/v2 v2.3.0/go.mod h1:hqwkgyIinND0mEev00jJYCxPNVRVXFQeu1XKlok6oO0=
@@ -287,6 +295,8 @@ github.com/quic-go/quic-go v0.59.1 h1:0Gmua0HW1Tv7ANR7hUYwRyD0MG5OJfgvYSZasGZzBi
 github.com/quic-go/quic-go v0.59.1/go.mod h1:upnsH4Ju1YkqpLXC305eW3yDZ4NfnNbmQRCMWS58IKU=
 github.com/rabbitmq/amqp091-go v1.15.0 h1:LEQL4/yp48/Wigt6A6XOu18RQRo8ZHtB5I/KZJn+gkw=
 github.com/rabbitmq/amqp091-go v1.15.0/go.mod h1:Hy4jKW5kQART1u+JkDTF9YYOQUHXqMuhrgxOEeS7G4o=
+github.com/rabbitmq/amqp091-go v1.17.0 h1:6KmTqrnJq93cGIE3Q3UnXgsqw6NtLu8MNfFoIbfBAIQ=
+github.com/rabbitmq/amqp091-go v1.17.0/go.mod h1:Hy4jKW5kQART1u+JkDTF9YYOQUHXqMuhrgxOEeS7G4o=
 github.com/redis/go-redis/v9 v9.17.0 h1:K6E+ZlYN95KSMmZeEQPbU/c++wfmEvfFB17yEAq/VhM=
 github.com/redis/go-redis/v9 v9.17.0/go.mod h1:u410H11HMLoB+TP67dz8rL9s6QW2j76l0//kSOd3370=
 github.com/rogpeppe/go-internal v1.10.0 h1:TMyTOH3F/DB16zRVcYyreMH6GnZZrwQVAoYjRBZyWFQ=
@@ -349,6 +359,8 @@ github.com/vmihailenco/tagparser/v2 v2.0.0 h1:y09buUbR+b5aycVFQs/g70pqKVZNBmxwAh
 github.com/vmihailenco/tagparser/v2 v2.0.0/go.mod h1:Wri+At7QHww0WTrCBeu4J6bNtoV6mEfg5OIWRZA9qds=
 github.com/yuin/goldmark v1.1.27/go.mod h1:3hX8gzYuyVAZsxl0MRgGTJEmQBFcNTphYh9decYSb74=
 github.com/yuin/goldmark v1.2.1/go.mod h1:3hX8gzYuyVAZsxl0MRgGTJEmQBFcNTphYh9decYSb74=
+github.com/yuin/gopher-lua v1.1.1 h1:kYKnWBjvbNP4XLT3+bPEwAXJx262OhaHDWDVOPjL46M=
+github.com/yuin/gopher-lua v1.1.1/go.mod h1:GBR0iDaNXjAgGg9zfCvksxSRnQx76gclCIb7kdAd1Pw=
 go.etcd.io/etcd/api/v3 v3.5.33 h1:mUYXLPBlddsrnoJClluMOvUiamVfkHZrpjcGn0P/E7A=
 go.etcd.io/etcd/api/v3 v3.5.33/go.mod h1:HWqrOfdxawIb0emEazUt6pwL/dFYw5spr770r4qqPMM=
 go.etcd.io/etcd/api/v3 v3.6.14 h1:3EEwTzQPiCyhLtacyl2ZkC0pMJWowghi61nJ9JSpO1w=
@@ -361,6 +373,8 @@ go.etcd.io/etcd/client/v3 v3.5.33 h1:Et6+4ObesJXc/MRMopKJn9/gM+gQiDl+tQvjC+vjoNE
 go.etcd.io/etcd/client/v3 v3.5.33/go.mod h1:AX3e6c0oQib/7RC7EyFbJGUcJ+wO8VsyTEDsOHfw+EE=
 go.etcd.io/etcd/client/v3 v3.6.14 h1:3hjJbZCFJ3nFR47dZ/jjVu1/z6BRUHN1AA34pRbUW8Q=
 go.etcd.io/etcd/client/v3 v3.6.14/go.mod h1:rQqHPE7ju1B1nmaqpGdhRgBHqOTiVaUeymlY1/ATcoM=
+go.mongodb.org/mongo-driver/v2 v2.10.1 h1:FScYVU+0h/zERnvYemJix3ZDgeU2QGmC8EuXLSWLdf8=
+go.mongodb.org/mongo-driver/v2 v2.10.1/go.mod h1:PxPyIAlsI1jkYZvUNfTr++ggyBP+RSaxHYctt6TcZc4=
 go.mongodb.org/mongo-driver/v2 v2.5.0 h1:yXUhImUjjAInNcpTcAlPHiT7bIXhshCTL3jVBkF3xaE=
 go.mongodb.org/mongo-driver/v2 v2.5.0/go.mod h1:yOI9kBsufol30iFsl1slpdq1I0eHPzybRWdyYUs8K/0=
 go.opentelemetry.io/auto/sdk v1.2.1 h1:jXsnJ4Lmnqd11kwkBV2LgLoFMZKizbCi5fNZ/ipaZ64=

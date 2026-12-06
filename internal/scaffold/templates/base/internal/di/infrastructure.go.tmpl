@@ -1,0 +1,126 @@
+package di
+
+import (
+{{- if .Has "mq"}}
+	"context"
+{{- end}}
+
+	"github.com/google/wire"
+{{/* Project imports. */}}
+{{- if .Has "mq"}}
+	diEvent "{{.Module}}/internal/di/event"
+	"{{.Module}}/internal/di/provider"
+	"{{.Module}}/internal/infrastructure/event"
+	eventServer "{{.Module}}/internal/infrastructure/server/event"
+{{- end}}
+{{- if or (.Has "http") (.Has "grpc-server") (.Has "websocket") (.Has "mq") (.Has "health")}}
+	"{{.Module}}/internal/infrastructure/config"
+{{- end}}
+{{- if .Has "http"}}
+	httpServer "{{.Module}}/internal/infrastructure/server/http"
+	"{{.Module}}/internal/interfaces/http"
+{{- end}}
+{{- if .Has "grpc-server"}}
+	grpcServer "{{.Module}}/internal/infrastructure/server/grpc"
+	"{{.Module}}/internal/interfaces/grpc"
+{{- end}}
+{{- if .Has "websocket"}}
+	wsServer "{{.Module}}/internal/infrastructure/server/websocket"
+	"{{.Module}}/internal/interfaces/websocket"
+{{- end}}
+{{- if .Has "health"}}
+	"{{.Module}}/internal/infrastructure/server/health"
+{{- end}}
+)
+
+var InfrastructureSet = wire.NewSet(
+	requiredComponents,
+	provideLogger,
+	provideNameLimit,
+{{- if .Has "database"}}
+	provideDatabase,
+{{- end}}
+{{- if .Has "redis"}}
+	provideRedis,
+	provideGreetingCache,
+{{- end}}
+{{- if .Has "storage"}}
+	provideStorage,
+{{- end}}
+{{- if .Has "mq"}}
+	provideQueue,
+	provideEventPublisher,
+{{- end}}
+{{- if .Has "grpc-client"}}
+	provideGRPCClients,
+{{- end}}
+)
+{{- if or (.Has "http") (.Has "grpc-server") (.Has "websocket") (.Has "mq") (.Has "health")}}
+// ServerSet assembles the registries and configured listeners.
+var ServerSet = wire.NewSet(
+{{- if .Has "http"}}
+	http.NewHandlerRegistry,
+	provideHTTPServer,
+{{- end}}
+{{- if .Has "grpc-server"}}
+	grpc.NewServiceRegistry,
+	provideGRPCServer,
+{{- end}}
+{{- if .Has "websocket"}}
+	provideWebSocketServer,
+{{- end}}
+{{- if .Has "mq"}}
+	provider.ProvideEventConsumerService,
+	diEvent.NewHandlerRegistry,
+	provideEventServer,
+{{- end}}
+{{- if .Has "health"}}
+	provideHealthServer,
+{{- end}}
+)
+{{- end}}
+{{- if .Has "http"}}
+
+func provideHTTPServer(cfg *config.Config, registry *http.HandlerRegistry) *httpServer.Server {
+	if !cfg.Server.HTTP.Enabled {
+		return nil
+	}
+	return httpServer.NewServer(cfg, registry)
+}
+{{- end}}
+{{- if .Has "grpc-server"}}
+
+func provideGRPCServer(cfg *config.Config, registry *grpc.ServiceRegistry) *grpcServer.Server {
+	if !cfg.Server.GRPC.Enabled {
+		return nil
+	}
+	return grpcServer.NewServer(cfg, registry)
+}
+{{- end}}
+{{- if .Has "websocket"}}
+
+func provideWebSocketServer(cfg *config.Config, handler *websocket.Handler) *wsServer.Server {
+	if !cfg.Server.WebSocket.Enabled {
+		return nil
+	}
+	return wsServer.NewServer(cfg, handler)
+}
+{{- end}}
+{{- if .Has "mq"}}
+
+func provideEventServer(ctx context.Context, cfg *config.Config, consumer *event.ConsumerService, registry *diEvent.HandlerRegistry) *eventServer.Server {
+	if !cfg.Server.Event.Enabled {
+		return nil
+	}
+	return eventServer.NewEventServer(ctx, cfg, consumer, registry)
+}
+{{- end}}
+{{- if .Has "health"}}
+
+func provideHealthServer(cfg *config.Config) *health.Server {
+	if !cfg.Server.Health.Enabled {
+		return nil
+	}
+	return health.NewServer(cfg)
+}
+{{- end}}

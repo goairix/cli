@@ -3,11 +3,14 @@ package logger
 import (
 	"context"
 	"log"
-
-	"{{.Module}}/internal/infrastructure/config"
-	{{if .Has "observability"}}"github.com/goairix/observability/otelzap"{{end}}
+{{/* Third-party imports. */}}
+{{- if .Has "observability"}}
+	"github.com/goairix/observability/otelzap"
+{{- end}}
 	"go.uber.org/zap"
 	"go.uber.org/zap/zapcore"
+
+	"{{.Module}}/internal/infrastructure/config"
 )
 
 type logger struct {

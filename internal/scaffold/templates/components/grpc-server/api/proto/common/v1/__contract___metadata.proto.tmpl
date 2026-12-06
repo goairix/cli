@@ -1,15 +1,15 @@
 syntax = "proto3";
 
-package v1;
+package {{.ProtoNamespace}}.common.v1;
 
-import "proto/common/v1/code.proto";
+import "proto/common/v1/{{.ProtoFilePrefix}}_code.proto";
 
-option go_package = "{{.Module}}/api/generated/go/proto/common/v1;commonv1";
+option go_package = "{{.APIModule}}/generated/go/proto/common/v1;commonv1";
 
 message MetadataRequest {}
 
 message MetadataResponse {
-  v1.Code code = 1;
+  Code code = 1;
   string message = 2;
   Metadata metadata = 3;
 }

@@ -5,7 +5,8 @@ export GOTOOLCHAIN := go1.26.11
 run:
 	go run .
 test:
-	go test ./...
+{{if .Has "grpc-server"}}	cd api && go test ./...
+{{end}}	go test ./...
 lint:
 	$$(scripts/tools/resolve.sh golangci-lint) run ./...
 wire gen-di:
@@ -32,8 +33,13 @@ proto-lint:
 	@buf=$$(scripts/tools/resolve.sh buf); cd api && "$$buf" lint
 proto-format:
 	@buf=$$(scripts/tools/resolve.sh buf); cd api && "$$buf" format -w
+API_DIR = $(shell git rev-parse --show-prefix)api
+PROTO_BASE_TAG ?= $(shell git tag --list '$(API_DIR)/v*' --sort=-version:refname | head -n 1)
 proto-breaking:
-	@buf=$$(scripts/tools/resolve.sh buf); cd api && "$$buf" breaking --against '.git#branch=main,subdir=api'
+	@test -n "$(PROTO_BASE_TAG)" || { echo "Fetch API tags or set PROTO_BASE_TAG" >&2; exit 1; }
+	@set -e; buf=$$(scripts/tools/resolve.sh buf); baseline=$$(mktemp); trap 'rm -f "$$baseline"' EXIT; \
+		git archive --format=tar -o "$$baseline" "refs/tags/$(PROTO_BASE_TAG):$(API_DIR)"; \
+		cd api && "$$buf" breaking --against "$$baseline#format=tar"
 proto-clean:
 	rm -rf api/generated/go
 {{end}}

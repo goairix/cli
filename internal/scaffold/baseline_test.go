@@ -6,6 +6,7 @@ import (
 	"maps"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -77,6 +78,10 @@ func TestPinnedAppTree(t *testing.T) {
 				t.Fatal(err)
 			}
 			for name, e := range baseline {
+				// Contracts share app's layout and qualify descriptor filenames per service.
+				if strings.HasPrefix(name, "api/proto/common/v1/") || strings.HasPrefix(name, "api/generated/go/proto/common/v1/") {
+					name = path.Join(path.Dir(name), p.ProtoFilePrefix()+"_"+path.Base(name))
+				}
 				f, found := files[name]
 				switch e.check {
 				case "-":

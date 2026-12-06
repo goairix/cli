@@ -1,0 +1,166 @@
+package di
+
+import (
+	"context"
+{{- if .Has "redis"}}
+	"cmp"
+{{- end}}
+	"fmt"
+
+	"go.uber.org/zap"
+{{- if .Has "storage"}}
+	"github.com/goairix/fs/driver/local"
+{{- if .Has "redis"}}
+	multipartredis "github.com/goairix/fs/driver/local/redis"
+{{- end}}
+{{- end}}
+
+	"{{.Module}}/internal/di/provider"
+	"{{.Module}}/internal/infrastructure/config"
+{{- if .Has "observability"}}
+	"{{.Module}}/internal/infrastructure/pkg/telemetry"
+{{- end}}
+{{- if .Has "database"}}
+	"{{.Module}}/internal/infrastructure/persistence/transactions"
+{{- end}}
+{{- if .Has "redis"}}
+	"{{.Module}}/internal/infrastructure/persistence/cache/contracts"
+	"{{.Module}}/internal/infrastructure/persistence/cache/driver"
+	"{{.Module}}/internal/infrastructure/pkg/redis"
+{{- end}}
+{{- if .Has "storage"}}
+	"{{.Module}}/internal/infrastructure/pkg/storage"
+{{- end}}
+{{- if .Has "mq"}}
+	shared "{{.Module}}/internal/domain/shared/port"
+	"{{.Module}}/internal/infrastructure/event"
+	"{{.Module}}/internal/infrastructure/pkg/mq"
+{{- end}}
+)
+
+// Acquiring the logger after validation also sets up telemetry for instrumented clients.
+func provideLogger(ctx context.Context, cfg *config.Config, _ requirements, owner *lifetime) (*zap.Logger, error) {
+{{- if .Has "observability"}}
+	if cfg.Monitor.IsEnabled() {
+		monitor, err := telemetry.InitMonitor(ctx, cfg)
+		if err != nil {
+			return nil, fmt.Errorf("monitor: %w", err)
+		}
+		owner.monitor = monitor
+	}
+{{- end}}
+	log, closeLog, err := provider.ProvideLogger(ctx, cfg)
+	if err != nil {
+		return nil, fmt.Errorf("log: %w", err)
+	}
+	owner.own(closeLog)
+	return log, nil
+}
+
+func provideNameLimit(cfg *config.Config, owner *lifetime) func() int {
+	owner.limit.Store(int64(cfg.Hello.MaxNameRunes))
+	return func() int { return int(owner.limit.Load()) }
+}
+{{- if .Has "database"}}
+
+func provideDatabase(ctx context.Context, cfg *config.Config, req requirements, owner *lifetime) (transactions.TransactionManager, error) {
+	if !req.database {
+		return nil, nil
+	}
+	tx, closePool, err := provider.ProvideDB(ctx, cfg)
+	if err != nil {
+		return nil, fmt.Errorf("database: %w", err)
+	}
+	owner.own(closePool)
+	return tx, nil
+}
+{{- end}}
+{{- if .Has "redis"}}
+
+// The multipart store and greeting cache use independently configured Redis pools.
+type redisRoles struct{ main, cache redis.Client }
+
+func provideRedis(ctx context.Context, cfg *config.Config, req requirements, owner *lifetime) (clients redisRoles, err error) {
+	if req.cacheRedis {
+		clients.cache, err = redis.Open(ctx, cfg.Redis.Cache)
+		if err != nil {
+			return clients, fmt.Errorf("redis.cache: %w", err)
+		}
+		owner.own(clients.cache.Close)
+	}
+	if req.mainRedis {
+		clients.main, err = redis.Open(ctx, cfg.Redis.Main)
+		if err != nil {
+			return clients, fmt.Errorf("redis.main: %w", err)
+		}
+		owner.own(clients.main.Close)
+	}
+	return clients, nil
+}
+
+func provideGreetingCache(cfg *config.Config, clients redisRoles, owner *lifetime) contracts.Cache {
+	if cfg.Cache.Driver == "redis" {
+		if clients.cache == nil {
+			return nil
+		}
+		return driver.NewRedisWithClient(clients.cache, cmp.Or(cfg.Redis.Cache.KeyPrefix, cfg.App.Name))
+	}
+	memory := driver.NewMemoryCache()
+	owner.own(memory.Close)
+	return memory
+}
+{{- end}}
+{{- if .Has "storage"}}
+
+func provideStorage(cfg *config.Config, req requirements{{if .Has "redis"}}, clients redisRoles{{end}}) (*storage.Storage, error) {
+	if !req.storage {
+		return nil, nil
+	}
+	var parts local.MultipartStorage
+{{- if .Has "redis"}}
+	if cfg.Storage.Driver == "local" && cfg.Storage.Local.MultipartStorage == "redis" {
+		parts = multipartredis.New(clients.main, cfg.App.Name+":fs:multipart:")
+	}
+{{- end}}
+	store, err := storage.Open(cfg, parts)
+	if err != nil {
+		return nil, fmt.Errorf("storage: %w", err)
+	}
+	return store, nil
+}
+{{- end}}
+{{- if .Has "mq"}}
+
+func provideEventPublisher(queue *mq.Client) shared.EventPublisher {
+	if queue == nil {
+		return nil
+	}
+	return provider.ProvideEventPublisherPort(event.NewMQEventBus(queue))
+}
+
+func provideQueue(ctx context.Context, cfg *config.Config, req requirements, owner *lifetime, _ *zap.Logger) (*mq.Client, error) {
+	if !req.queue {
+		return nil, nil
+	}
+	queue, err := mq.Open(ctx, cfg, {{if .Has "observability"}}owner.monitor != nil{{else}}false{{end}})
+	if err != nil {
+		return nil, fmt.Errorf("message_queue: %w", err)
+	}
+	owner.closers = append(owner.closers, queue.Close)
+	return queue, nil
+}
+{{- end}}
+{{- if .Has "grpc-client"}}
+
+func provideGRPCClients(cfg *config.Config, req requirements, owner *lifetime) (*provider.GRPCClients, error) {
+	if len(req.targets) == 0 {
+		return nil, nil
+	}
+	clients, err := provider.NewGRPCClients(cfg, req.targets)
+	if err != nil {
+		return nil, err
+	}
+	owner.own(clients.Close)
+	return clients, nil
+}
+{{- end}}

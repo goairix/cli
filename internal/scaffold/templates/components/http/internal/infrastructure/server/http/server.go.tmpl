@@ -7,10 +7,9 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
-
-{{if .Has "observability"}}
+{{- if .Has "observability"}}
 	"go.opentelemetry.io/otel"
-{{end}}
+{{- end}}
 
 	"{{.Module}}/internal/infrastructure/config"
 	"{{.Module}}/internal/infrastructure/server"
@@ -78,6 +77,11 @@ func (s *Server) Start() error {
 	if s.config.Monitor.IsEnabled() {
 		handler = middleware.TraceHandler(engine, otel.GetTracerProvider(), s.config.App.Name)
 		engine.Use(middleware.Metrics())
+	}
+{{end}}
+{{if .Has "storage"}}
+	if s.config.Storage.Driver == "local" && s.config.Storage.Local.StaticEnabled {
+		engine.Static("/uploads", "./uploads")
 	}
 {{end}}
 	// 注册路由

@@ -2,32 +2,30 @@ package cache
 
 import (
 	"context"
-	"errors"
 	"time"
 
-	"github.com/redis/go-redis/v9"
-
 	"{{.Module}}/internal/domain/hello/repository"
+	"{{.Module}}/internal/infrastructure/persistence/cache/contracts"
 )
 
 // Greetings caches the pattern returned by the selected repository.
 type Greetings struct {
-	Client redis.Cmdable
+	Cache contracts.Cache
 	Source repository.HelloRepository
-	Key    string
 }
 
 func (r Greetings) Greeting(ctx context.Context) (string, error) {
-	pattern, err := r.Client.Get(ctx, r.Key).Result()
-	if err == nil {
-		return pattern, nil
-	}
-	if !errors.Is(err, redis.Nil) {
-		return "", err
-	}
-	pattern, err = r.Source.Greeting(ctx)
+	const key = "hello:greeting"
+	cached, err := r.Cache.Get(ctx, key)
 	if err != nil {
 		return "", err
 	}
-	return pattern, r.Client.Set(ctx, r.Key, pattern, time.Minute).Err()
+	if cached != nil {
+		return string(cached), nil
+	}
+	pattern, err := r.Source.Greeting(ctx)
+	if err != nil {
+		return "", err
+	}
+	return pattern, r.Cache.Set(ctx, key, []byte(pattern), time.Minute)
 }

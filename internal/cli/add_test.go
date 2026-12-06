@@ -43,7 +43,8 @@ func TestAddDryRunListsRegeneratedFiles(t *testing.T) {
 		return out.String()
 	}
 	out := preview("grpc-server")
-	for _, p := range []string{"go.sum", "internal/di/wire_gen.go", "api/generated/go/proto/local.pb.go", "api/generated/go/proto/hello/v1/hello.pb.go", "api/generated/go/proto/hello/v1/hello_grpc.pb.go"} {
+	hello := "api/generated/go/proto/hello/v1/" + project.ProtoFilePrefix() + "_hello"
+	for _, p := range []string{"go.sum", "internal/di/wire_gen.go", "api/generated/go/proto/local.pb.go", hello + ".pb.go", hello + "_grpc.pb.go"} {
 		if !strings.Contains(out, "regenerated "+p+"\n") {
 			t.Errorf("missing generated output %s", p)
 		}

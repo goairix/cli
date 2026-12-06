@@ -1,0 +1,71 @@
+{{- if or (.Has "database") (.Has "storage") (.Has "mq") (.Has "redis")}}
+package di
+
+import (
+	"testing"
+
+	"{{.Module}}/internal/infrastructure/config"
+)
+
+func TestStandaloneComponentSwitches(t *testing.T) {
+	cfg := &config.Config{}
+{{- if .Has "database"}}
+	cfg.Database.Enabled = new(true)
+{{- end}}
+{{- if .Has "storage"}}
+	cfg.Storage.Enabled = new(true)
+{{- end}}
+{{- if .Has "redis"}}
+	cfg.Redis.Enabled = new(true)
+	cfg.Cache.Driver = "redis"
+{{- end}}
+{{- if .Has "mq"}}
+	cfg.MessageQueue.Enabled = true
+{{- end}}
+	req, err := resolveComponents(cfg{{if .Has "grpc-client"}}, nil{{end}})
+	if err != nil {
+		t.Fatal(err)
+	}
+{{- if .Has "database"}}
+	if !req.database {
+		t.Fatal("database disabled for standalone worker")
+	}
+{{- end}}
+{{- if .Has "redis"}}
+	if !req.cacheRedis || req.mainRedis {
+		t.Fatal("standalone greeting cache should acquire only redis.cache")
+	}
+{{- end}}
+{{- if .Has "mq"}}
+	if !req.queue {
+		t.Fatal("message queue disabled for standalone worker")
+	}
+{{- end}}
+{{- if .Has "storage"}}
+	if !req.storage {
+		t.Fatal("storage disabled for standalone worker")
+	}
+{{- end}}
+}
+
+{{- if .Has "redis"}}
+
+func TestMemoryGreetingCacheRequiresNoCacheConnection(t *testing.T) {
+	cfg := &config.Config{}
+	cfg.Redis.Enabled = new(true)
+	cfg.Cache.Driver = "memory"
+{{- if .Has "storage"}}
+	cfg.Storage.Enabled = new(true)
+	cfg.Storage.Driver = "local"
+	cfg.Storage.Local.MultipartStorage = "redis"
+{{- end}}
+	req, err := resolveComponents(cfg{{if .Has "grpc-client"}}, nil{{end}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if req.cacheRedis{{if .Has "storage"}} || !req.mainRedis{{else}} || req.mainRedis{{end}} {
+		t.Fatalf("incorrect Redis roles for an in-memory greeting cache: %+v", req)
+	}
+}
+{{- end}}
+{{- end}}

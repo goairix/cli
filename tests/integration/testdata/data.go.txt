@@ -1,26 +1,35 @@
 package di
 
 import (
-	"corp.example/data/v2/internal/infrastructure/pkg/telemetry"
-	"go.opentelemetry.io/otel"
-	"go.opentelemetry.io/otel/sdk/trace"
-	"go.opentelemetry.io/otel/sdk/trace/tracetest"
-
 	"context"
-	domain "corp.example/data/v2/internal/domain/hello/repository"
-	"corp.example/data/v2/internal/infrastructure/config"
-	memory "corp.example/data/v2/internal/infrastructure/persistence/repository/hello"
-	"github.com/goairix/fs"
-	mq "github.com/goairix/mq/v2"
-	"go.uber.org/zap"
-	"go.uber.org/zap/zaptest/observer"
 	"io"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/goairix/fs"
+	mq "github.com/goairix/mq/v2"
+	"github.com/stretchr/testify/require"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
+	"go.uber.org/zap"
+	"go.uber.org/zap/zaptest/observer"
+
+	diEvent "corp.example/data/v2/internal/di/event"
+	"corp.example/data/v2/internal/di/modules"
+	"corp.example/data/v2/internal/di/provider"
+	"corp.example/data/v2/internal/infrastructure/config"
+	"corp.example/data/v2/internal/infrastructure/event"
+	"corp.example/data/v2/internal/infrastructure/persistence/transactions"
+	"corp.example/data/v2/internal/infrastructure/pkg/telemetry"
+	httpServer "corp.example/data/v2/internal/infrastructure/server/http"
+	httpInterfaces "corp.example/data/v2/internal/interfaces/http"
 )
 
 func address(t *testing.T, key string) (string, int) {
@@ -35,21 +44,23 @@ func address(t *testing.T, key string) (string, int) {
 	}
 	return host, port
 }
+
 func TestRealAdapters(t *testing.T) {
 	cfg := &config.Config{}
 	cfg.App.Name = "goairix-fixture"
 	cfg.Database.Database = "hello"
 	cfg.Database.Migration.Enabled = true
 	core, logs := observer.New(zap.InfoLevel)
-	a := &App{Config: cfg, Logger: zap.New(core)}
+	owner := &lifetime{}
+	logger := zap.New(core)
 	defer func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		if err := a.CloseResources(ctx); err != nil {
+		if err := owner.closeOwned(ctx); err != nil {
 			t.Error(err)
 		}
 	}()
-	var base domain.HelloRepository = memory.Memory{}
+	var tx transactions.TransactionManager
 	for _, driver := range []string{"mysql", "postgres"} {
 		cfg.Database.Driver = driver
 		cfg.Database.Username = "root"
@@ -60,40 +71,65 @@ func TestRealAdapters(t *testing.T) {
 		}
 		cfg.Database.Host, cfg.Database.Port = address(t, "FIXTURE_"+strings.ToUpper(driver))
 		var err error
-		base, err = openDatabase(t.Context(), a)
+		tx, err = provideDatabase(t.Context(), cfg, requirements{database: true}, owner)
 		if err != nil {
 			t.Fatal(driver, err)
 		}
-		if err := mountMigration(t.Context(), a); err != nil {
+		if err := migrate(t.Context(), tx); err != nil {
 			t.Fatal(driver, err)
 		}
 		// v0.1 projects use GORM's singular table naming. Existing greetings must remain visible.
-		if !a.TxManager.GetTx(t.Context()).Migrator().HasTable("hello_greeting") {
+		if !tx.GetTx(t.Context()).Migrator().HasTable("hello_greeting") {
 			t.Fatalf("%s did not preserve the hello_greeting table", driver)
 		}
+		base := modules.ProvideHelloRepository(t.Context(), tx, nil)
 		if v, e := base.Greeting(t.Context()); e != nil || v != "Hello, {name}!" {
 			t.Fatal(driver, v, e)
 		}
 	}
-	cfg.Redis.Main.Host, cfg.Redis.Main.Port = func() (string, string) { h, p := address(t, "FIXTURE_REDIS"); return h, strconv.Itoa(p) }()
-	for _, source := range []domain.HelloRepository{memory.Memory{}, base} {
-		repo, err := openRedis(t.Context(), a, source)
-		if err != nil {
+	host, port := address(t, "FIXTURE_REDIS")
+	cfg.Redis.Main.Host, cfg.Redis.Main.Port = host, strconv.Itoa(port)
+	cfg.Redis.Cache = cfg.Redis.Main
+	cfg.Redis.Cache.DB, cfg.Redis.Cache.KeyPrefix = 1, "fixture-cache"
+	cfg.Cache.Driver = "redis"
+	clients, err := provideRedis(t.Context(), cfg, requirements{mainRedis: true, cacheRedis: true}, owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := provideGreetingCache(cfg, clients, owner)
+	key := cfg.Redis.Cache.KeyPrefix + ":hello:greeting"
+	for _, source := range []transactions.TransactionManager{nil, tx} {
+		repo := modules.ProvideHelloRepository(t.Context(), source, store)
+		if err = clients.cache.Del(t.Context(), key).Err(); err != nil {
 			t.Fatal(err)
 		}
-		key := cfg.App.Name + ":hello:greeting"
-		if err = a.RedisMain.Del(t.Context(), key).Err(); err != nil {
+		if err = clients.main.Set(t.Context(), key, "main role", time.Minute).Err(); err != nil {
 			t.Fatal(err)
 		}
 		if v, e := repo.Greeting(t.Context()); e != nil || v != "Hello, {name}!" {
 			t.Fatal(v, e)
 		}
-		if err = a.RedisMain.Set(t.Context(), key, "cached", time.Minute).Err(); err != nil {
+		if v, e := clients.cache.Get(t.Context(), key).Result(); e != nil || v != "Hello, {name}!" {
+			t.Fatalf("greeting was not cached in redis.cache: %q, %v", v, e)
+		}
+		if err = clients.cache.Set(t.Context(), key, "cached", time.Minute).Err(); err != nil {
 			t.Fatal(err)
 		}
 		if v, e := repo.Greeting(t.Context()); e != nil || v != "cached" {
 			t.Fatal(v, e)
 		}
+		if v, e := clients.main.Get(t.Context(), key).Result(); e != nil || v != "main role" {
+			t.Fatalf("greeting modified redis.main: %q, %v", v, e)
+		}
+	}
+	cfg.Cache.Driver = "memory"
+	memoryCache := provideGreetingCache(cfg, clients, owner)
+	memoryRepo := modules.ProvideHelloRepository(t.Context(), tx, memoryCache)
+	if v, e := memoryRepo.Greeting(t.Context()); e != nil || v != "Hello, {name}!" {
+		t.Fatalf("memory greeting read from Redis: %q, %v", v, e)
+	}
+	if v, e := memoryCache.Get(t.Context(), "hello:greeting"); e != nil || string(v) != "Hello, {name}!" {
+		t.Fatalf("greeting was not cached in memory: %q, %v", v, e)
 	}
 	cfg.Storage.Driver = "local"
 	cfg.Storage.Enabled = new(true)
@@ -102,26 +138,33 @@ func TestRealAdapters(t *testing.T) {
 		cfg.Storage.Local.RootPath = t.TempDir()
 		cfg.Storage.Local.MultipartStorage = state
 		if state == "redis" {
-			if err := validateStorage(cfg); err == nil {
+			if _, err := resolveComponents(cfg); err == nil {
 				t.Fatal("missing redis accepted")
 			}
 			cfg.Redis.Enabled = new(true)
 		}
-		if err := validateStorage(cfg); err != nil {
+		if _, err := resolveComponents(cfg); err != nil {
 			t.Fatal(err)
 		}
-		if err := openStorage(t.Context(), a); err != nil {
+		st, err := provideStorage(cfg, requirements{storage: true}, clients)
+		if err != nil {
 			t.Fatal(err)
 		}
-		store := a.Storage.FileSystem()
+		store := st.FileSystem()
 		up := store.Uploader()
 		path := "hello.txt"
 		id, err := up.InitMultipartUpload(t.Context(), path)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if state == "redis" && !a.RedisMain.HExists(t.Context(), cfg.App.Name+":fs:multipart", id).Val() {
-			t.Fatal("missing Redis multipart state")
+		if state == "redis" {
+			key := cfg.App.Name + ":fs:multipart:" + id
+			if exists, err := clients.main.Exists(t.Context(), key).Result(); err != nil || exists != 1 {
+				t.Fatalf("missing multipart state on redis.main: %d, %v", exists, err)
+			}
+			if exists, err := clients.cache.Exists(t.Context(), key).Result(); err != nil || exists != 0 {
+				t.Fatalf("multipart state on redis.cache: %d, %v", exists, err)
+			}
 		}
 		etag, err := up.UploadPart(t.Context(), path, id, 1, strings.NewReader("greeting"))
 		if err != nil {
@@ -145,7 +188,7 @@ func TestRealAdapters(t *testing.T) {
 	recorder := tracetest.NewSpanRecorder()
 	tp := trace.NewTracerProvider(trace.WithSpanProcessor(recorder))
 	otel.SetTracerProvider(tp)
-	a.Monitor = &telemetry.Monitor{}
+	owner.monitor = &telemetry.Monitor{}
 	for _, driver := range []string{"memory", "amqp"} {
 		cfg.MessageQueue.Driver = driver
 		cfg.MessageQueue.Prefix = "fixture"
@@ -154,13 +197,13 @@ func TestRealAdapters(t *testing.T) {
 		host, port := address(t, "FIXTURE_RABBIT")
 		cfg.MessageQueue.Amqp.Host = host
 		cfg.MessageQueue.Amqp.Port = strconv.Itoa(port)
-		if err := openMQ(t.Context(), a); err != nil {
+		queue, err := provideQueue(t.Context(), cfg, requirements{queue: true}, owner, logger)
+		if err != nil {
 			t.Fatal(err)
 		}
-		if err := mountConsumer(t.Context(), a); err != nil {
-			t.Fatal(err)
-		}
-		if err := a.EventServer.Start(); err != nil {
+		consumer := provider.ProvideEventConsumerService(cfg, queue, logger)
+		events := provideEventServer(t.Context(), cfg, consumer, diEvent.NewHandlerRegistry(event.NewHelloHandler(logger)))
+		if err := events.Start(); err != nil {
 			t.Fatal(err)
 		}
 		m, err := mq.NewMessage("hello.greeted.v1", []byte(`{"request_id":"`+driver+`","served_by":"a"}`))
@@ -169,7 +212,7 @@ func TestRealAdapters(t *testing.T) {
 		}
 		deadline := time.Now().Add(10 * time.Second)
 		for {
-			if err = a.MessageQueue.Publish(t.Context(), m); err != nil {
+			if err = queue.Publish(t.Context(), m); err != nil {
 				t.Fatal(driver, err)
 			}
 			time.Sleep(25 * time.Millisecond)
@@ -180,7 +223,7 @@ func TestRealAdapters(t *testing.T) {
 				t.Fatalf("no %s delivery", driver)
 			}
 		}
-		if err := a.EventServer.Stop(t.Context()); err != nil {
+		if err := events.Stop(t.Context()); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -191,5 +234,33 @@ func TestRealAdapters(t *testing.T) {
 	if !found["mq.publish"] || !found["mq.consume"] {
 		t.Fatalf("missing MQ spans: %v", found)
 	}
+}
 
+func TestRealAdaptersStaticUploads(t *testing.T) {
+	t.Chdir(t.TempDir())
+	require.NoError(t, os.Mkdir("uploads", 0755))
+	require.NoError(t, os.WriteFile("uploads/hello.txt", []byte("hello"), 0600))
+	for _, tc := range []struct {
+		driver  string
+		enabled bool
+		status  int
+	}{
+		{"local", true, http.StatusOK},
+		{"local", false, http.StatusNotFound},
+		{"s3", true, http.StatusNotFound},
+	} {
+		cfg := &config.Config{}
+		cfg.Server.HTTP.Host = "127.0.0.1"
+		cfg.Storage.Driver = tc.driver
+		cfg.Storage.Local.StaticEnabled = tc.enabled
+		s := httpServer.NewServer(cfg, &httpInterfaces.HandlerRegistry{})
+		require.NoError(t, s.Start())
+		res := httptest.NewRecorder()
+		s.Engine().ServeHTTP(res, httptest.NewRequest(http.MethodGet, "/uploads/hello.txt", nil))
+		require.NoError(t, s.Stop(t.Context()))
+		require.Equal(t, tc.status, res.Code)
+		if tc.status == http.StatusOK {
+			require.Equal(t, "hello", res.Body.String())
+		}
+	}
 }

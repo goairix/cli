@@ -9,10 +9,11 @@ import (
 {{- end}}
 	"testing"
 
+	"{{.Module}}/internal/application/hello/dto/command"
 	"{{.Module}}/internal/infrastructure/config"
 )
 
-func TestDisabledBusinessEntriesAcquireNoResources(t *testing.T) {
+func TestHelloWithoutBusinessListeners(t *testing.T) {
 	t.Chdir(t.TempDir())
 	cfg := &config.Config{}
 	cfg.App.Name = "disabled"
@@ -23,7 +24,11 @@ func TestDisabledBusinessEntriesAcquireNoResources(t *testing.T) {
 {{- if .Has "health"}}
 	cfg.Server.Health.Enabled = true
 {{- end}}
-	app, err := assemble(t.Context(), cfg, serviceEntries(cfg), nil)
+	cfg.Hello.MaxNameRunes = 20
+	owner := &lifetime{}
+	app, err := owner.build(t.Context(), func() (*App, error) {
+		return initApp(t.Context(), cfg, {{if .Has "grpc-client"}}nil, {{end}}owner)
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -32,8 +37,9 @@ func TestDisabledBusinessEntriesAcquireNoResources(t *testing.T) {
 			t.Error(closeErr)
 		}
 	})
-	if app.Hello != nil || app.repository != nil {
-		t.Fatal("disabled business entries constructed the Hello repository or service")
+	greeting, err := app.Hello.SayHello(t.Context(), &command.SayHelloCommand{Name: "Ada"})
+	if err != nil || greeting.Greeting != "Hello, Ada!" {
+		t.Fatalf("standalone greeting %v, %v", greeting, err)
 	}
 	wantListeners := 0
 {{- if .Has "health"}}
@@ -48,22 +54,15 @@ func TestDisabledBusinessEntriesAcquireNoResources(t *testing.T) {
 }
 
 func TestStartupRollbackPreservesCauseAndReleasesInReverse(t *testing.T) {
-	t.Chdir(t.TempDir())
-	cfg := &config.Config{}
-	cfg.App.Name = "rollback"
-{{- if .Has "observability"}}
-	disabled := false
-	cfg.Monitor.Enabled = &disabled
-{{- end}}
-	startErr := errors.New("mount failure")
+	startErr := errors.New("startup failure")
 	closeErr := errors.New("close failure")
 	var order []int
-	entry := entrySpec{name: "failing entry", mount: func(_ context.Context, app *App) error {
-		app.own(func() error { order = append(order, 1); return nil })
-		app.own(func() error { order = append(order, 2); return closeErr })
-		return startErr
-	}}
-	_, err := assemble(t.Context(), cfg, []entrySpec{entry}, nil)
+	owner := &lifetime{}
+	_, err := owner.build(t.Context(), func() (*App, error) {
+		owner.own(func() error { order = append(order, 1); return nil })
+		owner.own(func() error { order = append(order, 2); return closeErr })
+		return nil, startErr
+	})
 	if !errors.Is(err, startErr) || !errors.Is(err, closeErr) {
 		t.Fatalf("startup returned %v, want both mount and close failure", err)
 	}
@@ -72,7 +71,7 @@ func TestStartupRollbackPreservesCauseAndReleasesInReverse(t *testing.T) {
 	}
 }
 
-{{if .Has "mq"}}
+{{- if .Has "mq"}}
 // The Redis MQ driver needs its own broker connection. Reject unavailable Redis
 // during assembly validation, before opening other configured resources.
 func TestRedisBrokerRequiresRedis(t *testing.T) {
@@ -81,9 +80,9 @@ func TestRedisBrokerRequiresRedis(t *testing.T) {
 {{- if .Has "redis"}}
 	cfg.Redis.Enabled = new(false)
 {{- end}}
-	_, err := resolveComponents(cfg, []entrySpec{ {name: "event.hello", needs: []component{componentMQ}} })
+	_, err := resolveComponents(cfg{{if .Has "grpc-client"}}, nil{{end}})
 	if err == nil || !strings.Contains(err.Error(), "message_queue.driver=redis") {
 		t.Fatalf("expected an entry dependency error for the Redis broker, got %v", err)
 	}
 }
-{{end}}
+{{- end}}

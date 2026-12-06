@@ -2,19 +2,12 @@ package router
 
 import (
 	"github.com/gin-gonic/gin"
+
 	"{{.Module}}/internal/interfaces/http"
-	"{{.Module}}/internal/interfaces/http/handler/hello"
 )
 
-// RegisterRouter mounts the selected business routes alongside the HTTP health endpoint.
+// RegisterRouter mounts the greeting and health endpoints.
 func RegisterRouter(engine *gin.Engine, registry *http.HandlerRegistry) {
-	for _, mount := range registry.Routes {
-		mount(engine)
-	}
+	engine.GET("/hello", registry.HelloHandler.SayHello)
 	engine.GET("health", func(c *gin.Context) { c.JSON(200, gin.H{"status": "ok"}) })
-}
-
-// Hello mounts the greeting entry.
-func Hello(handler *hello.Handler) func(*gin.Engine) {
-	return func(engine *gin.Engine) { engine.GET("/hello", handler.SayHello) }
 }

@@ -24,7 +24,7 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/protobuf/proto"
 
-	pb "corp.example/platform/greeter/v2/api/generated/go/proto/hello/v1"
+	pb "corp.example/platform/greeter/api/generated/go/proto/hello/v1"
 	"corp.example/platform/greeter/v2/internal/di/provider"
 	"corp.example/platform/greeter/v2/internal/infrastructure/config"
 )
@@ -155,7 +155,7 @@ func TestGRPCRolesAndHTTPPublication(t *testing.T) {
 			t.Fatalf("%s: %v %v", mode, out, err)
 		}
 	}
-	if pb.HelloService_SayHello_FullMethodName != "/greeter.test.hello.v1.HelloService/SayHello" {
+	if pb.HelloService_SayHello_FullMethodName != "/corp_example.platform.greeter.hello.v1.HelloService/SayHello" {
 		t.Fatal(pb.HelloService_SayHello_FullMethodName)
 	}
 	put(prefix+"other", "hello: {max_name_runes: 1}")
@@ -326,7 +326,7 @@ func TestUnusedResourcesAndMigration(t *testing.T) {
 	defer l.Close()
 	root := filepath.Join(dir, "unused")
 	port := l.Addr().(*net.TCPAddr).Port
-	write(fmt.Sprintf("database: {driver: postgres, host: 127.0.0.1, port: %d}\nredis: {main: {host: 127.0.0.1, port: %d}}\nstorage: {driver: local, local: {root_path: %q}}\nserver: {event: {enabled: false}}\nmessage_queue: {enabled: true, driver: amqp, amqp: {host: 127.0.0.1, port: %d}}\n", port, port, root, port))
+	write(fmt.Sprintf("database: {driver: postgres, host: 127.0.0.1, port: %d}\nredis: {main: {host: 127.0.0.1, port: %d}}\nstorage: {driver: local, local: {root_path: %q}}\nserver: {event: {enabled: false}}\nmessage_queue: {enabled: false, driver: amqp, amqp: {host: 127.0.0.1, port: %d}}\n", port, port, root, port))
 	cfg, err := config.Load(path)
 	if err != nil {
 		t.Fatal(err)

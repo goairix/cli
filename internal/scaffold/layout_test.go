@@ -1,6 +1,8 @@
 package scaffold
 
 import (
+	"bytes"
+	"go/ast"
 	"go/parser"
 	"go/token"
 	"maps"
@@ -62,7 +64,19 @@ func TestAppLayout(t *testing.T) {
 				t.Errorf("incorrect component selection for make %s", cmd)
 			}
 		}
+		var injectors []string
 		for name, file := range files {
+			if path.Ext(name) == ".go" && bytes.HasPrefix(file.Data, []byte("//go:build wireinject")) {
+				src, err := parser.ParseFile(token.NewFileSet(), name, file.Data, 0)
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, decl := range src.Decls {
+					if fn, ok := decl.(*ast.FuncDecl); ok {
+						injectors = append(injectors, name+"#"+fn.Name.Name)
+					}
+				}
+			}
 			inner := strings.HasPrefix(name, "internal/domain/") || strings.HasPrefix(name, "internal/application/")
 			if !inner || path.Ext(name) != ".go" || strings.HasSuffix(name, "_test.go") {
 				continue
@@ -88,6 +102,9 @@ func TestAppLayout(t *testing.T) {
 				}
 				t.Errorf("%s imports outer dependency %s", name, imp)
 			}
+		}
+		if !slices.Equal(injectors, []string{"internal/di/wire.go#initApp"}) {
+			t.Errorf("expected app's single Wire injector, got %v", injectors)
 		}
 	}
 }

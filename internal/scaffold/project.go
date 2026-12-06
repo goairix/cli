@@ -2,6 +2,8 @@
 package scaffold
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"path/filepath"
 	"regexp"
@@ -12,7 +14,7 @@ import (
 )
 
 // Version identifies the CLI that writes a new project record.
-const Version = "v0.2.0"
+const Version = "v0.3.0"
 
 // TemplateLock identifies the exact archive and upstream layout used at creation.
 type TemplateLock struct {
@@ -48,7 +50,51 @@ func (p Project) Validate() error {
 // Has reports whether a component contributes to this service.
 func (p Project) Has(component string) bool { return slices.Contains(p.Components, component) }
 
-// ProtoPackage keeps the wire contract independent of Go module paths and versions.
+// APIModule names the independently versioned contract in the repository's api directory.
+func (p Project) APIModule() string {
+	root, _, _ := module.SplitPathVersion(p.Module)
+	// gopkg.in requires a terminal .vN, so publish its submodule at the backing repository.
+	if repo, ok := strings.CutPrefix(root, "gopkg.in/"); ok {
+		if !strings.Contains(repo, "/") {
+			repo = "go-" + repo + "/" + repo
+		}
+		root = "github.com/" + repo
+	}
+	return root + "/api"
+}
+
+var protoIdentifier = regexp.MustCompile(`^[a-z][a-z0-9]*(_[a-z0-9]+)*$`)
+
+// ProtoNamespace preserves the contract's module identity in linked Protobuf symbols.
+func (p Project) ProtoNamespace() string {
+	parts := strings.Split(strings.TrimSuffix(p.APIModule(), "/api"), "/")
+	for i, part := range parts {
+		separator := "-"
+		if i == 0 {
+			separator = "."
+		}
+		name := strings.ReplaceAll(part, separator, "_")
+		// Reserve x_ for lossless encoding of unusual module path segments.
+		if strings.Contains(part, "_") || strings.HasPrefix(name, "x_") || !protoIdentifier.MatchString(name) {
+			name = "x_" + hex.EncodeToString([]byte(part))
+		}
+		parts[i] = name
+	}
+	return strings.Join(parts, ".")
+}
+
+// ProtoFilePrefix keeps descriptor paths distinct without exceeding filename length limits.
+func (p Project) ProtoFilePrefix() string {
+	parts := strings.Split(p.ProtoNamespace(), ".")
+	name := parts[len(parts)-1]
+	if len(name) > 48 {
+		name = strings.TrimRight(name[:48], "_")
+	}
+	digest := sha256.Sum256([]byte(p.APIModule()))
+	return name + "_" + hex.EncodeToString(digest[:12])
+}
+
+// ProtoPackage keeps the wire names used by earlier template packs.
 func (p Project) ProtoPackage() string {
 	segments := strings.Split(p.Name, "-")
 	for i, s := range segments {

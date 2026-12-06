@@ -49,7 +49,8 @@ func TestAddOnEditedProject(t *testing.T) {
 		t.Fatal(err)
 	}
 	route := filepath.Join(root, "internal/interfaces/http/router/router.go")
-	replaceFile(t, route, "for _, mount := range registry.Routes {", "engine.GET(\"/invoice\", func(c *gin.Context){c.String(200, localRoute())}); for _, mount := range registry.Routes {")
+	replaceFile(t, route, `engine.GET("/hello", registry.HelloHandler.SayHello)`, `engine.GET("/invoice", func(c *gin.Context){c.String(200, localRoute())})
+	engine.GET("/hello", registry.HelloHandler.SayHello)`)
 	command(true, root, "git", "add", "internal/interfaces/http/router/router.go")
 	putBytes(t, filepath.Join(filepath.Dir(route), "local.go"), []byte("package router\nimport \"golang.org/x/text/language\"\nfunc localRoute()string{return language.English.String()}\n"))
 	command(true, root, "go", "mod", "edit", "-require=golang.org/x/text@v0.44.0")
@@ -64,7 +65,7 @@ func TestAddOnEditedProject(t *testing.T) {
 
 	wire := filepath.Join(root, "internal/di/wire.go")
 	old := fileBytes(t, wire)
-	putBytes(t, wire, bytes.ReplaceAll(old, []byte("wire.Build(modules.HelloModuleSet)"), []byte("wire.Build(modules.HelloModuleSet, missingBinding)")))
+	putBytes(t, wire, bytes.ReplaceAll(old, []byte("InfrastructureSet,"), []byte("InfrastructureSet, missingBinding,")))
 	if bytes.Equal(old, fileBytes(t, wire)) {
 		t.Fatal("Wire fixture did not change")
 	}
@@ -133,13 +134,13 @@ func TestAddOnEditedProject(t *testing.T) {
 		endpoint := "http://" + l.Addr().String() + "/hello?name=Goairix"
 		servicePort := l.Addr().(*net.TCPAddr).Port
 		_ = l.Close()
-		start(t, "SERVER_HTTP_PORT="+strconv.Itoa(servicePort), "REDIS_ENABLED=true", "MAIN_REDIS_HOST="+host, "MAIN_REDIS_PORT="+redisPort)
+		start(t, "SERVER_HTTP_PORT="+strconv.Itoa(servicePort), "REDIS_ENABLED=true", "CACHE_REDIS_HOST="+host, "CACHE_REDIS_PORT="+redisPort, "CACHE_REDIS_DB=1")
 		fetchAddedRoute(t, endpoint, "Hello, Goairix!")
 		key := "edited:hello:greeting"
-		if pat := runAt(t, root, "docker", "exec", id, "redis-cli", "get", key); !strings.Contains(pat, "{name}") {
+		if pat := runAt(t, root, "docker", "exec", id, "redis-cli", "-n", "1", "get", key); !strings.Contains(pat, "{name}") {
 			t.Fatalf("missing cached greeting %q", pat)
 		}
-		runAt(t, root, "docker", "exec", id, "redis-cli", "set", key, "Cached, {name}!")
+		runAt(t, root, "docker", "exec", id, "redis-cli", "-n", "1", "set", key, "Cached, {name}!")
 		fetchAddedRoute(t, endpoint, "Cached, Goairix!")
 	})
 }
@@ -192,7 +193,7 @@ func TestAddWithoutHello(t *testing.T) {
 	putBytes(t, filepath.Join(root, "internal/di/app.go"), custom)
 	before := projectSnapshot(t, root)
 	out := run(root, bin, "add", "redis", "database", "--dry-run")
-	if !strings.Contains(out, "Manual") || !strings.Contains(out, "internal/di/components.go") {
+	if !strings.Contains(out, "Manual") || !strings.Contains(out, "internal/di") {
 		t.Fatalf("missing binding guidance: %s", out)
 	}
 	assertSameProject(t, before, projectSnapshot(t, root))
@@ -235,7 +236,7 @@ func TestAddCompositions(t *testing.T) {
 			}
 			switch tc.name {
 			case "gateway":
-				if bytes.Count(fileBytes(t, filepath.Join(project, "internal/di/app.go")), []byte("http.NewServer(cfg, app.HandlerRegistry)")) != 1 {
+				if bytes.Count(fileBytes(t, filepath.Join(project, "internal/di/wire_gen.go")), []byte("provideHTTPServer(")) != 1 {
 					t.Fatal("HTTP listener is not shared")
 				}
 			case "rpc-discovery":

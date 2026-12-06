@@ -1,170 +1,105 @@
 package di
 
 import (
-	"context"
-	"errors"
 {{- if or (.Has "database") (.Has "mq") (.Has "storage") (.Has "grpc-client")}}
+	"errors"
+{{- end}}
+{{- if .Has "storage"}}
 	"fmt"
-{{- end}}
-{{- if and (.Has "grpc-client") (or (.Has "http") (.Has "grpc-server") (.Has "websocket") (.Has "mq"))}}
-	"maps"
-{{- end}}
-{{- if .Has "grpc-client"}}
-	"slices"
 {{- end}}
 
 	"{{.Module}}/internal/infrastructure/config"
 )
 
-type component string
-
-{{if or (.Has "database") (.Has "redis") (.Has "storage") (.Has "mq")}}
-const (
-
-{{if .Has "database"}}
-	componentSQL component = "database.enabled"
-{{end}}
-
-{{if .Has "redis"}}
-	componentRedis component = "redis.enabled"
-{{end}}
-
-{{if .Has "storage"}}
-	componentStorage component = "storage.enabled"
-{{end}}
-
-{{if .Has "mq"}}
-	componentMQ component = "message_queue.enabled"
-{{end}}
-
-)
-{{end}}
-
-type entrySpec struct {
-	name  string
-	hello bool
-	needs []component
-	mount func(context.Context, *App) error
-{{if .Has "grpc-client"}}
-	targets []string
-{{end}}
-}
+// requirements captures the resources selected by the startup configuration.
 type requirements struct {
-	hello     bool
-	resources map[component]bool
-{{if .Has "grpc-client"}}
+{{- if .Has "database"}}
+	database bool
+{{- end}}
+{{- if .Has "redis"}}
+	mainRedis, cacheRedis bool
+{{- end}}
+{{- if .Has "storage"}}
+	storage bool
+{{- end}}
+{{- if .Has "mq"}}
+	queue bool
+{{- end}}
+{{- if .Has "grpc-client"}}
 	targets []string
-{{end}}
+{{- end}}
 }
 
-func serviceEntries(cfg *config.Config) []entrySpec {
-	var entries []entrySpec
-{{- if or (.Has "http") (.Has "grpc-server") (.Has "websocket")}}
-	var needs []component
+func resolveComponents(cfg *config.Config{{if .Has "grpc-client"}}, targets []string{{end}}) (requirements, error) {
+	var req requirements
+{{- if or (.Has "database") (.Has "redis") (.Has "storage")}}
+	// Old configurations omit resource switches and enable the Hello backends with a business listener.
+	inbound := {{if .Has "http"}}cfg.Server.HTTP.Enabled{{else}}false{{end}}{{if .Has "grpc-server"}} || cfg.Server.GRPC.Enabled{{end}}{{if .Has "websocket"}} || cfg.Server.WebSocket.Enabled{{end}}
+	enabled := func(setting *bool, fallback bool) bool {
+		if setting != nil {
+			return *setting
+		}
+		return fallback
+	}
+{{- end}}
+{{- if or (.Has "database") (.Has "mq") (.Has "storage") (.Has "grpc-client")}}
+	var conflicts []error
+{{- end}}
 {{- if .Has "database"}}
-	if cfg.Database.Enabled == nil || *cfg.Database.Enabled {
-		needs = append(needs, componentSQL)
+	req.database = enabled(cfg.Database.Enabled, inbound || cfg.Database.Migration.Enabled)
+	if cfg.Database.Migration.Enabled && !req.database {
+		conflicts = append(conflicts, errors.New("database.migration.enabled requires database.enabled"))
+	}
+{{- end}}
+{{- if .Has "storage"}}
+	req.storage = enabled(cfg.Storage.Enabled, inbound)
+	if req.storage && cfg.Storage.Driver == "local" {
+		switch cfg.Storage.Local.MultipartStorage {
+		case "", "file":
+		case "redis":
+{{- if .Has "redis"}}
+			if !enabled(cfg.Redis.Enabled, true) {
+				conflicts = append(conflicts, errors.New("storage.local.multipart_storage=redis requires redis.enabled"))
+			}
+{{- else}}
+			conflicts = append(conflicts, errors.New("storage.local.multipart_storage=redis requires the redis component"))
+{{- end}}
+		default:
+			conflicts = append(conflicts, fmt.Errorf("unsupported storage.local.multipart_storage %q", cfg.Storage.Local.MultipartStorage))
+		}
 	}
 {{- end}}
 {{- if .Has "redis"}}
-	if cfg.Redis.Enabled == nil || *cfg.Redis.Enabled {
-		needs = append(needs, componentRedis)
-	}
-{{- end}}
+	req.cacheRedis = cfg.Cache.Driver == "redis" && enabled(cfg.Redis.Enabled, inbound)
 {{- if .Has "storage"}}
-	if cfg.Storage.Enabled == nil || *cfg.Storage.Enabled {
-		needs = append(needs, componentStorage)
-	}
+	req.mainRedis = req.storage && cfg.Storage.Driver == "local" && cfg.Storage.Local.MultipartStorage == "redis" && enabled(cfg.Redis.Enabled, true)
 {{- end}}
-{{- end}}
-{{- if and (.Has "grpc-client") (or (.Has "http") (.Has "grpc-server") (.Has "websocket") (.Has "mq"))}}
-	targets := slices.Sorted(maps.Keys(cfg.GRPCClient.Targets))
-{{- end}}
-{{- if .Has "database"}}
-	if cfg.Database.Migration.Enabled {
-		entries = append(entries, entrySpec{name: "database.migration.enabled", needs: []component{componentSQL}, mount: mountMigration})
-	}
-{{- end}}
-{{- if .Has "http"}}
-	if cfg.Server.HTTP.Enabled {
-		entries = append(entries, entrySpec{name: "http.hello", hello: true, needs: needs, mount: mountHTTP,
-{{- if .Has "grpc-client"}}
-			targets: targets,
-{{- end}}
-		})
-	}
-{{- end}}
-{{- if .Has "grpc-server"}}
-	if cfg.Server.GRPC.Enabled {
-		entries = append(entries, entrySpec{name: "grpc.hello", hello: true, needs: needs, mount: mountGRPC,
-{{- if .Has "grpc-client"}}
-			targets: targets,
-{{- end}}
-		})
-	}
-{{- end}}
-{{- if .Has "websocket"}}
-	if cfg.Server.WebSocket.Enabled {
-		entries = append(entries, entrySpec{name: "websocket.hello", hello: true, needs: needs, mount: mountWebSocket,
-{{- if .Has "grpc-client"}}
-			targets: targets,
-{{- end}}
-		})
-	}
 {{- end}}
 {{- if .Has "mq"}}
-	if cfg.Server.Event.Enabled {
-		entries = append(entries, entrySpec{name: "event.hello", needs: []component{componentMQ}, mount: mountConsumer,
-{{- if .Has "grpc-client"}}
-			targets: targets,
-{{- end}}
-		})
+	req.queue = cfg.MessageQueue.Enabled
+	if cfg.Server.Event.Enabled && !req.queue {
+		conflicts = append(conflicts, errors.New("event.hello requires message_queue.enabled"))
+	}
+	if req.queue && cfg.MessageQueue.Driver == "redis"{{if .Has "redis"}} && cfg.Redis.Enabled != nil && !*cfg.Redis.Enabled{{end}} {
+		conflicts = append(conflicts, errors.New("message_queue.driver=redis requires {{if .Has "redis"}}redis.enabled{{else}}the redis component{{end}}"))
 	}
 {{- end}}
-	return entries
+{{- if .Has "grpc-client"}}
+	req.targets = targets
+	for _, name := range targets {
+		if err := cfg.ValidateGRPCTarget(name); err != nil {
+			conflicts = append(conflicts, err)
+		}
+	}
+{{- end}}
+	return req, {{if or (.Has "database") (.Has "mq") (.Has "storage") (.Has "grpc-client")}}errors.Join(conflicts...){{else}}nil{{end}}
 }
 
-func resolveComponents({{if or (.Has "database") (.Has "mq") (.Has "storage") (.Has "grpc-client")}}cfg *config.Config, {{end}}entries []entrySpec) (requirements, error) {
-	req := requirements{resources: map[component]bool{}}
-	var conflicts []error
-	for _, entry := range entries {
-		if entry.hello {
-			req.hello = true
-		}
-		for _, need := range entry.needs {
-			req.resources[need] = true
-{{- if .Has "database"}}
-			if need == componentSQL && cfg.Database.Enabled != nil && !*cfg.Database.Enabled {
-				conflicts = append(conflicts, fmt.Errorf("%s requires %s", entry.name, need))
-			}
-{{- end}}
-{{- if .Has "mq"}}
-			if need == componentMQ {
-				if !cfg.MessageQueue.Enabled {
-					conflicts = append(conflicts, fmt.Errorf("%s requires %s", entry.name, need))
-				} else if cfg.MessageQueue.Driver == "redis"{{if .Has "redis"}} && cfg.Redis.Enabled != nil && !*cfg.Redis.Enabled{{end}} {
-					conflicts = append(conflicts, fmt.Errorf("%s requires {{if .Has "redis"}}redis.enabled{{else}}the redis component{{end}} (message_queue.driver=redis)", entry.name))
-				}
-			}
-{{- end}}
-{{- if .Has "storage"}}
-			if need == componentStorage {
-				if err := validateStorage(cfg); err != nil {
-					conflicts = append(conflicts, fmt.Errorf("%s: %w", entry.name, err))
-				}
-			}
-{{- end}}
-		}
-{{- if .Has "grpc-client"}}
-		for _, target := range entry.targets {
-			if err := cfg.ValidateGRPCTarget(target); err != nil {
-				conflicts = append(conflicts, fmt.Errorf("%s: %w", entry.name, err))
-			}
-			if !slices.Contains(req.targets, target) {
-				req.targets = append(req.targets, target)
-			}
-		}
-{{- end}}
+// requiredComponents validates before Wire opens resources.
+func requiredComponents(cfg *config.Config{{if .Has "grpc-client"}}, targets []string{{end}}) requirements {
+	req, err := resolveComponents(cfg{{if .Has "grpc-client"}}, targets{{end}})
+	if err != nil {
+		panic(err)
 	}
-	return req, errors.Join(conflicts...)
+	return req
 }

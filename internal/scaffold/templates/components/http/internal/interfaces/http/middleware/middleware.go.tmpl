@@ -1,16 +1,18 @@
 package middleware
 
 import (
-
 	"strconv"
-
 	"time"
 
 	"github.com/gin-gonic/gin"
-	{{if .Has "observability"}}"go.opentelemetry.io/otel/attribute"
+{{- if .Has "observability"}}
+	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
-
-	"{{.Module}}/internal/infrastructure/pkg/telemetry/metrics"{{end}}
+{{- end}}
+{{/* Project imports. */}}
+{{- if .Has "observability"}}
+	"{{.Module}}/internal/infrastructure/pkg/telemetry/metrics"
+{{- end}}
 )
 
 // Logger 日志中间件

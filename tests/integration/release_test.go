@@ -131,7 +131,8 @@ func TestReleaseBinary(t *testing.T) {
 			}
 		}
 		created := trackedAndUntracked(t, dir)
-		for _, name := range []string{"internal/di/wire_gen.go", "api/generated/go/proto/hello/v1/hello.pb.go", "api/generated/go/proto/hello/v1/hello_grpc.pb.go"} {
+		hello := "api/generated/go/proto/hello/v1/" + p.ProtoFilePrefix() + "_hello"
+		for _, name := range []string{"internal/di/wire_gen.go", hello + ".pb.go", hello + "_grpc.pb.go"} {
 			if _, ok := created[name]; !ok {
 				t.Errorf("missing generated %s", name)
 			}

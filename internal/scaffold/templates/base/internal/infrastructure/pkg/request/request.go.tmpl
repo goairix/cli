@@ -7,29 +7,25 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"time"
 
 	"github.com/bytedance/sonic"
 	"github.com/pkg/errors"
-{{if .Has "observability"}}
+{{- if .Has "observability"}}
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/propagation"
 	oteltrace "go.opentelemetry.io/otel/trace"
+{{- end}}
 
-{{end}}	"{{.Module}}/internal/infrastructure/pkg/logger"
-{{if .Has "observability"}}	"{{.Module}}/internal/infrastructure/pkg/telemetry/trace"
-{{end}}
+	"{{.Module}}/internal/infrastructure/pkg/logger"
+{{- if .Has "observability"}}
+	"{{.Module}}/internal/infrastructure/pkg/telemetry/trace"
+{{- end}}
 )
 
 func (o *requestOption) newRequest(method, target string, body io.Reader) (*http.Request, context.CancelFunc, error) {
-	ctx := o.ctx
-	if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) < o.timeout {
-		// Preserve the caller's values when the requested timeout extends its deadline.
-		ctx = context.WithoutCancel(ctx)
-	}
-	ctx, cancel := context.WithTimeout(ctx, o.timeout)
+	ctx, cancel := context.WithTimeout(o.ctx, o.timeout)
 	req, err := http.NewRequestWithContext(ctx, method, target, body)
 	if err != nil {
 		cancel()
@@ -47,7 +43,8 @@ func (o *requestOption) newRequest(method, target string, body io.Reader) (*http
 			req.Header.Set(o.traceSpanIdKey, sc.SpanID().String())
 		}
 	}
-{{end}}	return req, cancel, nil
+{{end}}
+	return req, cancel, nil
 }
 
 func request(requestUrl, method string, body io.Reader, opts ...Option) ([]byte, int, error) {
@@ -82,7 +79,8 @@ func request(requestUrl, method string, body io.Reader, opts ...Option) ([]byte,
 		}()
 	}
 
-{{end}}	req, cancel, err := reqOpts.newRequest(method, requestUrl, body)
+{{end}}
+	req, cancel, err := reqOpts.newRequest(method, requestUrl, body)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -92,7 +90,7 @@ func request(requestUrl, method string, body io.Reader, opts ...Option) ([]byte,
 	response, err = client.Do(req)
 	if err != nil {
 		if errors.Is(err, context.DeadlineExceeded) {
-			err = errors.New("请求超时")
+			err = errors.Wrap(context.DeadlineExceeded, "请求超时")
 			return nil, 0, err
 		}
 		return nil, 0, err
@@ -101,19 +99,25 @@ func request(requestUrl, method string, body io.Reader, opts ...Option) ([]byte,
 		_ = response.Body.Close()
 	}()
 
-	if response.StatusCode != 200 && response.StatusCode != 201 {
-		d, _ := io.ReadAll(response.Body)
-		logger.Error(reqOpts.ctx, "请求错误", logger.AddField("response", string(d)))
+	b, err := io.ReadAll(response.Body)
+	if err == nil && response.StatusCode != 200 && response.StatusCode != 201 {
+		logger.Error(
+			reqOpts.ctx,
+			"请求错误",
+			logger.AddField("response", string(b)),
+		)
 		err = errors.New("请求错误")
-		return d, response.StatusCode, err
 	}
-
-	b, _ := io.ReadAll(response.Body)
-
-	return b, response.StatusCode, nil
+	return b, response.StatusCode, err
 }
 
-func streamRequest(requestUrl, method string, body io.Reader, fn func([]byte) error, opts ...Option) (int, error) {
+func streamRequest(
+	requestUrl string,
+	method string,
+	body io.Reader,
+	fn func([]byte) error,
+	opts ...Option,
+) (int, error) {
 	reqOpts := defaultRequestOptions()
 	for _, opt := range opts {
 		opt.apply(reqOpts)
@@ -144,7 +148,8 @@ func streamRequest(requestUrl, method string, body io.Reader, fn func([]byte) er
 		}()
 	}
 
-{{end}}	req, cancel, err := reqOpts.newRequest(method, requestUrl, body)
+{{end}}
+	req, cancel, err := reqOpts.newRequest(method, requestUrl, body)
 	if err != nil {
 		return 0, err
 	}
@@ -160,9 +165,16 @@ func streamRequest(requestUrl, method string, body io.Reader, fn func([]byte) er
 	}()
 
 	if response.StatusCode != 200 && response.StatusCode != 201 {
-		d, _ := io.ReadAll(response.Body)
-		logger.Error(reqOpts.ctx, "请求错误", logger.AddField("response", string(d)))
-		err = errors.New(string(d))
+		var d []byte
+		d, err = io.ReadAll(response.Body)
+		if err == nil {
+			logger.Error(
+				reqOpts.ctx,
+				"请求错误",
+				logger.AddField("response", string(d)),
+			)
+			err = errors.New(string(d))
+		}
 		return response.StatusCode, err
 	}
 
@@ -173,16 +185,17 @@ func streamRequest(requestUrl, method string, body io.Reader, fn func([]byte) er
 	for scanner.Scan() {
 		bts := scanner.Bytes()
 		if err = fn(bts); err != nil {
-			logger.Error(reqOpts.ctx, "请求错误", logger.AddField("response", string(bts)))
+			logger.Error(
+				reqOpts.ctx,
+				"请求错误",
+				logger.AddField("response", string(bts)),
+			)
 			return 0, err
 		}
 	}
 
-	select {
-	case <-req.Context().Done():
-		err = context.DeadlineExceeded
-		return 0, err
-	default:
+	if err = scanner.Err(); err != nil {
+		return response.StatusCode, err
 	}
 
 	return response.StatusCode, nil
@@ -194,7 +207,13 @@ func Request(requestUrl, method string, body io.Reader, opts ...Option) ([]byte,
 }
 
 // StreamRequest 流式请求
-func StreamRequest(requestUrl, method string, body io.Reader, fn func([]byte) error, opts ...Option) (int, error) {
+func StreamRequest(
+	requestUrl string,
+	method string,
+	body io.Reader,
+	fn func([]byte) error,
+	opts ...Option,
+) (int, error) {
 	return streamRequest(requestUrl, method, body, fn, opts...)
 }
 

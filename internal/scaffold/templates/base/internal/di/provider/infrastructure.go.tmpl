@@ -5,12 +5,11 @@ import (
 	"log/slog"
 
 	"go.uber.org/zap"
-
-{{if .Has "database"}}
+{{/* Project imports. */}}
+{{- if .Has "database"}}
 	"{{.Module}}/internal/infrastructure/persistence/transactions"
 	"{{.Module}}/internal/infrastructure/pkg/db"
-{{end}}
-
+{{- end}}
 	"{{.Module}}/internal/infrastructure/config"
 	"{{.Module}}/internal/infrastructure/pkg/logger"
 )
@@ -30,6 +29,7 @@ func ProvideConfig(path ...string) (*config.LoadResult, error) {
 	}
 	return result, nil
 }
+
 func ProvideLogger(ctx context.Context, cfg *config.Config) (*zap.Logger, func() error, error) {
 	closeLog, err := logger.InitLogger(cfg)
 	if err != nil {

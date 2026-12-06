@@ -36,10 +36,15 @@ func NewServer(cfg *config.Config, handler *entry.Handler) *Server {
 		},
 	}
 }
+
 func (s *Server) IsEnabled() bool          { return s.config.Server.WebSocket.Enabled }
+
 func (s *Server) Name() string             { return "WebSocket" }
+
 func (s *Server) Addr() string             { return s.addr }
+
 func (s *Server) Serving() *server.Serving { return s.serving }
+
 func (s *Server) Start() error {
 	listener, err := server.ListenTCP(s.addr)
 	if err != nil {
@@ -55,6 +60,7 @@ func (s *Server) Start() error {
 	s.serving = server.Serve(listener, s.wsServer.Serve)
 	return nil
 }
+
 func (s *Server) Stop(ctx context.Context) error {
 	s.cancel()
 	err := s.handler.Shutdown(ctx)

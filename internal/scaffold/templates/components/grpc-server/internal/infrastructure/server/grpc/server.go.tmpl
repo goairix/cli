@@ -3,40 +3,26 @@ package grpc
 import (
 	"context"
 	"errors"
-
-{{if .Has "observability"}}
+{{- if .Has "observability"}}
 	"fmt"
-{{end}}
-
+{{- end}}
 	"time"
 
 	"github.com/goairix/rpc"
 	rpcConfig "github.com/goairix/rpc/config"
 	rpcLogger "github.com/goairix/rpc/logger"
 	"github.com/goairix/rpc/metadata"
-
-{{if .Has "observability"}}
+{{- if .Has "observability"}}
 	"github.com/goairix/rpc/metrics"
-{{end}}
-
-{{if .Has "observability"}}
 	"go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc"
-{{end}}
-
-{{if .Has "observability"}}
 	"go.opentelemetry.io/otel"
-{{end}}
-
-{{if .Has "observability"}}
 	"google.golang.org/grpc"
-{{end}}
+{{- end}}
 
 	"{{.Module}}/internal/infrastructure/config"
-
-{{if .Has "observability"}}
+{{- if .Has "observability"}}
 	telemetryMetrics "{{.Module}}/internal/infrastructure/pkg/telemetry/metrics"
-{{end}}
-
+{{- end}}
 	"{{.Module}}/internal/infrastructure/server"
 	services "{{.Module}}/internal/interfaces/grpc"
 )
@@ -57,6 +43,7 @@ func NewServer(cfg *config.Config, handlers *services.ServiceRegistry) *Server {
 }
 
 func (s *Server) IsEnabled() bool { return s.config.Server.GRPC.Enabled }
+
 func (s *Server) Name() string    { return "gRPC" }
 
 // Services returns the logical discovery metadata of the handlers on this listener.

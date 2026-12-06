@@ -1,0 +1,36 @@
+# {{.Name}} gRPC 契约
+
+`{{.APIModule}}` 单独维护 Go 模块版本。协议位于 `proto/`，客户端和服务端共用 `generated/go/` 中的消息和 gRPC 绑定。Hello 客户端使用已有连接调用服务。
+
+```go
+import (
+	"context"
+
+	"google.golang.org/grpc"
+
+	hellov1 "{{.APIModule}}/generated/go/proto/hello/v1"
+)
+
+func sayHello(ctx context.Context, conn grpc.ClientConnInterface, name string) (*hellov1.SayHelloResponse, error) {
+	return hellov1.NewHelloServiceClient(conn).SayHello(ctx, &hellov1.SayHelloRequest{Name: name})
+}
+```
+
+Hello 的完整 RPC 方法名为 `/{{.ProtoNamespace}}.hello.v1.HelloService/SayHello`。协议文件名和 Protobuf 包名包含本服务的唯一前缀，以便调用方同时使用多个服务的契约。首次发布后保留此前缀。共享元数据契约的 Go 导入路径为 `{{.APIModule}}/generated/go/proto/common/v1`。
+
+## 本地开发
+
+根模块通过 `replace {{.APIModule}} => ./api` 加载本目录。修改协议后，在仓库根目录执行 `make proto-lint proto-gen test`，提交协议、生成代码和两个模块的依赖文件。
+
+## 发布与使用
+
+首次发布时，在含有 `api/` 的提交上创建并推送 `api/v0.1.0` 标签。后续变更可运行 `make proto-breaking` 与最新的本地契约标签比较，也可以运行 `make proto-breaking PROTO_BASE_TAG=api/v0.1.0` 指定基线。
+
+其他服务在自己的模块中运行 `go get {{.APIModule}}@v0.1.0`。本服务需要切换到发布版本时，在仓库根目录执行以下命令。
+
+```sh
+go mod edit -require={{.APIModule}}@v0.1.0 -dropreplace={{.APIModule}}
+go mod tidy
+```
+
+以上标签约定假设本项目位于仓库根目录，Go 模块的语义主版本后缀（如 `/v2`）独立于仓库目录。若部署在多模块仓库的子目录，标签须包含该子目录前缀。若 `/v2` 也是实际目录，发布前请将契约模块路径、Go 导入和协议中的 `go_package` 调整到实际的 `v2/api`，再运行 `make proto-gen test`。

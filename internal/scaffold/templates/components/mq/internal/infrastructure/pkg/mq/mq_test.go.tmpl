@@ -4,14 +4,18 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"strings"
 	"testing"
 	"time"
 
-	"{{.Module}}/internal/infrastructure/config"
 	mqv2 "github.com/goairix/mq/v2"
+	amqp "github.com/rabbitmq/amqp091-go"
+	"github.com/stretchr/testify/require"
+
+	"{{.Module}}/internal/infrastructure/config"
 )
 
 func TestDisabledQueueHasNoAdapter(t *testing.T) {
@@ -135,5 +139,64 @@ func TestMQOpenHonorsStartupCancellation(t *testing.T) {
 	cfg := &config.Config{MessageQueue: config.MessageQueue{Enabled: true, Driver: "redis"}}
 	if _, err := Open(ctx, cfg, false); !errors.Is(err, context.Canceled) {
 		t.Fatalf("startup should stop before dialing: %v", err)
+	}
+}
+
+func TestCancelRabbitStartupClosesHandshake(t *testing.T) {
+	listener, err := net.ListenTCP("tcp", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	require.NoError(t, err)
+	defer func() { _ = listener.Close() }()
+	deadline := time.Now().Add(3 * time.Second)
+	require.NoError(t, listener.SetDeadline(deadline))
+	cfg := &config.Config{MessageQueue: config.MessageQueue{
+		Enabled: true,
+		Driver:  "amqp",
+	}}
+	cfg.MessageQueue.Amqp.Host, cfg.MessageQueue.Amqp.Port, err = net.SplitHostPort(listener.Addr().String())
+	require.NoError(t, err)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		client, openErr := Open(ctx, cfg, false)
+		if client != nil {
+			_ = client.Close(ctx)
+		}
+		done <- openErr
+	}()
+	socket, err := listener.Accept()
+	require.NoError(t, err)
+	defer func() { _ = socket.Close() }()
+	require.NoError(t, socket.SetReadDeadline(deadline))
+	// 等客户端发出 AMQP 协议头，再取消正在等待 broker 响应的握手。
+	var header [8]byte
+	_, err = io.ReadFull(socket, header[:])
+	require.NoError(t, err)
+	cancel()
+	_, err = socket.Read(header[:])
+	require.ErrorIs(t, err, io.EOF)
+	select {
+	case err := <-done:
+		require.ErrorIs(t, err, context.Canceled)
+	case <-time.After(time.Second):
+		t.Fatal("MQ initialization did not return after cancellation")
+	}
+}
+
+func TestRabbitURLPreservesCredentialsAndVirtualHost(t *testing.T) {
+	cfg := &config.Config{}
+	cfg.MessageQueue.Amqp.Host = "rabbit.example"
+	cfg.MessageQueue.Amqp.Port = "5672"
+	cfg.MessageQueue.Amqp.Username = "user@company"
+	cfg.MessageQueue.Amqp.Password = "p@ss:/word"
+	cfg.MessageQueue.Amqp.Vhost = "/team/prod"
+	parsed, err := amqp.ParseURI(rabbitURL(cfg))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if parsed.Host != "rabbit.example" || parsed.Port != 5672 || parsed.Username != "user@company" ||
+		parsed.Password != "p@ss:/word" ||
+		parsed.Vhost != "/team/prod" {
+		t.Fatalf("RabbitMQ URL lost configuration: %+v", parsed)
 	}
 }

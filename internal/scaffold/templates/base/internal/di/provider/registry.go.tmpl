@@ -12,10 +12,9 @@ import (
 	"github.com/goairix/registry"
 	registryetcd "github.com/goairix/registry/backend/etcd"
 	"github.com/google/uuid"
-
-{{if .Has "gateway"}}
+{{- if .Has "gateway"}}
 	clientv3 "go.etcd.io/etcd/client/v3"
-{{end}}
+{{- end}}
 
 	"{{.Module}}/internal/infrastructure/config"
 )

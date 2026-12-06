@@ -14,13 +14,17 @@ import (
 	response "{{.Module}}/internal/interfaces/http/dto/response/hello"
 )
 
+// Handler 将 HTTP 问候请求映射为应用用例。
 type Handler struct {
 	hello service.HelloApplicationService
 	log   *zap.Logger
 }
 
 func NewHandler(hello service.HelloApplicationService, log *zap.Logger) *Handler {
-	return &Handler{hello: hello, log: log}
+	return &Handler{
+		hello: hello,
+		log: log,
+	}
 }
 
 func (h *Handler) SayHello(c *gin.Context) {
@@ -30,7 +34,10 @@ func (h *Handler) SayHello(c *gin.Context) {
 		return
 	}
 	id := c.GetHeader("X-Request-ID")
-	out, err := h.hello.SayHello(c.Request.Context(), &command.SayHelloCommand{Name: req.Name, RequestID: id})
+	out, err := h.hello.SayHello(c.Request.Context(), &command.SayHelloCommand{
+		Name: req.Name,
+		RequestID: id,
+	})
 	if errors.Is(err, domainErrors.ErrInvalidName) {
 		c.JSON(http.StatusBadRequest, response.ErrorResponse{Error: err.Error()})
 		return

@@ -5,13 +5,14 @@ import (
 	"os"
 	"time"
 
-	"{{.Module}}/internal/infrastructure/config"
-	{{if .Has "observability"}}"github.com/goairix/observability/otelzap"{{end}}
-	rotateLogs "github.com/lestrrat-go/file-rotatelogs"
-	{{if .Has "observability"}}"go.opentelemetry.io/otel"{{end}}
-	{{if .Has "observability"}}otellog "go.opentelemetry.io/otel/log"{{end}}
-	"go.uber.org/zap"
+{{if .Has "observability"}}	"github.com/goairix/observability/otelzap"
+{{end}}	rotateLogs "github.com/lestrrat-go/file-rotatelogs"
+{{if .Has "observability"}}	"go.opentelemetry.io/otel"
+{{end}}{{if .Has "observability"}}	otellog "go.opentelemetry.io/otel/log"
+{{end}}	"go.uber.org/zap"
 	"go.uber.org/zap/zapcore"
+
+	"{{.Module}}/internal/infrastructure/config"
 )
 
 const logFileExt = ".log"
@@ -48,7 +49,13 @@ func newZapLogger(cfg *config.Config{{if .Has "observability"}}, exportLogs bool
 	if exportLogs {
 		provider = otel.GetLoggerProvider()
 	}
-	return otelzap.New(local, "{{.Module}}", provider, zap.AddCaller(), zap.AddStacktrace(zap.WarnLevel)), fileWriter.Close, nil
+	return otelzap.New(
+		local,
+		"{{.Module}}",
+		provider,
+		zap.AddCaller(),
+		zap.AddStacktrace(zap.WarnLevel),
+	), fileWriter.Close, nil
 {{else}}	return zap.New(local, zap.AddCaller(), zap.AddStacktrace(zap.WarnLevel)), fileWriter.Close, nil
 {{end}}}
 

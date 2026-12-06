@@ -1,8 +1,8 @@
 syntax = "proto3";
 
-package {{.ProtoPackage}};
+package {{.ProtoNamespace}}.hello.v1;
 
-option go_package = "{{.Module}}/api/generated/go/proto/hello/v1;hellov1";
+option go_package = "{{.APIModule}}/generated/go/proto/hello/v1;hellov1";
 
 service HelloService {
   rpc SayHello(SayHelloRequest) returns (SayHelloResponse);

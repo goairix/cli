@@ -1,31 +1,27 @@
+{{- if or (.Has "database") (.Has "mq")}}
 package provider
 
 import (
-	domain "{{.Module}}/internal/domain/hello/repository"
-	repository "{{.Module}}/internal/infrastructure/persistence/repository/hello"
-{{if or (.Has "mq") (.Has "database")}}
 	shared "{{.Module}}/internal/domain/shared/port"
 	adapter "{{.Module}}/internal/infrastructure/adapter/shared"
-{{end}}
-{{if .Has "mq"}}
+{{- if .Has "mq"}}
 	"{{.Module}}/internal/infrastructure/event"
-{{end}}
-{{if .Has "database"}}
+{{- end}}
+{{- if .Has "database"}}
 	"{{.Module}}/internal/infrastructure/persistence/transactions"
-{{end}}
+{{- end}}
 )
 
-// ProvideHelloRepository supplies the base greeting when no SQL backend is required.
-func ProvideHelloRepository() domain.HelloRepository {
-	return repository.Memory{}
-}
-{{if .Has "mq"}}
+{{- if .Has "mq"}}
+
 func ProvideEventPublisherPort(bus event.Bus) shared.EventPublisher {
 	return adapter.NewEventPublisherAdapter(bus)
 }
-{{end}}
-{{if .Has "database"}}
+{{- end}}
+{{- if .Has "database"}}
+
 func ProvideTransactionManagerPort(tx transactions.TransactionManager) shared.TransactionManager {
 	return adapter.NewTransactionManagerAdapter(tx)
 }
-{{end}}
+{{- end}}
+{{- end}}

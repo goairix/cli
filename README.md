@@ -29,7 +29,7 @@ goairix version
 
 ## 创建第一个 HTTP 服务
 
-在准备存放项目的目录执行。用 `--go-module` 指定自己的 Go module 路径，它会同时写入 `go.mod` 和生成代码的 import。旧脚本中的 `--module` 需要改为 `--go-module`。
+在准备存放项目的目录执行。用 `--go-module` 指定自己的 Go module 路径，它会同时写入 `go.mod` 和生成代码的 import。
 
 ```sh
 goairix new greeter --go-module example.com/team/greeter --components http
@@ -45,6 +45,12 @@ curl 'http://localhost:8080/hello?name=Goairix'
 ```
 
 `new` 会初始化 Git 的 `main` 分支并安装提交钩子。运行配置在 `configs/config.yaml`。将 `.goairix.yaml` 随代码提交，它记录组件选择、模板版本、摘要和 app 基线。其他开发者检出这个服务后，可用 `make install-hooks` 安装钩子。
+
+## 生成项目的结构
+
+当前模板以 `goairix/app@326935d` 为基线。业务目录只包含 `hello`，从接口层调用应用用例、领域服务和仓储。Wire 在 `internal/di/wire.go` 中通过一个 `initApp` 装配整个服务。所选组件的启停由生成项目的配置控制。
+
+选择 `grpc-server` 后，服务同时拥有独立的 `api/go.mod`、Hello 协议和生成的客户端。首次创建时根模块从同仓库的 `./api` 加载契约，可直接构建。如何独立发布契约、供其他服务按版本引用，见生成项目的 `api/README.md`。
 
 ## 选择和追加组件
 
@@ -100,4 +106,4 @@ internal/
 
 如果早期项目已经用 `internal/di/gateway.go` 声明业务模块的 `GatewayModuleSet`，先把该文件重命名为同目录的 `gateway_module.go`，再运行 `goairix add gateway`。
 
-领域服务和应用服务的构造函数返回接口。添加模块后，在对应接口中定义用例或领域规则，并在默认实现中实现方法。要公开入口，在 `internal/di/wire.go` 中为相应处理器编写引用 `UserModuleSet` 的注入函数，运行 `make wire`，再显式注册 HTTP 路由、RPC 方法或消息订阅。生成骨架本身不会对外开放新接口。
+领域服务和应用服务的构造函数返回接口。添加模块后，在对应接口中定义用例或领域规则，并在默认实现中实现方法。当前模板在 `internal/di/module.go` 的 `ModulesSet` 汇总业务集合。接入实际用例时，把 `modules.UserModuleSet` 加入集合，让对应入口的构造函数接收处理器，运行 `make wire`，再注册 HTTP 路由、RPC 方法或消息订阅。生成骨架本身不会对外开放新接口。

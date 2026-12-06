@@ -9,6 +9,7 @@ import (
 	domain "{{.Module}}/internal/domain/hello/service"
 )
 
+// HelloApplicationService 为各协议入口提供同一个问候用例。
 type HelloApplicationService interface {
 	SayHello(context.Context, *command.SayHelloCommand) (*response.HelloResponse, error)
 }
@@ -18,11 +19,18 @@ type helloApplicationService struct {
 	limit  func() int
 }
 
+// NewHelloApplicationService 接收领域服务，每次问候时读取当前姓名长度限制。
 func NewHelloApplicationService(domain domain.HelloDomainService, limit func() int) HelloApplicationService {
-	return &helloApplicationService{domain: domain, limit: limit}
+	return &helloApplicationService{
+		domain: domain,
+		limit: limit,
+	}
 }
 
-func (s *helloApplicationService) SayHello(ctx context.Context, cmd *command.SayHelloCommand) (*response.HelloResponse, error) {
+func (s *helloApplicationService) SayHello(
+	ctx context.Context,
+	cmd *command.SayHelloCommand,
+) (*response.HelloResponse, error) {
 	if cmd == nil {
 		return nil, helloErrors.ErrInvalidName
 	}
@@ -30,5 +38,8 @@ func (s *helloApplicationService) SayHello(ctx context.Context, cmd *command.Say
 	if err != nil {
 		return nil, err
 	}
-	return &response.HelloResponse{Greeting: greeting.Text(), RequestID: cmd.RequestID}, nil
+	return &response.HelloResponse{
+		Greeting: greeting.Text(),
+		RequestID: cmd.RequestID,
+	}, nil
 }

@@ -1,6 +1,12 @@
 package http
 
-import "github.com/gin-gonic/gin"
+import "{{.Module}}/internal/interfaces/http/handler/hello"
 
-// HandlerRegistry holds only the routes selected by the application's business entries.
-type HandlerRegistry struct{ Routes []func(*gin.Engine) }
+// HandlerRegistry holds the HTTP handlers constructed by Wire.
+type HandlerRegistry struct {
+	HelloHandler *hello.Handler
+}
+
+func NewHandlerRegistry(handler *hello.Handler) *HandlerRegistry {
+	return &HandlerRegistry{HelloHandler: handler}
+}

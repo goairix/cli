@@ -3,7 +3,12 @@ package di
 import (
 	"context"
 	"errors"
+{{- if .Has "database"}}
 	"fmt"
+{{- end}}
+{{- if .Has "grpc-client"}}
+	"maps"
+{{- end}}
 	"log/slog"
 	"slices"
 	"sync"
@@ -11,52 +16,43 @@ import (
 	"time"
 
 	"go.uber.org/zap"
-
-{{if .Has "database"}}
+{{/* Project imports. */}}
+{{- if .Has "database"}}
 	"{{.Module}}/internal/infrastructure/persistence/transactions"
-{{end}}
-
+	"{{.Module}}/internal/infrastructure/migration"
+{{- end}}
 	application "{{.Module}}/internal/application/hello/service"
 	"{{.Module}}/internal/di/provider"
-	domain "{{.Module}}/internal/domain/hello/repository"
 	"{{.Module}}/internal/infrastructure/config"
 	"{{.Module}}/internal/infrastructure/server"
-
-{{if .Has "redis"}}
+{{- if .Has "redis"}}
 	"{{.Module}}/internal/infrastructure/pkg/redis"
-{{end}}
-
-{{if .Has "storage"}}
+{{- end}}
+{{- if .Has "storage"}}
 	"{{.Module}}/internal/infrastructure/pkg/storage"
-{{end}}
-
-{{if .Has "observability"}}
+{{- end}}
+{{- if .Has "observability"}}
 	"{{.Module}}/internal/infrastructure/pkg/telemetry"
-{{end}}
-
-{{if .Has "http"}}
+{{- end}}
+{{- if .Has "http"}}
 	"{{.Module}}/internal/infrastructure/server/http"
 	HTTP "{{.Module}}/internal/interfaces/http"
-{{end}}
-
-{{if .Has "health"}}
+{{- end}}
+{{- if .Has "health"}}
 	"{{.Module}}/internal/infrastructure/server/health"
-{{end}}
-
-{{if .Has "grpc-server"}}
+{{- end}}
+{{- if .Has "grpc-server"}}
 	"{{.Module}}/internal/infrastructure/server/grpc"
-{{end}}
-
-{{if .Has "websocket"}}
+{{- end}}
+{{- if .Has "websocket"}}
 	"{{.Module}}/internal/infrastructure/server/websocket"
-{{end}}
-
-{{if .Has "mq"}}
+{{- end}}
+{{- if .Has "mq"}}
 	shared "{{.Module}}/internal/domain/shared/port"
 	"{{.Module}}/internal/infrastructure/event"
 	"{{.Module}}/internal/infrastructure/pkg/mq"
 	eventServer "{{.Module}}/internal/infrastructure/server/event"
-{{end}}
+{{- end}}
 )
 
 // App owns the startup snapshot, selected resource handles and enabled listeners.
@@ -64,255 +60,278 @@ type App struct {
 	Config     *config.Config
 	Logger     *zap.Logger
 	Hello      application.HelloApplicationService
-	repository domain.HelloRepository
-	limit      atomic.Int64
 
-{{if .Has "observability"}}
+{{- if .Has "observability"}}
 	Monitor *telemetry.Monitor
-{{end}}
+{{- end}}
 
-{{if .Has "database"}}
+{{- if .Has "database"}}
 	TxManager transactions.TransactionManager
-{{end}}
+{{- end}}
 
-{{if .Has "redis"}}
-	RedisMain redis.Client
-{{end}}
+{{- if .Has "redis"}}
+	RedisMain, RedisCache redis.Client
+{{- end}}
 
-{{if .Has "mq"}}
+{{- if .Has "mq"}}
 	MessageQueue   *mq.Client
 	EventPublisher shared.EventPublisher
 	EventServer    *eventServer.Server
 	EventConsumer  *event.ConsumerService
-{{end}}
+{{- end}}
 
-{{if .Has "storage"}}
+{{- if .Has "storage"}}
 	Storage *storage.Storage
-{{end}}
+{{- end}}
 
-{{if .Has "grpc-client"}}
+{{- if .Has "grpc-client"}}
 	GRPCClients *provider.GRPCClients
-{{end}}
+{{- end}}
 
-{{if .Has "http"}}
+{{- if .Has "http"}}
 	HandlerRegistry *HTTP.HandlerRegistry
 	HTTPServer      *http.Server
-{{end}}
+{{- end}}
 
-{{if .Has "grpc-server"}}
+{{- if .Has "grpc-server"}}
 	GRPCServer *grpc.Server
-{{end}}
+{{- end}}
 
-{{if .Has "websocket"}}
+{{- if .Has "websocket"}}
 	WSServer *websocket.Server
-{{end}}
+{{- end}}
 
-{{if .Has "health"}}
+{{- if .Has "health"}}
 	HealthServer *health.Server
-{{end}}
+{{- end}}
 
-	configResult *config.LoadResult
+	*lifetime
+}
+
+// lifetime owns resources from the first acquisition, including during a failed Wire build.
+type lifetime struct {
+{{- if .Has "observability"}}
+	monitor *telemetry.Monitor
+{{- end}}
+	limit atomic.Int64
+	configResult *config.LoadResult // 持有配置源，启动回滚或应用关闭时释放。
 	closers      []func(context.Context) error
 	closeOnce    sync.Once
 	closeErr     error
 }
 
-// InitApp validates all selected entries before acquiring shared resources.
+// InitApp 加载启动配置，由 Wire 装配业务模块并创建已启用的服务。
 func InitApp(ctx context.Context, path ...string) (*App, error) {
-	loaded, err := provider.ProvideConfig(path...)
-	if err != nil {
-		return nil, err
-	}
-	return assemble(ctx, loaded.Config, serviceEntries(loaded.Config), loaded)
+	owner := &lifetime{}
+	return owner.build(ctx, func() (*App, error) {
+		var err error
+		owner.configResult, err = provider.ProvideConfig(path...)
+		if err != nil {
+			return nil, err
+		}
+		cfg := owner.configResult.Config
+		return initApp(ctx, cfg, {{if .Has "grpc-client"}}slices.Sorted(maps.Keys(cfg.GRPCClient.Targets)), {{end}}owner)
+	})
 }
 
-func assemble(ctx context.Context, cfg *config.Config, entries []entrySpec, loaded *config.LoadResult) (result *App, err error) {
-	app := &App{Config: cfg, configResult: loaded}
+// build transfers acquired resources to App on success and unwinds partial startup on error or panic.
+func (owner *lifetime) build(ctx context.Context, build func() (*App, error)) (result *App, err error) {
+	// A constructor may panic. Roll back immediately while preserving that panic for the caller.
 	defer func() {
 		if result != nil {
 			return
 		}
 		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
-		closeErr := errors.Join(app.closeOwned(cleanup), app.ShutdownMonitor(cleanup), app.closeConfig())
+		closeErr := owner.closeOwned(cleanup)
+{{- if .Has "observability"}}
+		if owner.monitor != nil {
+			closeErr = errors.Join(closeErr, owner.monitor.Shutdown(cleanup))
+		}
+{{- end}}
+		closeErr = errors.Join(closeErr, owner.closeConfig())
 		if closeErr != nil {
 			slog.Error("application startup cleanup", "error", closeErr)
 			err = errors.Join(err, closeErr)
 		}
 	}()
-	req, err := resolveComponents({{if or (.Has "database") (.Has "mq") (.Has "storage") (.Has "grpc-client")}}cfg, {{end}}entries)
-	if err != nil {
-		panic(err)
-	}
-	if err = app.openResources(ctx, req); err != nil {
-		return nil, err
-	}
-	app.limit.Store(int64(cfg.Hello.MaxNameRunes))
-	if req.hello {
-		app.Hello = wireHello(app.repository, func() int { return int(app.limit.Load()) })
-	}
-
-{{if .Has "http"}}
-	if cfg.Server.HTTP.Enabled {
-		app.HandlerRegistry = &HTTP.HandlerRegistry{}
-	}
-{{end}}
-
-	for _, entry := range entries {
-		if err = entry.mount(ctx, app); err != nil {
-			return nil, fmt.Errorf("%s: %w", entry.name, err)
-		}
-	}
-
-{{if .Has "http"}}
-	if app.HandlerRegistry != nil {
-		app.HTTPServer = http.NewServer(cfg, app.HandlerRegistry)
-	}
-{{end}}
-
-{{if .Has "health"}}
-	if cfg.Server.Health.Enabled {
-		app.HealthServer = health.NewServer(cfg)
-	}
-{{end}}
-
-	return app, nil
+	return build()
 }
 
-func (app *App) openResources(ctx context.Context, req requirements) error {
-	cfg := app.Config
-	if req.hello {
-		app.repository = provider.ProvideHelloRepository()
-	}
-	var err error
-
-{{if .Has "observability"}}
-	if cfg.Monitor.IsEnabled() {
-		app.Monitor, err = telemetry.InitMonitor(ctx, cfg)
-		if err != nil {
-			return fmt.Errorf("monitor: %w", err)
+// NewApp owns the shared resources and enabled listeners constructed by Wire.
+func NewApp(
+	ctx context.Context,
+	cfg *config.Config,
+	owner *lifetime,
+	log *zap.Logger,
+	hello application.HelloApplicationService,
+{{- if .Has "database"}}
+	tx transactions.TransactionManager,
+{{- end}}
+{{- if .Has "redis"}}
+	clients redisRoles,
+{{- end}}
+{{- if .Has "mq"}}
+	queue *mq.Client,
+	publisher shared.EventPublisher,
+	consumer *event.ConsumerService,
+	events *eventServer.Server,
+{{- end}}
+{{- if .Has "storage"}}
+	store *storage.Storage,
+{{- end}}
+{{- if .Has "grpc-client"}}
+	outbound *provider.GRPCClients,
+{{- end}}
+{{- if .Has "http"}}
+	routes *HTTP.HandlerRegistry,
+	httpServer *http.Server,
+{{- end}}
+{{- if .Has "grpc-server"}}
+	grpcServer *grpc.Server,
+{{- end}}
+{{- if .Has "websocket"}}
+	wsServer *websocket.Server,
+{{- end}}
+{{- if .Has "health"}}
+	healthServer *health.Server,
+{{- end}}
+) (*App, error) {
+{{- if .Has "database"}}
+	if cfg.Database.Migration.Enabled {
+		if err := migrate(ctx, tx); err != nil {
+			return nil, fmt.Errorf("database.migration.enabled: %w", err)
 		}
 	}
-{{end}}
-
-	var closeLog func() error
-	app.Logger, closeLog, err = provider.ProvideLogger(ctx, cfg)
-	if err != nil {
-		return fmt.Errorf("log: %w", err)
-	}
-	app.own(closeLog)
-
-{{if .Has "database"}}
-	if req.resources[componentSQL] {
-		app.repository, err = openDatabase(ctx, app)
-		if err != nil {
-			return fmt.Errorf("database: %w", err)
-		}
-	}
-{{end}}
-
-{{if .Has "redis"}}
-	if req.resources[componentRedis] {
-		app.repository, err = openRedis(ctx, app, app.repository)
-		if err != nil {
-			return fmt.Errorf("redis.main: %w", err)
-		}
-	}
-{{end}}
-
-{{if .Has "mq"}}
-	if req.resources[componentMQ] {
-		if err = openMQ(ctx, app); err != nil {
-			return fmt.Errorf("message_queue: %w", err)
-		}
-	}
-{{end}}
-
-{{if .Has "storage"}}
-	if req.resources[componentStorage] {
-		if err = openStorage(ctx, app); err != nil {
-			return fmt.Errorf("storage: %w", err)
-		}
-	}
-{{end}}
-
-{{if .Has "grpc-client"}}
-	if len(req.targets) > 0 {
-		app.GRPCClients, err = provider.NewGRPCClients(cfg, req.targets)
-		if err != nil {
-			return err
-		}
-		app.own(app.GRPCClients.Close)
-	}
-{{end}}
-
-	return nil
+{{- end}}
+	return &App{
+		Config: cfg,
+		Logger: log,
+		lifetime: owner,
+		Hello: hello,
+{{- if .Has "observability"}}
+		Monitor: owner.monitor,
+{{- end}}
+{{- if .Has "database"}}
+		TxManager: tx,
+{{- end}}
+{{- if .Has "redis"}}
+		RedisMain: clients.main,
+		RedisCache: clients.cache,
+{{- end}}
+{{- if .Has "mq"}}
+		MessageQueue: queue,
+		EventPublisher: publisher,
+		EventConsumer: consumer,
+		EventServer: events,
+{{- end}}
+{{- if .Has "storage"}}
+		Storage: store,
+{{- end}}
+{{- if .Has "grpc-client"}}
+		GRPCClients: outbound,
+{{- end}}
+{{- if .Has "http"}}
+		HandlerRegistry: routes,
+		HTTPServer: httpServer,
+{{- end}}
+{{- if .Has "grpc-server"}}
+		GRPCServer: grpcServer,
+{{- end}}
+{{- if .Has "websocket"}}
+		WSServer: wsServer,
+{{- end}}
+{{- if .Has "health"}}
+		HealthServer: healthServer,
+{{- end}}
+	}, nil
 }
+
+{{- if .Has "database"}}
+
+func migrate(ctx context.Context, tx transactions.TransactionManager) error {
+	if err := migration.Migrate(ctx, tx.GetTx(ctx)); err != nil {
+		return err
+	}
+	return provider.ProvideTransactionManagerPort(tx).Transaction(ctx, func(ctx context.Context) error {
+		return migration.Seed(ctx, tx.GetTx(ctx))
+	})
+}
+{{- end}}
 
 func (app *App) Servers() []server.Server {
 	var result []server.Server
 
-{{if .Has "mq"}}
+{{- if .Has "mq"}}
 	if app.EventServer != nil {
 		result = append(result, app.EventServer)
 	}
-{{end}}
+{{- end}}
 
-{{if .Has "grpc-server"}}
+{{- if .Has "grpc-server"}}
 	if app.GRPCServer != nil {
 		result = append(result, app.GRPCServer)
 	}
-{{end}}
+{{- end}}
 
-{{if .Has "http"}}
+{{- if .Has "http"}}
 	if app.HTTPServer != nil {
 		result = append(result, app.HTTPServer)
 	}
-{{end}}
+{{- end}}
 
-{{if .Has "websocket"}}
+{{- if .Has "websocket"}}
 	if app.WSServer != nil {
 		result = append(result, app.WSServer)
 	}
-{{end}}
+{{- end}}
 
-{{if .Has "health"}}
+{{- if .Has "health"}}
 	if app.HealthServer != nil {
 		result = append(result, app.HealthServer)
 	}
-{{end}}
+{{- end}}
 
 	return result
 }
 
 func (app *App) StartConfigWatcher(ctx context.Context) error {
 {{- if .Has "config-center"}}
-	if app.configResult != nil {
+	if app.lifetime != nil && app.configResult != nil {
 		return app.configResult.Watch(ctx, app.update)
 	}
 {{- end}}
 	return nil
 }
-func (app *App) own(closeResource func() error) {
-	app.closers = append(app.closers, func(context.Context) error { return closeResource() })
+
+func (owner *lifetime) own(closeResource func() error) {
+	owner.closers = append(owner.closers, func(context.Context) error { return closeResource() })
 }
+
+// CloseResources stops configuration updates and releases each acquired resource once, in reverse order.
 func (app *App) CloseResources(ctx context.Context) error {
 	return errors.Join(app.closeConfig(), app.closeOwned(ctx))
 }
-func (app *App) closeConfig() error {
-	if app.configResult == nil {
+
+func (owner *lifetime) closeConfig() error {
+	if owner == nil || owner.configResult == nil {
 		return nil
 	}
-	return app.configResult.Close()
+	return owner.configResult.Close()
 }
-func (app *App) closeOwned(ctx context.Context) error {
-	app.closeOnce.Do(func() {
-		for _, f := range slices.Backward(app.closers) {
-			app.closeErr = errors.Join(app.closeErr, f(ctx))
+
+func (owner *lifetime) closeOwned(ctx context.Context) error {
+	if owner == nil {
+		return nil
+	}
+	owner.closeOnce.Do(func() {
+		for _, closeResource := range slices.Backward(owner.closers) {
+			owner.closeErr = errors.Join(owner.closeErr, closeResource(ctx))
 		}
 	})
-	return app.closeErr
+	return owner.closeErr
 }
+
 func (app *App) ShutdownMonitor(ctx context.Context) error {
 {{- if .Has "observability"}}
 	if app.Monitor != nil {

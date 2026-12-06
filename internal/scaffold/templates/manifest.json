@@ -1,7 +1,7 @@
 {
   "format": 2,
-  "version": "v0.2.0",
-  "app_commit": "4a41d073c3f2ecb35a0298eec2a35e41a081f5e1",
+  "version": "v0.3.0",
+  "app_commit": "326935dc0b118db6dbd479ab77c619df75de084e",
   "catalog": {
     "components": {
       "config-center": {
@@ -52,16 +52,17 @@
           "github.com/gin-gonic/gin": "v1.12.0",
           "github.com/go-playground/locales": "v0.14.1",
           "github.com/go-playground/universal-translator": "v0.18.1",
-          "github.com/go-playground/validator/v10": "v10.30.1"
+          "github.com/go-playground/validator/v10": "v10.30.1",
+          "go.mongodb.org/mongo-driver/v2": "v2.10.1"
         }
       },
       "mq": {
         "since": "v0.1.0",
         "modules": {
-          "github.com/rabbitmq/amqp091-go": "v1.15.0",
+          "github.com/rabbitmq/amqp091-go": "v1.17.0",
           "github.com/goairix/mq/v2": "v2.0.0",
           "github.com/goairix/mq/adapters/memory/v2": "v2.0.0",
-          "github.com/goairix/mq/adapters/rabbitmq/v2": "v2.0.0"
+          "github.com/goairix/mq/adapters/rabbitmq/v2": "v2.1.0"
         }
       },
       "observability": {
@@ -79,7 +80,8 @@
         "since": "v0.1.0",
         "modules": {
           "github.com/redis/go-redis/v9": "v9.17.0",
-          "github.com/vmihailenco/msgpack/v5": "v5.4.1"
+          "github.com/vmihailenco/msgpack/v5": "v5.4.1",
+          "github.com/google/uuid": "v1.6.0"
         }
       },
       "registry": {
@@ -97,7 +99,8 @@
       "storage": {
         "since": "v0.1.0",
         "modules": {
-          "github.com/goairix/fs": "v0.3.12"
+          "github.com/goairix/fs": "v0.3.12",
+          "github.com/klauspost/compress": "v1.20.3"
         }
       },
       "websocket": {
@@ -179,6 +182,15 @@
       ],
       "modules": {
         "github.com/goairix/mq/adapters/redis/v2": "v2.0.0"
+      }
+    },
+    {
+      "requires": [
+        "storage",
+        "redis"
+      ],
+      "modules": {
+        "github.com/goairix/fs/driver/local/redis": "v0.1.0"
       }
     }
   ],
@@ -322,8 +334,20 @@
       "mode": 420
     },
     {
-      "source": "base/internal/di/entries.go.tmpl",
-      "target": "internal/di/entries.go",
+      "source": "base/internal/di/components_test.go.tmpl",
+      "target": "internal/di/components_test.go",
+      "component": "base",
+      "mode": 420
+    },
+    {
+      "source": "base/internal/di/infrastructure.go.tmpl",
+      "target": "internal/di/infrastructure.go",
+      "component": "base",
+      "mode": 420
+    },
+    {
+      "source": "base/internal/di/module.go.tmpl",
+      "target": "internal/di/module.go",
       "component": "base",
       "mode": 420
     },
@@ -348,6 +372,12 @@
     {
       "source": "base/internal/di/provider/registry.go.tmpl",
       "target": "internal/di/provider/registry.go",
+      "component": "base",
+      "mode": 420
+    },
+    {
+      "source": "base/internal/di/resources.go.tmpl",
+      "target": "internal/di/resources.go",
       "component": "base",
       "mode": 420
     },
@@ -568,6 +598,12 @@
       "mode": 420
     },
     {
+      "source": "base/internal/infrastructure/pkg/request/deadline_test.go.raw",
+      "target": "internal/infrastructure/pkg/request/deadline_test.go",
+      "component": "base",
+      "mode": 420
+    },
+    {
       "source": "base/internal/infrastructure/pkg/request/flusher.go.tmpl",
       "target": "internal/infrastructure/pkg/request/flusher.go",
       "component": "base",
@@ -748,12 +784,6 @@
       "mode": 420
     },
     {
-      "source": "components/database/internal/di/database.go.tmpl",
-      "target": "internal/di/database.go",
-      "component": "database",
-      "mode": 420
-    },
-    {
       "source": "components/database/internal/domain/shared/port/transaction.go.raw",
       "target": "internal/domain/shared/port/transaction.go",
       "component": "database",
@@ -768,6 +798,12 @@
     {
       "source": "components/database/internal/infrastructure/config/database.go.tmpl",
       "target": "internal/infrastructure/config/database.go",
+      "component": "database",
+      "mode": 420
+    },
+    {
+      "source": "components/database/internal/infrastructure/config/database_test.go.raw",
+      "target": "internal/infrastructure/config/database_test.go",
       "component": "database",
       "mode": 420
     },
@@ -816,6 +852,12 @@
     {
       "source": "components/database/internal/infrastructure/pkg/db/logger.go.tmpl",
       "target": "internal/infrastructure/pkg/db/logger.go",
+      "component": "database",
+      "mode": 420
+    },
+    {
+      "source": "components/database/internal/infrastructure/pkg/db/logger_test.go.raw",
+      "target": "internal/infrastructure/pkg/db/logger_test.go",
       "component": "database",
       "mode": 420
     },
@@ -898,6 +940,12 @@
       "mode": 420
     },
     {
+      "source": "components/grpc-server/api/README.md.tmpl",
+      "target": "api/README.md",
+      "component": "grpc-server",
+      "mode": 420
+    },
+    {
       "source": "components/grpc-server/api/buf.gen.yaml.tmpl",
       "target": "api/buf.gen.yaml",
       "component": "grpc-server",
@@ -910,20 +958,32 @@
       "mode": 420
     },
     {
-      "source": "components/grpc-server/api/proto/common/v1/code.proto.tmpl",
-      "target": "api/proto/common/v1/code.proto",
+      "source": "components/grpc-server/api/go.mod.tmpl",
+      "target": "api/go.mod",
       "component": "grpc-server",
       "mode": 420
     },
     {
-      "source": "components/grpc-server/api/proto/common/v1/metadata.proto.tmpl",
-      "target": "api/proto/common/v1/metadata.proto",
+      "source": "components/grpc-server/api/go.sum.raw",
+      "target": "api/go.sum",
       "component": "grpc-server",
       "mode": 420
     },
     {
-      "source": "components/grpc-server/api/proto/hello/v1/hello.proto.tmpl",
-      "target": "api/proto/hello/v1/hello.proto",
+      "source": "components/grpc-server/api/proto/common/v1/__contract___code.proto.tmpl",
+      "target": "api/proto/common/v1/__contract___code.proto",
+      "component": "grpc-server",
+      "mode": 420
+    },
+    {
+      "source": "components/grpc-server/api/proto/common/v1/__contract___metadata.proto.tmpl",
+      "target": "api/proto/common/v1/__contract___metadata.proto",
+      "component": "grpc-server",
+      "mode": 420
+    },
+    {
+      "source": "components/grpc-server/api/proto/hello/v1/__contract___hello.proto.tmpl",
+      "target": "api/proto/hello/v1/__contract___hello.proto",
       "component": "grpc-server",
       "mode": 420
     },
@@ -1048,8 +1108,8 @@
       "mode": 420
     },
     {
-      "source": "components/mq/internal/di/mq.go.tmpl",
-      "target": "internal/di/mq.go",
+      "source": "components/mq/internal/di/provider/server.go.tmpl",
+      "target": "internal/di/provider/server.go",
       "component": "mq",
       "mode": 420
     },
@@ -1132,12 +1192,6 @@
       "mode": 420
     },
     {
-      "source": "components/mq/internal/infrastructure/pkg/mq/reconnect.go.tmpl",
-      "target": "internal/infrastructure/pkg/mq/reconnect.go",
-      "component": "mq",
-      "mode": 420
-    },
-    {
       "source": "components/mq/internal/infrastructure/server/event/server.go.tmpl",
       "target": "internal/infrastructure/server/event/server.go",
       "component": "mq",
@@ -1198,12 +1252,6 @@
       "mode": 420
     },
     {
-      "source": "components/redis/internal/di/redis.go.tmpl",
-      "target": "internal/di/redis.go",
-      "component": "redis",
-      "mode": 420
-    },
-    {
       "source": "components/redis/internal/infrastructure/config/cache.go.tmpl",
       "target": "internal/infrastructure/config/cache.go",
       "component": "redis",
@@ -1234,6 +1282,12 @@
       "mode": 420
     },
     {
+      "source": "components/redis/internal/infrastructure/persistence/cache/driver/memory_test.go.raw",
+      "target": "internal/infrastructure/persistence/cache/driver/memory_test.go",
+      "component": "redis",
+      "mode": 420
+    },
+    {
       "source": "components/redis/internal/infrastructure/persistence/cache/driver/redis.go.tmpl",
       "target": "internal/infrastructure/persistence/cache/driver/redis.go",
       "component": "redis",
@@ -1242,6 +1296,12 @@
     {
       "source": "components/redis/internal/infrastructure/persistence/cache/provider.go.tmpl",
       "target": "internal/infrastructure/persistence/cache/provider.go",
+      "component": "redis",
+      "mode": 420
+    },
+    {
+      "source": "components/redis/internal/infrastructure/persistence/cache/provider_test.go.raw",
+      "target": "internal/infrastructure/persistence/cache/provider_test.go",
       "component": "redis",
       "mode": 420
     },
@@ -1264,8 +1324,20 @@
       "mode": 420
     },
     {
+      "source": "components/redis/internal/infrastructure/persistence/cache/singleflight_test.go.raw",
+      "target": "internal/infrastructure/persistence/cache/singleflight_test.go",
+      "component": "redis",
+      "mode": 420
+    },
+    {
       "source": "components/redis/internal/infrastructure/persistence/cache/typed_cache.go.tmpl",
       "target": "internal/infrastructure/persistence/cache/typed_cache.go",
+      "component": "redis",
+      "mode": 420
+    },
+    {
+      "source": "components/redis/internal/infrastructure/persistence/cache/typed_cache_test.go.tmpl",
+      "target": "internal/infrastructure/persistence/cache/typed_cache_test.go",
       "component": "redis",
       "mode": 420
     },
@@ -1306,14 +1378,14 @@
       "mode": 420
     },
     {
-      "source": "components/storage/internal/di/storage.go.tmpl",
-      "target": "internal/di/storage.go",
+      "source": "components/storage/internal/infrastructure/config/storage.go.tmpl",
+      "target": "internal/infrastructure/config/storage.go",
       "component": "storage",
       "mode": 420
     },
     {
-      "source": "components/storage/internal/infrastructure/config/storage.go.tmpl",
-      "target": "internal/infrastructure/config/storage.go",
+      "source": "components/storage/internal/infrastructure/pkg/storage/abort_test.go.tmpl",
+      "target": "internal/infrastructure/pkg/storage/abort_test.go",
       "component": "storage",
       "mode": 420
     },
@@ -1330,8 +1402,8 @@
       "mode": 420
     },
     {
-      "source": "components/storage/internal/infrastructure/pkg/storage/redis.go.tmpl",
-      "target": "internal/infrastructure/pkg/storage/redis.go",
+      "source": "components/storage/internal/infrastructure/pkg/storage/local_multipart.go.raw",
+      "target": "internal/infrastructure/pkg/storage/local_multipart.go",
       "component": "storage",
       "mode": 420
     },

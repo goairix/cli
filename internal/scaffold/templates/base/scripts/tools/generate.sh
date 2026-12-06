@@ -9,6 +9,12 @@ all|proto)
   gen=$(scripts/tools/resolve.sh protoc-gen-go)
   grpc=$(scripts/tools/resolve.sh protoc-gen-go-grpc)
   (cd api && PATH="$(dirname "$gen"):$(dirname "$grpc"):$PATH" "$buf" generate)
+  if [ -d api/generated/go ]; then
+   imports=$(scripts/tools/resolve.sh goimports)
+   find api/generated/go -type f -name '*_grpc.pb.go' -exec gofmt -w -r 'interface{} -> any' {} +
+   find api/generated/go -type f -name '*.pb.go' -exec "$imports" -w {} +
+  fi
+  if [ -f api/go.mod ]; then (cd api && go mod tidy); fi
  fi
  [ "${1:-all}" = proto ] && exit 0
  ;;

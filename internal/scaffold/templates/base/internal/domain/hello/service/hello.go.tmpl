@@ -8,12 +8,14 @@ import (
 	"{{.Module}}/internal/domain/hello/valueobject"
 )
 
+// HelloDomainService 通过仓储读取模板，生成符合领域规则的问候。
 type HelloDomainService interface {
 	Greet(context.Context, string, int) (model.Greeting, error)
 }
 
 type helloDomainService struct{ repository repository.HelloRepository }
 
+// NewHelloDomainService 绑定提供问候模板的仓储。
 func NewHelloDomainService(repo repository.HelloRepository) HelloDomainService {
 	return &helloDomainService{repository: repo}
 }

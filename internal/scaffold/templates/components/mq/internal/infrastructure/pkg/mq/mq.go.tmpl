@@ -38,13 +38,21 @@ type Client struct {
 }
 
 func newClient(backend backend, closeConnection func() error{{if .Has "observability"}}, monitorEnabled bool{{end}}) {{if .Has "observability"}}(*Client, error){{else}}*Client{{end}} {
-	client := &Client{backend: backend, publisher: backend, subscriber: backend, closeConnection: closeConnection}
+	client := &Client{
+		backend: backend,
+		publisher: backend,
+		subscriber: backend,
+		closeConnection: closeConnection,
+	}
 	{{if .Has "observability"}}if !monitorEnabled {
 		return client, nil
 	}
 	instrumentation, err := otelmq.New(otelmq.Options{})
 	if err != nil {
-		return nil, errors.Join(fmt.Errorf("initialize MQ telemetry: %w", err), client.Close(context.Background()))
+		return nil, errors.Join(
+			fmt.Errorf("initialize MQ telemetry: %w", err),
+			client.Close(context.Background()),
+		)
 	}
 	client.publisher = instrumentation.Publisher(backend)
 	client.subscriber = instrumentation.Subscriber(backend){{end}}
@@ -95,22 +103,11 @@ func Open(ctx context.Context, cfg *config.Config, monitorEnabled bool) (*Client
 		return nil, errors.New("message_queue.driver=redis requires the redis component")
 {{- end}}
 	case "amqp":
-		adapter, err := newReconnectingBackend(func() (*connectionState, error) {
-			conn, err := newRabbitConnection(cfg)
-			if err != nil {
-				return nil, err
-			}
-			queue, err := rabbitadapter.New(conn, rabbitadapter.Options{Prefix: cfg.MessageQueue.Prefix})
-			if err != nil {
-				_ = conn.Close()
-				return nil, fmt.Errorf("create RabbitMQ adapter: %w", err)
-			}
-			return &connectionState{
-				adapter:         queue,
-				isClosed:        conn.IsClosed,
-				closeConnection: conn.Close,
-			}, nil
-		})
+		adapter, err := rabbitadapter.NewReconnecting(
+			ctx,
+			rabbitDialer(rabbitURL(cfg)),
+			rabbitadapter.Options{Prefix: cfg.MessageQueue.Prefix},
+		)
 		if err != nil {
 			return nil, err
 		}

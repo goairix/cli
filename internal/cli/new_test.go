@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/goairix/cli/internal/scaffold"
 )
 
 func TestNewDryRun(t *testing.T) {
@@ -31,7 +33,8 @@ func TestGRPCPreviewListsGeneratedProtocol(t *testing.T) {
 	if err := Run(t.Context(), t.TempDir(), []string{"new", "user-api", "--go-module", "example.org/proto/v2", "--components", "grpc-server", "--dry-run"}, strings.NewReader(""), &out, false); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"api/generated/go/proto/hello/v1/hello.pb.go", "api/generated/go/proto/hello/v1/hello_grpc.pb.go", "internal/di/wire_gen.go", "go.sum"} {
+	hello := "api/generated/go/proto/hello/v1/" + (scaffold.Project{Name: "user-api", Module: "example.org/proto/v2"}).ProtoFilePrefix() + "_hello"
+	for _, name := range []string{hello + ".pb.go", hello + "_grpc.pb.go", "internal/di/wire_gen.go", "go.sum"} {
 		if !strings.Contains(out.String(), name+"\n") {
 			t.Error("missing", name)
 		}

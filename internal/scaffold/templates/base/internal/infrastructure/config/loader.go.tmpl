@@ -116,7 +116,6 @@ func decodeConfig(v *viper.Viper) (*Config, error) {
 	}
 {{end}}
 
-
 	{{if .Has "config-center"}}configCenter, err := decodeConfigCenter(v)
 	if err != nil {
 		return nil, err
@@ -124,7 +123,9 @@ func decodeConfig(v *viper.Viper) (*Config, error) {
 	hello := section(v,"hello")
 	hello.SetDefault("max_name_runes",64)
 	limit, err := strconv.Atoi(fmt.Sprint(hello.Get("max_name_runes")))
-	if err != nil || limit < 1 { return nil, fmt.Errorf("hello.max_name_runes must be a positive integer") }
+	if err != nil || limit < 1 {
+		return nil, fmt.Errorf("hello.max_name_runes must be a positive integer")
+	}
 	cfg := &Config{
         Hello: HelloConfig{MaxNameRunes: limit},
 {{if .Has "config-center"}}		ConfigCenter: configCenter,{{end}}
@@ -140,7 +141,6 @@ func decodeConfig(v *viper.Viper) (*Config, error) {
 {{if .Has "registry"}}		Etcd:         etcdConfig,{{end}}
 {{if .Has "storage"}}		Storage:      storageConfig,{{end}}
 {{if .Has "observability"}}		Monitor:      monitorConfig,{{end}}
-
 	}
 
 	return cfg, nil

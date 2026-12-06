@@ -6,8 +6,10 @@ import (
 	"{{.Module}}/internal/domain/hello/valueobject"
 )
 
+// Greeting 包含按问候模板生成的文本。
 type Greeting struct{ text string }
 
+// NewGreeting 将已校验的姓名填入问候模板。
 func NewGreeting(pattern string, name valueobject.Name) Greeting {
 	return Greeting{text: strings.ReplaceAll(pattern, "{name}", name.Value())}
 }

@@ -1,10 +1,85 @@
 package modules
 
 import (
-	"github.com/google/wire"
+{{if .Has "database"}}	"context"
 
+{{end}}	"github.com/google/wire"
+
+	domainRepo "{{.Module}}/internal/domain/hello/repository"
+	repository "{{.Module}}/internal/infrastructure/persistence/repository/hello"
+{{- if .Has "database"}}
+	"{{.Module}}/internal/infrastructure/persistence/transactions"
+{{- end}}
+{{- if .Has "redis"}}
+	"{{.Module}}/internal/infrastructure/persistence/repository/cache"
+	"{{.Module}}/internal/infrastructure/persistence/cache/contracts"
+{{- end}}
+{{- if .Has "websocket"}}
+	"{{.Module}}/internal/infrastructure/config"
+{{- end}}
 	application "{{.Module}}/internal/application/hello/service"
 	domain "{{.Module}}/internal/domain/hello/service"
+{{- if .Has "http"}}
+	"{{.Module}}/internal/interfaces/http/handler/hello"
+{{- end}}
+{{- if .Has "grpc-server"}}
+	grpc "{{.Module}}/internal/interfaces/grpc/service"
+{{- end}}
+{{- if .Has "websocket"}}
+	"{{.Module}}/internal/infrastructure/auth"
+	"{{.Module}}/internal/interfaces/websocket"
+{{- end}}
+{{- if .Has "mq"}}
+	"{{.Module}}/internal/infrastructure/event"
+{{- end}}
 )
 
-var HelloModuleSet = wire.NewSet(domain.NewHelloDomainService, application.NewHelloApplicationService)
+// HelloModuleSet connects the greeting repository, use case and installed protocol adapters.
+var HelloModuleSet = wire.NewSet(
+	ProvideHelloRepository,
+	domain.NewHelloDomainService,
+	application.NewHelloApplicationService,
+{{- if .Has "http"}}
+	hello.NewHandler,
+{{- end}}
+{{- if .Has "grpc-server"}}
+	grpc.NewHelloService,
+{{- end}}
+{{- if .Has "websocket"}}
+	ProvideWebSocketVerifier,
+	websocket.New,
+{{- end}}
+{{- if .Has "mq"}}
+	event.NewHelloHandler,
+{{- end}}
+)
+{{- if .Has "websocket"}}
+func ProvideWebSocketVerifier(cfg *config.Config) application.IdentityVerifier {
+	c := cfg.Security.JWT
+	return auth.Verifier{Issuer: c.Issuer, Audience: c.Audience, Secret: c.Secret}
+}
+{{- end}}
+
+// ProvideHelloRepository selects the configured greeting store and cache.
+func ProvideHelloRepository(
+{{- if .Has "database"}}
+	ctx context.Context,
+	tx transactions.TransactionManager,
+{{- end}}
+{{- if .Has "redis"}}
+	store contracts.Cache,
+{{- end}}
+) domainRepo.HelloRepository {
+	var base domainRepo.HelloRepository = repository.Memory{}
+{{- if .Has "database"}}
+	if tx != nil {
+		base = repository.Greetings{DB: tx.GetTx(ctx)}
+	}
+{{- end}}
+{{- if .Has "redis"}}
+	if store != nil {
+		return cache.Greetings{Cache: store, Source: base}
+	}
+{{- end}}
+	return base
+}
