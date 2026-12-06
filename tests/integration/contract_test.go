@@ -3,6 +3,7 @@ package integration
 import (
 	"bytes"
 	"context"
+	"errors"
 	"net"
 	"os"
 	"os/exec"
@@ -38,7 +39,23 @@ func TestAddStandaloneGRPCContract(t *testing.T) {
 	if err := os.Remove(filepath.Join(api, "go.sum")); err != nil {
 		t.Fatal(err)
 	}
+	// Buf removes the former generated filenames when the source is renamed.
+	bufConfig := filepath.Join(api, "buf.gen.yaml")
+	replaceFile(t, bufConfig, "version: v2", "version: v2\nclean: true")
+	protoDir := filepath.Join(api, "proto/hello/v1")
+	oldStem := readRecord(t, root).ProtoFilePrefix() + "_hello"
+	proto := filepath.Join(protoDir, "renamed_hello.proto")
+	if err := os.Rename(filepath.Join(protoDir, oldStem+".proto"), proto); err != nil {
+		t.Fatal(err)
+	}
 	runAt(t, root, bin, "add", "health")
+	for _, suffix := range []string{".pb.go", "_grpc.pb.go"} {
+		name := filepath.Join(api, "generated/go/proto/hello/v1", oldStem+suffix)
+		if _, err := os.Stat(name); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("obsolete generator output %s survived add: %v", name, err)
+		}
+	}
+	runAt(t, api, "go", "test", "-mod=readonly", "./...")
 	for _, dir := range []string{root, api} {
 		runAt(t, dir, "go", "mod", "tidy", "-diff")
 	}
@@ -48,7 +65,6 @@ func TestAddStandaloneGRPCContract(t *testing.T) {
 	runAt(t, root, "git", "-c", "core.hooksPath=/dev/null", "commit", "-m", "test: freeze initial contract")
 	runAt(t, root, "git", "tag", "api/v0.1.0")
 	runAt(t, root, "make", "proto-breaking")
-	proto := filepath.Join(api, "proto/hello/v1", readRecord(t, root).ProtoFilePrefix()+"_hello.proto")
 	before := fileBytes(t, proto)
 	putBytes(t, proto, bytes.Replace(before, []byte("rpc SayHello("), []byte("rpc Wave("), 1))
 	if out := releaseCmd(t, os.Environ(), false, root, "make", "proto-breaking"); !strings.Contains(out, "SayHello") {
