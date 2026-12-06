@@ -31,12 +31,23 @@ jobs:
             done
           done
           (cd dist && sha256sum goairix-* > SHA256SUMS)
-      - name: Publish once or verify the existing release
+      - name: Publish or complete the release
         run: |
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            mkdir old
-            gh release download "$TAG" --dir old
-            diff -rq old dist
-          else
+          if ! gh release view "$TAG" --json assets --jq '.assets[].name' > "$RUNNER_TEMP/assets.txt"; then
             gh release create "$TAG" --verify-tag --generate-notes dist/*
+            exit 0
+          fi
+
+          missing=()
+          for file in dist/*; do
+            name=${file##*/}
+            if grep -Fxq -- "$name" "$RUNNER_TEMP/assets.txt"; then
+              gh release download "$TAG" --pattern "$name" --dir "$RUNNER_TEMP/published"
+              cmp "$file" "$RUNNER_TEMP/published/$name"
+            else
+              missing+=("$file")
+            fi
+          done
+          if (( ${#missing[@]} )); then
+            gh release upload "$TAG" "${missing[@]}"
           fi
