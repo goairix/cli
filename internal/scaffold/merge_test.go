@@ -44,6 +44,8 @@ func TestMergeEnvExampleAddsOnlyMissingKeys(t *testing.T) {
 		{"edited adjacent value", "# INSTANCE_ID=user-a\n# CONFIG_CENTER_TYPE=static\n", health},
 		{"custom active port", "# INSTANCE_ID=user-a\nexport SERVER_HEALTH_PORT=5050\n# my notes", "# SERVER_HEALTH_ENABLED=true\n"},
 		{"commented and active keys", "# SERVER_HEALTH_PORT = 5050\r\nSERVER_HEALTH_ENABLED=false", ""},
+		{"colon assignment", "SERVER_HEALTH_PORT: 5055\n", "# SERVER_HEALTH_ENABLED=true\n"},
+		{"colon multiline", "export SERVICE.NOTES: \"first\nSERVER_HEALTH_ENABLED=true\nlast\"\n", health},
 		{"CRLF", "# INSTANCE_ID=user-a\r\n", strings.ReplaceAll(health, "\n", "\r\n")},
 		{"key inside quoted value", "export NOTES=\"multiline\nSERVER_HEALTH_PORT=unused\n\"\n", health},
 	} {
@@ -58,6 +60,20 @@ func TestMergeEnvExampleAddsOnlyMissingKeys(t *testing.T) {
 				t.Fatalf("merge got %q, %v; want %q", got, err, want)
 			}
 		})
+	}
+}
+
+func TestMergeEnvExampleAddsDocumentedSettings(t *testing.T) {
+	const base = "# SERVER_HTTP_PORT=8080\n"
+	const block = "\n# SERVER_WEBSOCKET_PORT=4000\n# HS256 tokens require an issuer.\n# SECURITY_JWT_ISSUER=\n"
+	for _, tc := range []struct{ local, want string }{
+		{"# SERVER_HTTP_PORT=8181\n", block},
+		{"# SERVER_HTTP_PORT=8181\nSECURITY_JWT_ISSUER=mine\nSERVER_WEBSOCKET_PORT=4001\n", ""},
+	} {
+		got, _, err := mergeContent(".env.example", []byte(base), []byte(tc.local), []byte(base+block))
+		if err != nil || string(got) != tc.local+tc.want {
+			t.Fatalf("documented additions: %q, %v", got, err)
+		}
 	}
 }
 

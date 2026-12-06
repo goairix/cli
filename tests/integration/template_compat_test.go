@@ -304,6 +304,24 @@ func TestNewCLIAddsToOldProject(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// The historical WebSocket block includes a JWT explanation beside the new keys.
+	t.Run("documented WebSocket settings", func(t *testing.T) {
+		project := f.copyProject(t)
+		envFile := filepath.Join(project, ".env.example")
+		replaceFile(t, envFile, "# SERVER_HTTP_PORT=8080", "# SERVER_HTTP_PORT=8181")
+		f.exec(t, true, project, f.b, "add", "websocket")
+		env := string(fileBytes(t, envFile))
+		for _, want := range []string{"# SERVER_HTTP_PORT=8181", "# HS256 user access tokens", "# SECURITY_JWT_ISSUER="} {
+			if !strings.Contains(env, want) {
+				t.Fatalf("missing %q in merged settings", want)
+			}
+		}
+		f.expectRequests(t, 1, f.lock)
+		if err := os.Remove(cached); err != nil {
+			t.Fatal(err)
+		}
+	})
+
 	cold := f.copyProject(t)
 	f.exec(t, true, cold, f.b, "add", "redis")
 	f.expectRequests(t, 1, f.lock)
