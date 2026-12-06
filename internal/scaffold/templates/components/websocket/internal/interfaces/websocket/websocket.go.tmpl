@@ -10,13 +10,18 @@ import (
 	ws "{{.Module}}/internal/infrastructure/pkg/websocket"
 )
 
+// IdentityVerifier 在 WebSocket 握手升级前校验凭据并返回用户 ID。
+type IdentityVerifier interface {
+	Verify(context.Context, string) (string, error)
+}
+
 type Handler struct {
-	auth     service.IdentityVerifier
+	auth     IdentityVerifier
 	hub      *ws.Hub
 	handlers Handlers
 }
 
-func New(auth service.IdentityVerifier, hello service.HelloApplicationService) *Handler {
+func New(auth IdentityVerifier, hello service.HelloApplicationService) *Handler {
 	hub := ws.NewHub()
 	return &Handler{auth: auth, hub: hub, handlers: Handlers{hello: hello, send: hub.SendJSON}}
 }

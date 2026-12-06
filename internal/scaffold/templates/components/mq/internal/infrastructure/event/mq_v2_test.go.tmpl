@@ -11,6 +11,7 @@ import (
 	mqv2 "github.com/goairix/mq/v2"
 	"go.uber.org/zap"
 
+	"{{.Module}}/internal/application/hello/event/handler"
 	"{{.Module}}/internal/infrastructure/config"
 	appmq "{{.Module}}/internal/infrastructure/pkg/mq"
 )
@@ -118,7 +119,8 @@ func (s *lifetimeSubscriber) Run(ctx context.Context, _ mqv2.Subscription, _ mqv
 func TestConsumerCancellationBelongsToStop(t *testing.T) {
 	q := &lifetimeSubscriber{running: make(chan context.Context, 1)}
 	consumer := NewEventConsumerService(q, zap.NewNop())
-	if err := consumer.SubscribeHandler(NewHelloHandler(zap.NewNop())); err != nil {
+	greeted := handler.NewGreetedHandler(NewHelloRecorder(zap.NewNop()))
+	if err := consumer.SubscribeHandler(NewHelloHandler(greeted)); err != nil {
 		t.Fatal(err)
 	}
 	expired, expire := context.WithCancel(t.Context())
@@ -153,7 +155,8 @@ func TestConsumerCancellationBelongsToStop(t *testing.T) {
 
 func TestConsumeHelloJSON(t *testing.T) {
 	consumer := NewEventConsumerService(nil, zap.NewNop())
-	if err := consumer.SubscribeHandler(NewHelloHandler(zap.NewNop())); err != nil {
+	greeted := handler.NewGreetedHandler(NewHelloRecorder(zap.NewNop()))
+	if err := consumer.SubscribeHandler(NewHelloHandler(greeted)); err != nil {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct {
@@ -191,7 +194,8 @@ func (h *envelopeHandler) Handle(_ context.Context, input any) error {
 func TestRawPayloadRequiresHandlerOptIn(t *testing.T) {
 	consumer := NewEventConsumerService(nil, zap.NewNop())
 	regular := &envelopeHandler{}
-	for _, h := range []Handler{NewHelloHandler(zap.NewNop()), regular} {
+	greeted := handler.NewGreetedHandler(NewHelloRecorder(zap.NewNop()))
+	for _, h := range []Handler{NewHelloHandler(greeted), regular} {
 		if err := consumer.SubscribeHandler(h); err != nil {
 			t.Fatal(err)
 		}

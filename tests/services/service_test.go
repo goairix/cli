@@ -49,7 +49,8 @@ func TestNewHTTP(t *testing.T) {
 			t.Errorf("%v: %s", err, log.String())
 		}
 	}()
-	url := "http://127.0.0.1:" + strconv.Itoa(port) + "/hello?name="
+	baseURL := "http://127.0.0.1:" + strconv.Itoa(port)
+	url := baseURL + "/hello?name="
 	for deadline := time.Now().Add(10 * time.Second); ; {
 		resp, err := http.Get(url + "Goairix")
 		if err == nil {
@@ -66,20 +67,28 @@ func TestNewHTTP(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 	}
 	for _, tc := range []struct {
-		name string
-		code int
-	}{{"%20", 0}, {strings.Repeat("界", 64), 200}, {strings.Repeat("界", 65), 0}} {
-		resp, err := http.Get(url + tc.name)
+		path, message string
+		code          int
+	}{
+		{"/v1/hello?name=Goairix", "success", 200},
+		{"/v1/hello", "缺少姓名", 0},
+		{"/hello", "缺少姓名", 0},
+		{"/hello?name=%20", "", 0},
+		{"/hello?name=" + strings.Repeat("界", 64), "success", 200},
+		{"/hello?name=" + strings.Repeat("界", 65), "", 0},
+	} {
+		resp, err := http.Get(baseURL + tc.path)
 		if err != nil {
 			t.Fatal(err)
 		}
 		var body struct {
-			Code *int `json:"code"`
+			Code    *int   `json:"code"`
+			Message string `json:"message"`
 		}
 		err = json.NewDecoder(resp.Body).Decode(&body)
 		_ = resp.Body.Close()
-		if err != nil || resp.StatusCode != http.StatusOK || body.Code == nil || *body.Code != tc.code {
-			t.Errorf("name %q: expected HTTP 200 and business code %d, got HTTP %d, body %+v: %v", tc.name, tc.code, resp.StatusCode, body, err)
+		if err != nil || resp.StatusCode != http.StatusOK || body.Code == nil || *body.Code != tc.code || (tc.message != "" && body.Message != tc.message) {
+			t.Errorf("%s: expected HTTP 200 and business code %d, got HTTP %d, body %+v: %v", tc.path, tc.code, resp.StatusCode, body, err)
 		}
 	}
 }

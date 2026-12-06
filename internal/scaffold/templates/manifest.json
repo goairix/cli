@@ -1223,6 +1223,12 @@
       "mode": 420
     },
     {
+      "source": "components/observability/internal/application/hello/decorator/tracing.go.tmpl",
+      "target": "internal/application/hello/decorator/tracing.go",
+      "component": "observability",
+      "mode": 420
+    },
+    {
       "source": "components/observability/internal/infrastructure/config/monitor.go.tmpl",
       "target": "internal/infrastructure/config/monitor.go",
       "component": "observability",
@@ -1442,12 +1448,6 @@
       "source": "components/storage/uploads/.gitignore",
       "target": "uploads/.gitignore",
       "component": "storage",
-      "mode": 420
-    },
-    {
-      "source": "components/websocket/internal/application/hello/service/verifier.go.tmpl",
-      "target": "internal/application/hello/service/verifier.go",
-      "component": "websocket",
       "mode": 420
     },
     {

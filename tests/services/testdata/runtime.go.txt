@@ -202,6 +202,8 @@ func TestComponentInstrumentation(t *testing.T) {
 			const traceID = "0123456789abcdef0123456789abcdef"
 			var mu sync.Mutex
 			received := map[string]bool{}
+			spanIDs := map[string]string{}
+			parents := map[string]string{}
 			save := func(msg proto.Message) {
 				mu.Lock()
 				defer mu.Unlock()
@@ -210,8 +212,9 @@ func TestComponentInstrumentation(t *testing.T) {
 					for _, resource := range batch.ResourceSpans {
 						for _, scope := range resource.ScopeSpans {
 							for _, span := range scope.Spans {
-								if span.Name == "/hello" && hex.EncodeToString(span.TraceId) == traceID {
-									received["trace"] = true
+								if hex.EncodeToString(span.TraceId) == traceID {
+									spanIDs[span.Name] = hex.EncodeToString(span.SpanId)
+									parents[span.Name] = hex.EncodeToString(span.ParentSpanId)
 								}
 							}
 						}
@@ -338,7 +341,13 @@ func TestComponentInstrumentation(t *testing.T) {
 			}
 			mu.Lock()
 			defer mu.Unlock()
-			if !received["log"] || !received["trace"] || !received["metric"] {
+			chain := []string{"/hello", "interfaces.http.handler.hello.Handler.SayHello", "application.hello.HelloApplicationService.SayHello", "domain.hello.HelloDomainService.Greet"}
+			for i, name := range chain {
+				if spanIDs[name] == "" || (i > 0 && parents[name] != spanIDs[chain[i-1]]) {
+					t.Fatalf("missing or disconnected span %s: ids=%v parents=%v", name, spanIDs, parents)
+				}
+			}
+			if !received["log"] || !received["metric"] {
 				t.Fatalf("missing export: %v", received)
 			}
 		})

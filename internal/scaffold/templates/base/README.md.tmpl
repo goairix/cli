@@ -26,10 +26,10 @@ go run .
 {{end}}{{if .Has "http"}}
 ### HTTP
 
-问候接口使用 `internal/interfaces/http/dto/response/api` 的统一响应。{{if .Has "observability"}}启用 `monitor.enabled` 后，可以用响应中的 `trace_id` 查询同次请求的业务日志和链路。下面的 `traceparent` 演示如何延续上游链路。关闭监控时，普通请求的 `trace_id` 为空字符串。{{else}}当前项目未选择可观测性组件，响应保留 `trace_id` 字段，其值为空字符串。{{end}}
+问候接口的路径为 `/v1/hello`，已有调用方也可以继续使用 `/hello`。两条路由使用 `internal/interfaces/http/dto/response/api` 的统一响应。{{if .Has "observability"}}启用 `monitor.enabled` 后，可以用响应中的 `trace_id` 查询同次请求的业务日志和链路。下面的 `traceparent` 演示如何延续上游链路。关闭监控时，普通请求的 `trace_id` 为空字符串。{{else}}当前项目未选择可观测性组件，响应保留 `trace_id` 字段，其值为空字符串。{{end}}
 
 ```sh
-curl -sS {{if .Has "observability"}}-H 'traceparent: 00-0123456789abcdef0123456789abcdef-1122334455667788-01' {{end}}'http://127.0.0.1:8080/hello?name=Goairix'
+curl -sS {{if .Has "observability"}}-H 'traceparent: 00-0123456789abcdef0123456789abcdef-1122334455667788-01' {{end}}'http://127.0.0.1:8080/v1/hello?name=Goairix'
 # {"code":200,"data":{"greeting":"Hello, Goairix!"},"message":"success","trace_id":"{{if .Has "observability"}}0123456789abcdef0123456789abcdef{{end}}"}
 curl -sS http://127.0.0.1:8080/health
 # {"status":"ok"}

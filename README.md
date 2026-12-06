@@ -25,7 +25,7 @@ GOWORK=off go run .
 在另一个终端验证 Hello 接口：
 
 ```sh
-curl 'http://localhost:8080/hello?name=Goairix'
+curl 'http://localhost:8080/v1/hello?name=Goairix'
 # {"code":200,"data":{"greeting":"Hello, Goairix!"},"message":"success","trace_id":""}
 ```
 

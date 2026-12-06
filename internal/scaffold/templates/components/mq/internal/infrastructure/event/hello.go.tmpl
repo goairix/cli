@@ -14,11 +14,20 @@ import (
 
 type helloHandler struct{ application *handler.GreetedHandler }
 
-func NewHelloHandler(log *zap.Logger) Handler {
-	return &helloHandler{application: handler.NewGreetedHandler(func(ctx context.Context, e helloEvent.Greeted) {
-		fields := append(logger.TraceFields(ctx), zap.String("request_id", e.RequestID), zap.String("served_by", e.ServedBy))
+// NewHelloRecorder 为应用处理器提供记录问候事件的回调。
+func NewHelloRecorder(log *zap.Logger) func(context.Context, helloEvent.Greeted) {
+	return func(ctx context.Context, e helloEvent.Greeted) {
+		fields := append(logger.TraceFields(ctx),
+			zap.String("request_id", e.RequestID),
+			zap.String("served_by", e.ServedBy),
+		)
 		log.Info("hello event consumed", fields...)
-	})}
+	}
+}
+
+// NewHelloHandler 将消息队列的事件信封交给已装配的问候用例。
+func NewHelloHandler(application *handler.GreetedHandler) Handler {
+	return &helloHandler{application: application}
 }
 
 // AcceptRawPayload also accepts the public hello.greeted.v1 payload without an event envelope.

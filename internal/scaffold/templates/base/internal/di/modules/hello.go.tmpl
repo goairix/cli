@@ -1,10 +1,18 @@
 package modules
 
 import (
-	"github.com/google/wire"
+{{- if .Has "observability"}}
+	"context"
 
+{{end}}	"github.com/google/wire"
+
+{{if .Has "observability"}}
+	"{{.Module}}/internal/application/hello/decorator"
+	"{{.Module}}/internal/infrastructure/pkg/telemetry/trace"
+{{- else}}
 	application "{{.Module}}/internal/application/hello/service"
 	domain "{{.Module}}/internal/domain/hello/service"
+{{- end}}
 {{- if .Has "redis"}}
 	"{{.Module}}/internal/infrastructure/persistence/repository/cache"
 {{- else}}
@@ -22,6 +30,7 @@ import (
 	"{{.Module}}/internal/interfaces/websocket"
 {{- end}}
 {{- if .Has "mq"}}
+	"{{.Module}}/internal/application/hello/event/handler"
 	"{{.Module}}/internal/infrastructure/event"
 {{- end}}
 )
@@ -35,8 +44,14 @@ var HelloModuleSet = wire.NewSet(
 {{- else}}
 	repository.NewHelloMemoryRepository,
 {{- end}}
+{{- if .Has "observability"}}
+	ProvideHelloSpan,
+	decorator.NewHelloDomainServiceWithTracing,
+	decorator.NewHelloApplicationServiceWithTracing,
+{{- else}}
 	domain.NewHelloDomainService,
 	application.NewHelloApplicationService,
+{{- end}}
 {{- if .Has "http"}}
 	hello.NewHandler,
 {{- end}}
@@ -48,13 +63,30 @@ var HelloModuleSet = wire.NewSet(
 	websocket.New,
 {{- end}}
 {{- if .Has "mq"}}
+	event.NewHelloRecorder,
+	handler.NewGreetedHandler,
 	event.NewHelloHandler,
 {{- end}}
 )
 {{- if .Has "websocket"}}
 
-func ProvideWebSocketVerifier(cfg *config.Config) application.IdentityVerifier {
+// ProvideWebSocketVerifier 为握手入口提供身份校验。
+func ProvideWebSocketVerifier(cfg *config.Config) websocket.IdentityVerifier {
 	c := cfg.Security.JWT
-	return token.Verifier{Issuer: c.Issuer, Audience: c.Audience, Secret: c.Secret}
+	return token.Verifier{
+		Issuer: c.Issuer,
+		Audience: c.Audience,
+		Secret: c.Secret,
+	}
+}
+{{- end}}
+{{- if .Has "observability"}}
+
+// ProvideHelloSpan 让业务装饰器使用当前服务的追踪器。
+func ProvideHelloSpan() decorator.StartSpan {
+	return func(ctx context.Context, name string) (context.Context, func()) {
+		ctx, span := trace.Tracer().Start(ctx, name)
+		return ctx, func() { span.End() }
+	}
 }
 {{- end}}

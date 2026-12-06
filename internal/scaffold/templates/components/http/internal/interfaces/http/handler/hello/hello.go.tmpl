@@ -17,6 +17,7 @@ import (
 	request "{{.Module}}/internal/interfaces/http/dto/request/hello"
 	"{{.Module}}/internal/interfaces/http/dto/response/api"
 	response "{{.Module}}/internal/interfaces/http/dto/response/hello"
+	"{{.Module}}/internal/interfaces/http/validator"
 )
 
 // Handler 将 HTTP 问候请求映射为应用用例。
@@ -44,7 +45,7 @@ func (h *Handler) SayHello(c *gin.Context) {
 	var req request.SayHelloRequest
 	if err := c.ShouldBindQuery(&req); err != nil {
 		h.log.Warn("invalid hello request", append(fields, zap.Error(err))...)
-		c.JSON(http.StatusOK, api.Fail(ctx, domainErrors.ErrInvalidName.Error(), api.CodeFail))
+		c.JSON(http.StatusOK, api.Fail(ctx, validator.TransError(err), api.CodeFail))
 		return
 	}
 	out, err := h.hello.SayHello(ctx, &command.SayHelloCommand{

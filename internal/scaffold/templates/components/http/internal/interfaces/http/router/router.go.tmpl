@@ -8,6 +8,8 @@ import (
 
 // RegisterRouter mounts the greeting and health endpoints.
 func RegisterRouter(engine *gin.Engine, registry *http.HandlerRegistry) {
+	engine.Group("/v1").GET("/hello", registry.HelloHandler.SayHello)
+	// 已生成项目和网关配置沿用的问候入口。
 	engine.GET("/hello", registry.HelloHandler.SayHello)
 	engine.GET("health", func(c *gin.Context) { c.JSON(200, gin.H{"status": "ok"}) })
 }

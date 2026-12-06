@@ -21,6 +21,7 @@ import (
 	"go.uber.org/zap"
 	"go.uber.org/zap/zaptest/observer"
 
+	handler "corp.example/data/v2/internal/application/hello/event/handler"
 	diEvent "corp.example/data/v2/internal/di/event"
 	"corp.example/data/v2/internal/di/provider"
 	"corp.example/data/v2/internal/infrastructure/config"
@@ -202,7 +203,9 @@ func TestRealAdapters(t *testing.T) {
 			t.Fatal(err)
 		}
 		consumer := provider.ProvideEventConsumerService(cfg, queue, logger)
-		events := provideEventServer(t.Context(), cfg, consumer, diEvent.NewHandlerRegistry(event.NewHelloHandler(logger)))
+		greeted := handler.NewGreetedHandler(event.NewHelloRecorder(logger))
+		registry := diEvent.NewHandlerRegistry(event.NewHelloHandler(greeted))
+		events := provideEventServer(t.Context(), cfg, consumer, registry)
 		if err := events.Start(); err != nil {
 			t.Fatal(err)
 		}

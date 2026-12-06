@@ -1,5 +1,5 @@
 package hello
 
 type SayHelloRequest struct {
-	Name string `form:"name"`
+	Name string `form:"name" binding:"required" msg:"缺少姓名"`
 }
