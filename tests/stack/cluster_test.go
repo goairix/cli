@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"github.com/goairix/cli/internal/stack"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -12,6 +13,7 @@ import (
 
 func TestStackManagedCluster(t *testing.T) {
 	t.Run("ForeignData", testForeignData)
+	t.Run("BootstrapInterruption", testBootstrapInterruption)
 	for _, members := range []int{1, 3} {
 		name := "single"
 		if members == 3 {
@@ -140,5 +142,48 @@ func testForeignData(t *testing.T) {
 			t.Fatal(got)
 		}
 		a.run("docker", "stop", member)
+	}
+}
+
+func testBootstrapInterruption(t *testing.T) {
+	for _, phase := range []string{"allocated", "bootstrapping"} {
+		t.Run(phase, func(t *testing.T) {
+			f := newRuntimeFixture(t)
+			f.edit(func(m *stack.Manifest) {
+				m.Backends = map[string]stack.Backend{"shared": {Driver: "etcd", Mode: "managed", Members: 1}}
+			})
+			docker, err := exec.LookPath("docker")
+			if err != nil {
+				t.Fatal(err)
+			}
+			bin := t.TempDir()
+			script := `#!/bin/sh
+"$REAL_DOCKER" "$@" || exit $?
+case "$PHASE:$1:$2" in allocated:volume:create) kill -KILL "$PPID";; esac
+case "$PHASE:$1:$*" in bootstrapping:compose:*" up --no-start "*) kill -KILL "$PPID";; esac
+`
+			if err = os.WriteFile(filepath.Join(bin, "docker"), []byte(script), 0700); err != nil {
+				t.Fatal(err)
+			}
+			env := []string{"REAL_DOCKER=" + docker, "PHASE=" + phase, "PATH=" + bin + string(os.PathListSeparator) + os.Getenv("PATH")}
+			if out, err := localRun(f.root, env, f.cli, "stack", "up", "--bootstrap"); err == nil {
+				t.Fatalf("bootstrap did not stop after %s: %s", phase, out)
+			}
+			vol := f.project + "-etcd-shared-1-data"
+			label := func() string {
+				return f.run("docker", "volume", "inspect", "--format", `{{index .Labels "io.goairix.stack.volume"}}`, vol)
+			}
+			before := label()
+			if before == "" {
+				t.Fatal("allocated volume has no ID")
+			}
+			f.run(f.cli, "stack", "up")
+			if got := label(); got != before {
+				t.Fatal("reallocated original volume")
+			}
+			if got := f.run("docker", "exec", f.project+"-etcd-shared-1", "etcdctl", "endpoint", "health"); !strings.Contains(got, "healthy") {
+				t.Fatal(got)
+			}
+		})
 	}
 }
