@@ -46,6 +46,7 @@ func stackCommand(ctx context.Context, root string, args []string, in io.Reader,
 		f := flag.NewFlagSet("stack service "+args[1], flag.ContinueOnError)
 		f.SetOutput(out)
 		dry := f.Bool("dry-run", false, "validate without writing")
+		prompts := stackPrompts{reader: bufio.NewReader(in), output: out}
 		switch args[1] {
 		case "add":
 			as := f.String("as", "", "service alias")
@@ -55,7 +56,11 @@ func stackCommand(ctx context.Context, root string, args []string, in io.Reader,
 			if f.NArg() != 0 {
 				return errors.New("unexpected service add arguments")
 			}
-			if err := stack.AddService(ctx, root, args[2], *as, *dry); err != nil {
+			requested, err := serviceBindings(tty, &prompts, root, *as)
+			if err != nil {
+				return err
+			}
+			if err := stack.AttachService(ctx, root, args[2], *as, requested, *dry); err != nil {
 				return err
 			}
 		case "new":
@@ -69,7 +74,7 @@ func stackCommand(ctx context.Context, root string, args []string, in io.Reader,
 				return errors.New("unexpected service new arguments")
 			}
 			if tty {
-				p := stackPrompts{reader: bufio.NewReader(in), output: out}
+				p := &prompts
 				if *module == "" {
 					*module = p.ask("Go module", "")
 				}
@@ -87,7 +92,19 @@ func stackCommand(ctx context.Context, root string, args []string, in io.Reader,
 			for i := range choices {
 				choices[i] = strings.TrimSpace(choices[i])
 			}
-			if err := stack.NewService(ctx, root, args[2], *module, *dir, choices, *dry); err != nil {
+			requested, err := serviceBindings(tty, &prompts, root, args[2])
+			if err != nil {
+				return err
+			}
+			if *dry {
+				message, err := stack.PreviewNewService(ctx, root, args[2], *module, *dir, choices, requested)
+				if err != nil {
+					return err
+				}
+				_, err = fmt.Fprintln(out, message)
+				return err
+			}
+			if err := stack.ApplyNewService(ctx, root, args[2], *module, *dir, choices, requested, false); err != nil {
 				return err
 			}
 		default:
@@ -204,6 +221,58 @@ func (p *stackPrompts) backend(m *stack.Manifest, purpose string) string {
 	return name
 }
 
+// serviceBindings keeps interactive choices in the same transaction as service registration.
+func serviceBindings(tty bool, p *stackPrompts, root, alias string) (*stack.Service, error) {
+	if !tty {
+		return nil, nil
+	}
+	if p.ask("Configure deployment bindings now? (yes/no)", "no") != "yes" {
+		return nil, p.err
+	}
+	m, err := stack.Load(root)
+	if err != nil {
+		return nil, err
+	}
+	s := &stack.Service{}
+	if c := m.ConfigCenter; c != nil && p.ask("Read remote configuration? (yes/no)", "no") == "yes" {
+		if alias == "" {
+			alias = p.ask("Configuration key suffix", "service")
+		}
+		s.ConfigKey = p.ask("Configuration key", strings.TrimRight(c.KeyPrefix, "/")+"/"+alias)
+	}
+	publish := p.ask("HTTP host:port to publish (empty to skip)", "")
+	var route *stack.Route
+	if m.Gateway != nil {
+		if prefix := p.ask("Gateway HTTP route prefix (empty to skip)", ""); prefix != "" {
+			route = &stack.Route{Prefix: prefix, StripPrefix: p.ask("Strip route prefix? (yes/no)", "yes") == "yes"}
+		}
+	}
+	if publish != "" || route != nil {
+		s.HTTP = &stack.HTTPBinding{Publish: publish, Route: route}
+	}
+	if m.Registry != nil && m.Registry.GRPC != nil && p.ask("Register the gRPC listener? (yes/no)", "no") == "yes" {
+		s.GRPC = &stack.GRPCBinding{Register: true}
+	}
+	for {
+		key := p.ask("Existing gRPC client target to bind (empty to finish)", "")
+		if key == "" {
+			break
+		}
+		t := stack.GRPCTarget{Mode: p.ask("Target mode (fixed/discovery)", "fixed")}
+		if t.Mode == "fixed" {
+			t.Address = p.ask("Target host:port", "")
+		} else {
+			t.ServiceName = p.ask("Published gRPC service name", "")
+		}
+		if s.GRPCClients == nil {
+			s.GRPCClients = map[string]stack.GRPCTarget{}
+		}
+		s.GRPCClients[key] = t
+	}
+	s.EnvFile = p.ask("Environment file relative to stack (optional)", "")
+	return s, p.err
+}
+
 func stackWizard(m *stack.Manifest, in io.Reader, out io.Writer) error {
 	p := stackPrompts{reader: bufio.NewReader(in), output: out}
 	m.Backends = map[string]stack.Backend{}
@@ -223,6 +292,17 @@ func stackWizard(m *stack.Manifest, in io.Reader, out io.Writer) error {
 		g.Discovery = p.ask("Upstreams (static/registry)", "static")
 		if g.Discovery == "registry" {
 			m.Registry = &stack.Registry{HTTP: &stack.RegistryBinding{Backend: p.backend(m, "HTTP discovery"), Prefix: p.ask("HTTP registry prefix", "/"+m.Name+"/http")}}
+		}
+		if mode == "external" && g.Discovery == "registry" {
+			m.Network = &stack.Network{External: p.ask("Docker network shared with the gateway", "")}
+			g.Pools = map[string]string{}
+			for {
+				service := p.ask("Assigned HTTP pool (app.name, empty to finish)", "")
+				if service == "" {
+					break
+				}
+				g.Pools[service] = p.ask("Pool policy (dedicated/join)", "dedicated")
+			}
 		}
 		m.Gateway = g
 	}

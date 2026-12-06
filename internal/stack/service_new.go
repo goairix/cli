@@ -27,6 +27,8 @@ type serviceOperation struct {
 }
 
 type serviceCreator struct {
+	action     *string
+	binding    *Service
 	generate   func(context.Context, *os.Root, scaffold.Project) error
 	checkpoint func(string) error
 }
@@ -40,7 +42,27 @@ func (c serviceCreator) point(stage string) error {
 
 // NewService publishes a verified candidate and resumes only its recorded directory identity.
 func NewService(ctx context.Context, root, name, module, dir string, components []string, dry bool) error {
-	return (serviceCreator{generate: scaffold.GenerateCandidate}).run(ctx, root, name, module, dir, components, dry)
+	return ApplyNewService(ctx, root, name, module, dir, components, nil, dry)
+}
+
+// ApplyNewService journals the requested bindings together with the generated project identity.
+func ApplyNewService(ctx context.Context, root, name, module, dir string, components []string, requested *Service, dry bool) error {
+	return (serviceCreator{binding: requested, generate: scaffold.GenerateCandidate}).run(ctx, root, name, module, dir, components, dry)
+}
+
+// PreviewNewService validates the same operation and describes any pending recovery.
+func PreviewNewService(ctx context.Context, root, name, module, dir string, components []string, requested *Service) (string, error) {
+	var action string
+	runner := serviceCreator{action: &action, binding: requested}
+	err := runner.run(ctx, root, name, module, dir, components, true)
+	return action, err
+}
+
+func (t *creation) describe(action string) error {
+	if t.action != nil {
+		*t.action = fmt.Sprintf("%s %s (%s)", action, t.project.Name, t.target)
+	}
+	return nil
 }
 
 func stateDirectory(r *os.Root, create bool) (*os.Root, error) {
@@ -198,6 +220,14 @@ func (t creation) execute(preview bool) error {
 	if err != nil {
 		return err
 	}
+	if t.binding != nil {
+		next := *t.binding
+		next.Path = entry.Path
+		if t.registered && !reflect.DeepEqual(entry, next) {
+			return errors.New("existing service bindings differ from the requested ones")
+		}
+		entry = next
+	}
 	t.state, err = stateDirectory(t.stack, false)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
@@ -221,8 +251,13 @@ func (t creation) execute(preview bool) error {
 		if _, err := BuildPlan(t.root, t.manifest); err != nil {
 			return err
 		}
+		if t.binding != nil {
+			if err := previewBindings(t.root, t.project, entry, t.manifest); err != nil {
+				return err
+			}
+		}
 		if preview {
-			return nil
+			return t.describe("Create and register")
 		}
 		if t.state == nil {
 			t.state, err = stateDirectory(t.stack, true)
@@ -341,7 +376,7 @@ func (t *creation) prepareAndPublish(preview bool) error {
 		defer stage.Close()
 		if t.op.Stage == "building" {
 			if preview {
-				return nil
+				return t.describe("Regenerate the interrupted candidate for")
 			}
 			if err := t.checkJournal(); err != nil {
 				return err
@@ -354,7 +389,7 @@ func (t *creation) prepareAndPublish(preview bool) error {
 	}
 	if stage == nil {
 		if preview {
-			return nil
+			return t.describe("Resume generation for")
 		}
 		if err := t.checkPaths(); err != nil {
 			return err
@@ -402,7 +437,7 @@ func (t *creation) prepareAndPublish(preview bool) error {
 		return err
 	}
 	if preview {
-		return nil
+		return t.describe("Publish and register the prepared candidate for")
 	}
 	if err := t.checkPaths(); err != nil {
 		return err
@@ -488,7 +523,10 @@ func (t *creation) finish(preview bool) error {
 		}
 	}
 	if preview {
-		return nil
+		if t.registered {
+			return t.describe("Clean up the completed registration for")
+		}
+		return t.describe("Register the published project for")
 	}
 	if err := t.checkPaths(); err != nil {
 		return err

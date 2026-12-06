@@ -29,6 +29,9 @@ func BuildPlan(root string, m Manifest) (Plan, error) {
 	if err := m.Validate(); err != nil {
 		return plan, err
 	}
+	if err := CheckRuntimePlan(root, m); err != nil {
+		return plan, err
+	}
 	if err := ValidateManifestKeyUses(m); err != nil {
 		return plan, err
 	}

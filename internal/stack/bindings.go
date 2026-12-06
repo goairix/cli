@@ -302,35 +302,70 @@ func resolveService(root, alias string, b Service, m Manifest) (ServicePlan, err
 	if err != nil {
 		return s, err
 	}
+	err = prepareBindings(root, p, data, &s, m)
+	return s, err
+}
+
+// previewBindings validates a future project entirely from its embedded, selected template files.
+func previewBindings(root string, p scaffold.Project, b Service, m Manifest) error {
+	pack, err := scaffold.EmbeddedPack()
+	if err != nil {
+		return err
+	}
+	files, err := pack.Render(p)
+	if err != nil {
+		return err
+	}
+	if m.Services == nil {
+		m.Services = map[string]Service{}
+	}
+	m.Services[p.Name] = b
+	defer delete(m.Services, p.Name)
+	if err = m.Validate(); err != nil {
+		return err
+	}
+	if err = ValidateManifestKeyUses(m); err != nil {
+		return err
+	}
+	s := ServicePlan{Alias: p.Name, Binding: b, Environment: map[string]string{}, SecretRefs: map[string]string{}}
+	file := b.ConfigFile
+	if file == "" {
+		file = "configs/config.yaml"
+	}
+	return prepareBindings(root, p, files[file].Data, &s, m)
+}
+
+func prepareBindings(root string, p scaffold.Project, data []byte, s *ServicePlan, m Manifest) error {
+	b := s.Binding
 	doc, err := decodeDocument(data)
 	if err != nil {
-		return s, err
+		return err
 	}
 	s.Name, _ = at(doc, "app.name").(string)
 	if !validName(s.Name) {
-		return s, errors.New("expected a valid app.name in service configuration")
+		return errors.New("expected a valid app.name in service configuration")
 	}
 	s.Environment["APP_NAME"] = s.Name
 	s.HTTPEnabled, s.HTTPPort, err = s.listen(p, doc, "http", "http")
 	if err != nil {
-		return s, err
+		return err
 	}
 	s.GRPCEnabled, s.GRPCPort, err = s.listen(p, doc, "grpc", "grpc-server")
 	if err != nil {
-		return s, err
+		return err
 	}
 	if err = s.resolveBindings(root, m, p, doc); err != nil {
-		return s, err
+		return err
 	}
 	if b.EnvFile != "" {
 		dir, err := os.OpenRoot(root)
 		if err != nil {
-			return s, err
+			return err
 		}
 		defer dir.Close()
 		data, err := regularFile(dir, b.EnvFile)
 		if err != nil {
-			return s, err
+			return err
 		}
 		for _, line := range strings.Split(string(data), "\n") {
 			line = strings.TrimSpace(line)
@@ -339,13 +374,13 @@ func resolveService(root, alias string, b Service, m Manifest) (ServicePlan, err
 			}
 			name, value, found := strings.Cut(line, "=")
 			if !found || !validEnvName.MatchString(name) {
-				return s, fmt.Errorf("%s: expected raw NAME=value", b.EnvFile)
+				return fmt.Errorf("%s: expected raw NAME=value", b.EnvFile)
 			}
 			if expected, ok := s.Environment[name]; ok && value != expected {
-				return s, fmt.Errorf("%s: %s conflicts with the stack binding", b.EnvFile, name)
+				return fmt.Errorf("%s: %s conflicts with the stack binding", b.EnvFile, name)
 			}
 		}
 	}
 	s.Config, err = yaml.Marshal(doc)
-	return s, err
+	return err
 }

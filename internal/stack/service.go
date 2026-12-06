@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"sort"
 
 	"github.com/goairix/cli/internal/scaffold"
@@ -112,6 +113,11 @@ func validateRegistration(root, alias string, s Service, m Manifest) error {
 
 // AddService reads the business repository and commits only the stack manifest.
 func AddService(ctx context.Context, root, path, alias string, dry bool) error {
+	return AttachService(ctx, root, path, alias, nil, dry)
+}
+
+// AttachService records optional deployment bindings in the same manifest write as the new alias.
+func AttachService(ctx context.Context, root, path, alias string, requested *Service, dry bool) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -162,6 +168,14 @@ func AddService(ctx context.Context, root, path, alias string, dry bool) error {
 		s, same, err := checkRegistration(root, target, alias, p.Module, m)
 		if err != nil {
 			return err
+		}
+		if requested != nil {
+			next := *requested
+			next.Path = s.Path
+			if same && !reflect.DeepEqual(s, next) {
+				return fmt.Errorf("%s already registered; edit %s to change its bindings", alias, ManifestFile)
+			}
+			s = next
 		}
 		if err := validateRegistration(root, alias, s, m); err != nil {
 			return err
