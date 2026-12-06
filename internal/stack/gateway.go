@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 
 	"gopkg.in/yaml.v3"
 )
@@ -30,6 +31,9 @@ func gatewayBootstrap(root string, p Plan) ([]byte, ServicePlan, error) {
 	m := p.Manifest
 	g := m.Gateway
 	mount := ServicePlan{Environment: map[string]string{}, SecretRefs: map[string]string{}}
+	mount.Environment["GATEWAY_SERVER_LISTEN"] = ":8080"
+	mount.Environment["CONFIG_CENTER_TYPE"] = "static"
+	mount.Environment["GATEWAY_DISCOVERY_TYPE"] = "static"
 	cfg := map[string]any{"server": map[string]string{"listen": ":8080"}}
 	routes, e := gatewayRoutes(p)
 	if e != nil {
@@ -43,6 +47,9 @@ func gatewayBootstrap(root string, p Plan) ([]byte, ServicePlan, error) {
 		cfg["routes"] = d["routes"]
 	} else {
 		b := g.RoutesFrom
+		mount.Environment["CONFIG_CENTER_TYPE"] = "etcd"
+		mount.Environment["CONFIG_CENTER_ETCD_ENDPOINTS"] = strings.Join(backendURLs(m, b.Backend), ",")
+		mount.Environment["CONFIG_CENTER_ETCD_KEY"] = b.Key
 		cfg["config_center"] = map[string]any{"type": "etcd", "etcd": map[string]any{"endpoints": backendURLs(m, b.Backend), "key": b.Key, "username": "", "password": ""}}
 		if err := mount.bindBackend(root, m, b.Backend, b.Auth, "CONFIG_CENTER_ETCD"); err != nil {
 			return nil, mount, err
@@ -50,6 +57,9 @@ func gatewayBootstrap(root string, p Plan) ([]byte, ServicePlan, error) {
 	}
 	if g.Discovery == "registry" {
 		b := m.Registry.HTTP
+		mount.Environment["GATEWAY_DISCOVERY_TYPE"] = "etcd"
+		mount.Environment["GATEWAY_DISCOVERY_ETCD_ENDPOINTS"] = strings.Join(backendURLs(m, b.Backend), ",")
+		mount.Environment["GATEWAY_DISCOVERY_ETCD_PREFIX"] = b.Prefix
 		auth := b.ReadAuth
 		if auth == (Auth{}) {
 			auth = b.Auth
@@ -158,13 +168,16 @@ func prepareStackRuntime(ctx context.Context, root string, p Plan, network, buil
 		}
 	}
 	if len(m.Backends) == 0 {
-		return nil
+		return checkExternalRoutes(ctx, root, p, EtcdRuntime{})
 	}
 	r, err := etcdRuntime(ctx, m, network, builder, managed)
 	if err != nil {
 		return err
 	}
 	if err = VerifyStackEtcd(ctx, root, m, r); err != nil {
+		return err
+	}
+	if err = checkExternalRoutes(ctx, root, p, r); err != nil {
 		return err
 	}
 	return SeedStackDocuments(ctx, root, m, r, routes)

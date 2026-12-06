@@ -1,0 +1,57 @@
+package stack
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestExternalGatewayEvidence(t *testing.T) {
+	root := t.TempDir()
+	gateway := &Gateway{Mode: "external", Discovery: "registry", Pools: map[string]string{"upstream": "join"}, RoutesFrom: RoutesFrom{Type: "file"}}
+	h := &HTTPBinding{Route: &Route{Prefix: "/api", StripPrefix: true}}
+	srv := Service{HTTP: h}
+	p := Plan{Manifest: Manifest{Gateway: gateway, Services: map[string]Service{"alias": srv}}, Services: []ServicePlan{{Alias: "alias", Name: "upstream", Binding: srv}}}
+	if err := checkExternalRoutes(t.Context(), root, p, EtcdRuntime{}); err == nil {
+		t.Fatal("joined unverifiable target")
+	}
+	gateway.RoutesFrom.File = "routes.yaml"
+	file := filepath.Join(root, "routes.yaml")
+	for _, tc := range []struct {
+		target string
+		ok     bool
+	}{{"other", false}, {"upstream", true}} {
+		if err := os.WriteFile(file, []byte("routes: [{prefix: /api, service: "+tc.target+", strip_prefix: true}]"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := checkExternalRoutes(t.Context(), root, p, EtcdRuntime{}); (err == nil) != tc.ok {
+			t.Fatal(err)
+		}
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/private" {
+			w.WriteHeader(401)
+			return
+		}
+		w.Write([]byte("instance=upstream"))
+	}))
+	defer server.Close()
+	gateway.BaseURL = server.URL
+	h.Probe = &RouteProbe{Path: "/api/check", Contains: "instance=upstream"}
+	if got := reportGatewayProbes(t.Context(), p.Manifest); !strings.Contains(got, "verified (HTTP 200, expected upstream response)") {
+		t.Fatal(got)
+	}
+	h.Probe.Path = "/api/private"
+	if got := reportGatewayProbes(t.Context(), p.Manifest); !strings.Contains(got, "unverified (HTTP 401)") {
+		t.Fatal(got)
+	}
+	for _, bad := range []string{"https://another.host/api/check", "//another.host/check", "/api/../health", "/health", "/api/%2e%2e/health"} {
+		h.Probe.Path = bad
+		if validRouteProbe(h.Route, h.Probe) {
+			t.Fatal(bad)
+		}
+	}
+}

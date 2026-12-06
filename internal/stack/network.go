@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/goairix/cli/internal/scaffold"
@@ -67,7 +68,7 @@ func namespaceIPs(ctx context.Context, id string) (map[string]string, error) {
 
 func probePublisher(ctx context.Context, helper, external, ns, address string) (err error) {
 	token := rand.Text()
-	id, err := docker(ctx, "run", "--detach", "--read-only", "--network", "container:"+ns, helper, "listen", address, token)
+	id, err := docker(ctx, "run", "--detach", "--rm", "--read-only", "--network", "container:"+ns, helper, "listen", address, token)
 	if err != nil {
 		return err
 	}
@@ -75,7 +76,9 @@ func probePublisher(ctx context.Context, helper, external, ns, address string) (
 		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 		defer cancel()
 		_, e := docker(cleanup, "rm", "--force", id)
-		err = errors.Join(err, e)
+		if e != nil && !strings.Contains(e.Error(), "No such container") {
+			err = errors.Join(err, e)
+		}
 	}()
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
@@ -167,6 +170,43 @@ func poolBinding(ctx context.Context, root string, m Manifest, s ServicePlan, bu
 	b := EndpointBinding{Root: root, BackendName: reg.Backend, Purpose: "gateway pool", Key: effectivePrefix("http", reg.Prefix) + s.Name + "/", Backend: m.Backends[reg.Backend], Auth: auth, Prefix: true, Runtime: r}
 	return b, nil
 }
+
+// An interrupted first publication can have a lease but no recorded instance ID.
+// Stop the proven local publisher and let its lease withdraw before checking the pool again.
+func recoverPendingPublisher(ctx context.Context, root string, p Plan, s ServicePlan, rec publication) error {
+	if rec.Namespace == "" || rec.Instance.ID != "" {
+		return nil
+	}
+	r, err := readRuntime(ctx, root, stackProject(p.Manifest))
+	if err != nil {
+		return err
+	}
+	if err = r.load(); err != nil {
+		return err
+	}
+	app, err := r.owned(ctx, "container", r.Project+"-"+s.Alias)
+	if err != nil {
+		return err
+	}
+	holder, err := r.owned(ctx, "container", r.Project+"-ns-"+s.Alias)
+	if err != nil {
+		return err
+	}
+	if app.ID != "" && app.State == "running" {
+		mode, err := docker(ctx, "inspect", "--format", "{{.HostConfig.NetworkMode}}", app.ID)
+		if err != nil {
+			return err
+		}
+		if holder.ID != rec.Namespace || mode != "container:"+holder.ID {
+			return errors.New("pending publisher container or network namespace changed")
+		}
+		if _, err = docker(ctx, "stop", "--time", "20", app.ID); err != nil {
+			return err
+		}
+	}
+	return waitStackWithdrawal(ctx, root, s.Alias)
+}
+
 func checkStackPool(ctx context.Context, root string, p Plan, s ServicePlan, builder string) error {
 	if !dynamicPublisher(p.Manifest, s) {
 		return nil
@@ -180,12 +220,17 @@ func checkStackPool(ctx context.Context, root string, p Plan, s ServicePlan, bui
 	if err != nil {
 		return err
 	}
-	pool, err := ReadRegistryPool(ctx, b)
-	if err != nil {
-		return err
-	}
 	old, err := readPublication(root, s.Alias)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if err == nil && old.Instance.ID == "" {
+		if err = recoverPendingPublisher(ctx, root, p, s, old); err != nil {
+			return err
+		}
+	}
+	pool, err := ReadRegistryPool(ctx, b)
+	if err != nil {
 		return err
 	}
 	for _, inst := range pool {

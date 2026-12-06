@@ -85,6 +85,7 @@ type Gateway struct {
 }
 
 type RoutesFrom struct {
+	File    string `yaml:"file,omitempty"`
 	Type    string `yaml:"type"`
 	Backend string `yaml:"backend,omitempty"`
 	Key     string `yaml:"key,omitempty"`
@@ -108,8 +109,9 @@ type Build struct {
 	Dockerfile string `yaml:"dockerfile"`
 }
 type HTTPBinding struct {
-	Route   *Route `yaml:"route,omitempty"`
-	Publish string `yaml:"publish,omitempty"`
+	Probe   *RouteProbe `yaml:"probe,omitempty"`
+	Route   *Route      `yaml:"route,omitempty"`
+	Publish string      `yaml:"publish,omitempty"`
 }
 type Route struct {
 	Prefix      string `yaml:"prefix"`
@@ -267,6 +269,9 @@ func (m Manifest) Validate() error {
 			return errors.New("gateway discovery must be registry or static")
 		}
 		r := g.RoutesFrom
+		if r.File != "" && (r.Type != "file" || g.Mode != "external" || !filepath.IsLocal(r.File)) {
+			return errors.New("routesFrom.file must be a stack-relative external gateway route file")
+		}
 		switch r.Type {
 		case "file":
 			if r.Backend != "" || r.Key != "" || r.Auth != (Auth{}) {
@@ -297,6 +302,9 @@ func (m Manifest) Validate() error {
 			return fmt.Errorf("%s: missing registry.grpc", a)
 		}
 		if h := s.HTTP; h != nil {
+			if h.Probe != nil && !validRouteProbe(h.Route, h.Probe) {
+				return fmt.Errorf("%s: invalid read-only route probe", a)
+			}
 			if h.Route != nil && (m.Gateway == nil || !strings.HasPrefix(h.Route.Prefix, "/")) {
 				return fmt.Errorf("%s: route requires gateway and absolute prefix", a)
 			}
