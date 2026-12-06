@@ -206,7 +206,7 @@ func applyChanges(ctx context.Context, root string, c ChangeSet, validate func(c
 	if canonical != c.root {
 		return errors.New("add plan belongs to a different project")
 	}
-	return withAddLock(ctx, canonical, func(r *os.Root) error {
+	return WithDirectoryLock(ctx, canonical, func(r *os.Root) error {
 		if err := recoverJournal(r); err != nil {
 			return err
 		}
@@ -374,7 +374,7 @@ func RecoverAdd(ctx context.Context, root string) error {
 	if err != nil {
 		return err
 	}
-	return withAddLock(ctx, root, recoverJournal)
+	return WithDirectoryLock(ctx, root, recoverJournal)
 }
 
 type addJournal struct {
@@ -567,7 +567,7 @@ func recoverJournal(r *os.Root) error {
 	if err != nil {
 		return err
 	}
-	p, err := readProject(r)
+	p, err := ReadProject(r)
 	if err != nil {
 		return err
 	}

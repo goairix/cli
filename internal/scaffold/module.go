@@ -129,7 +129,7 @@ func PlanModule(ctx context.Context, root, name string) (ChangeSet, error) {
 	if err != nil {
 		return c, err
 	}
-	p, err := readProject(dir)
+	p, err := ReadProject(dir)
 	if err != nil {
 		return c, err
 	}

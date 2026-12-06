@@ -89,7 +89,8 @@ func readState(root *os.Root, name string) (fileState, error) {
 	return fileState{}, nil
 }
 
-func readProject(root *os.Root) (Project, error) {
+// ReadProject verifies the local project record and its Go module without fetching a pack.
+func ReadProject(root *os.Root) (Project, error) {
 	var p Project
 	f, err := readState(root, recordPath)
 	if err != nil {
@@ -122,7 +123,7 @@ func readProject(root *os.Root) (Project, error) {
 	if !mod.Present || modfile.ModulePath(mod.Data) != p.Module {
 		return p, fmt.Errorf("go.mod: module path must match %s", recordPath)
 	}
-	return p, nil
+	return p, validateLock(p.Template)
 }
 
 // openPlan binds a change set to the same canonical directory used by the writer lock.
@@ -159,7 +160,7 @@ func PlanAdd(ctx context.Context, root string, requested []string) (ChangeSet, e
 	}
 	defer func() { _ = dir.Close() }()
 	c.Requested = slices.Clone(requested)
-	p, err := readProject(dir)
+	p, err := ReadProject(dir)
 	if err != nil {
 		return c, err
 	}

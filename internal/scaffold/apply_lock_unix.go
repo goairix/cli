@@ -12,7 +12,7 @@ import (
 )
 
 // The kernel releases the directory lock even if code generation or the writer is killed.
-func withAddLock(ctx context.Context, root string, fn func(*os.Root) error) error {
+func WithDirectoryLock(ctx context.Context, root string, fn func(*os.Root) error) error {
 	d, err := os.Open(root)
 	if err != nil {
 		return err
@@ -40,5 +40,16 @@ func withAddLock(ctx context.Context, root string, fn func(*os.Root) error) erro
 		return err
 	}
 	defer func() { _ = r.Close() }()
+	locked, err := d.Stat()
+	if err != nil {
+		return err
+	}
+	opened, err := r.Stat(".")
+	if err != nil {
+		return err
+	}
+	if !os.SameFile(locked, opened) {
+		return errors.New("directory changed while acquiring lock")
+	}
 	return fn(r)
 }

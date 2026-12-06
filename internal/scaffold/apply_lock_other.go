@@ -9,6 +9,6 @@ import (
 	"runtime"
 )
 
-func withAddLock(_ context.Context, _ string, _ func(*os.Root) error) error {
+func WithDirectoryLock(_ context.Context, _ string, _ func(*os.Root) error) error {
 	return fmt.Errorf("safe add locking is unavailable on %s", runtime.GOOS)
 }
