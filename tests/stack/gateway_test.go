@@ -2,12 +2,17 @@ package stack_test
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -17,20 +22,152 @@ import (
 
 func gatewayHello(t *testing.T, addr string) {
 	t.Helper()
+	waitGatewayGreeting(t, addr, "Goairix", "Hello, Goairix!")
+}
+
+func waitGatewayGreeting(t *testing.T, addr, name, want string) {
+	t.Helper()
 	client := http.Client{Timeout: 2 * time.Second}
 	deadline := time.Now().Add(30 * time.Second)
+	var body []byte
+	var err error
 	for time.Now().Before(deadline) {
-		res, err := client.Get("http://" + addr + "/api/service/hello?name=Goairix")
+		var res *http.Response
+		res, err = client.Get("http://" + addr + "/api/service/hello?name=" + name)
 		if err == nil {
-			b, e := io.ReadAll(res.Body)
+			body, err = io.ReadAll(res.Body)
 			res.Body.Close()
-			if e == nil && res.StatusCode == 200 && strings.Contains(string(b), "Goairix") && strings.Contains(string(b), "trace_id") {
+			if err == nil && res.StatusCode == 200 && strings.Contains(string(body), want) && strings.Contains(string(body), "trace_id") {
 				return
 			}
 		}
 		time.Sleep(250 * time.Millisecond)
 	}
-	t.Fatalf("gateway %s did not forward the stripped /hello request", addr)
+	t.Fatalf("gateway request for %s: expected %q, got %s (%v)", name, want, body, err)
+}
+
+// Change the remote document between admission and Docker starting the publisher.
+// Killing this CLI while its Docker child is returning leaves the observed lease unrecorded.
+func interruptFirstPublication(t *testing.T, f runtimeFixture) {
+	t.Helper()
+	realDocker, err := exec.LookPath("docker")
+	if err != nil {
+		t.Fatal(err)
+	}
+	shim := t.TempDir()
+	const script = `#!/bin/sh
+set -eu
+if [ "$1" = start ] && [ "$("$REAL_DOCKER" inspect -f '{{.Name}}' "$2")" = "/$TEST_PROJECT-hello" ]; then
+    "$REAL_DOCKER" exec "$TEST_PROJECT-etcd-internal-1" etcdctl put /dev/config/hello "$REMOTE_DOCUMENT"
+    "$REAL_DOCKER" "$@"
+    kill -KILL "$PPID"
+    exit 0
+fi
+exec "$REAL_DOCKER" "$@"
+`
+	if err = os.WriteFile(filepath.Join(shim, "docker"), []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	const remote = `app: {name: other}
+gateway: {etcd: {prefix: /other}}
+server: {http: {host: 127.0.0.1}, grpc: {host: 127.0.0.1}}
+hello: {max_name_runes: 7}
+`
+	out, err := localRun(f.root, []string{"PATH=" + shim + string(os.PathListSeparator) + os.Getenv("PATH"), "REAL_DOCKER=" + realDocker, "TEST_PROJECT=" + f.project, "REMOTE_DOCUMENT=" + remote}, f.cli, "stack", "up", "--bootstrap")
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || exit.Sys().(syscall.WaitStatus).Signal() != syscall.SIGKILL {
+		t.Fatalf("expected to interrupt stack up at publisher startup: %v\n%s", err, out)
+	}
+}
+
+// Replay all writes, including keys deleted before inspection. A final event in the same
+// watch establishes that every change up to the end of this test has been delivered.
+func checkHTTPPoolHistory(t *testing.T, client *clientv3.Client, from int64) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	const marker = "/fixture/history-end"
+	end, err := client.Put(ctx, marker, "done")
+	if err != nil {
+		t.Fatal(err)
+	}
+	watch := client.Watch(ctx, "/", clientv3.WithPrefix(), clientv3.WithRev(from))
+	for resp := range watch {
+		if err := resp.Err(); err != nil {
+			t.Fatal(err)
+		}
+		for _, event := range resp.Events {
+			key := string(event.Kv.Key)
+			if key == marker && event.Kv.ModRevision == end.Header.Revision {
+				return
+			}
+			if !strings.HasPrefix(key, "/http/hello/") {
+				t.Fatalf("unexpected registry event at revision %d for %s", event.Kv.ModRevision, key)
+			}
+		}
+	}
+	t.Fatalf("registry watch ended before revision %d: %v", end.Header.Revision, ctx.Err())
+}
+
+func checkProtocolAddresses(t *testing.T, f runtimeFixture, backend etcdFixture, edgeNet, serviceDir string) {
+	t.Helper()
+	privateNet := f.project + "-net"
+	holder := f.project + "-ns-hello"
+	ip := func(network string) string {
+		return fixtureDocker(t, "inspect", "-f", fmt.Sprintf(`{{(index .NetworkSettings.Networks %q).IPAddress}}`, network), holder)
+	}
+	edgeIP, privateIP := ip(edgeNet), ip(privateNet)
+	if net.ParseIP(edgeIP) == nil || net.ParseIP(privateIP) == nil || edgeIP == privateIP {
+		t.Fatalf("expected distinct gateway and private IPs, got %q and %q", edgeIP, privateIP)
+	}
+	pool, err := backend.Client.Get(t.Context(), "/http/hello/", clientv3.WithPrefix())
+	if err != nil || len(pool.Kvs) != 1 {
+		t.Fatalf("HTTP pool: %v, %v", pool, err)
+	}
+	var row struct {
+		Host string
+		Port int
+	}
+	if err = json.Unmarshal(pool.Kvs[0].Value, &row); err != nil || row.Host != edgeIP || row.Port != 8080 || pool.Kvs[0].Lease == 0 {
+		t.Fatalf("expected leased HTTP record at %s:8080, got %s (%v)", edgeIP, pool.Kvs[0].Value, err)
+	}
+	const consumer = `package main
+import (
+	"context"
+	"fmt"
+	"log"
+	"time"
+
+	pb "example.com/stack/hello/api/generated/go/proto/hello/v1"
+	"github.com/goairix/registry"
+	registryetcd "github.com/goairix/registry/backend/etcd"
+	clientv3 "go.etcd.io/etcd/client/v3"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials/insecure"
+)
+func main() {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	backend, err := registryetcd.New(clientv3.Config{Endpoints: []string{"http://etcd-internal-1:2379"}}, 10*time.Second)
+	if err != nil { log.Fatal(err) }
+	defer backend.Close()
+	sub, err := backend.Subscribe(ctx, registry.Scope{Protocol: registry.GRPC, Namespace: "/grpc", Name: "hello.HelloService"})
+	if err != nil { log.Fatal(err) }
+	defer sub.Close()
+	rows := sub.Initial().Instances
+	if len(rows) != 1 { log.Fatalf("unexpected Hello instances: %+v", rows) }
+	conn, err := grpc.NewClient("passthrough:///"+rows[0].Address, grpc.WithTransportCredentials(insecure.NewCredentials()))
+	if err != nil { log.Fatal(err) }
+	defer conn.Close()
+	result, err := pb.NewHelloServiceClient(conn).SayHello(ctx, &pb.SayHelloRequest{Name: "Go"}, grpc.WaitForReady(true))
+	if err != nil { log.Fatal(err) }
+	fmt.Println(rows[0].Address, result.GetGreeting())
+}
+`
+	binary := linuxFixtureBinary(t, serviceDir, fixturePrivateFile(t, "consumer.go", []byte(consumer)))
+	if got := fixtureDocker(t, "run", "--rm", "--network", privateNet, "-v", binary+":/client:ro", "golang:1.26.11", "/client"); got != net.JoinHostPort(privateIP, "3000")+" Hello, Go!" {
+		t.Fatalf("private-network discovery/RPC got %q, expected %s:3000 and a greeting", got, privateIP)
+	}
 }
 
 func TestStackGatewayAdmission(t *testing.T) {
@@ -59,10 +196,11 @@ func TestStackGatewayAdmission(t *testing.T) {
 		netName := fixtureDocker(t, "network", "inspect", "-f", "{{.Name}}", id)
 		backend := startEtcdFixture(t, "--network", netName, "--network-alias", "registry")
 		addr := freeAddr(t)
-		cfg := fmt.Sprintf("server:\n  listen: ':8080'\ndiscovery:\n  type: etcd\n  etcd:\n    endpoints: [http://registry:2379]\n    prefix: /http\nroutes:\n  - name: service\n    service: hello\n    prefix: /api/service\n    strip_prefix: true\n    middleware: {auth: {mode: none}}\n")
+		cfg := "server:\n  listen: ':8080'\ndiscovery:\n  type: etcd\n  etcd:\n    endpoints: [http://registry:2379]\n    prefix: /http\nroutes:\n  - name: service\n    service: hello\n    prefix: /api/service\n    strip_prefix: true\n    middleware: {auth: {mode: none}}\n"
 		bin := linuxFixtureBinary(t, cloneFixture(t, t.TempDir(), "gateway", "ef15d3bd4c6fa23b1ee951ee1c84e77fd680026d"), "./cmd/gateway")
 		runFixtureContainer(t, "--network", netName, "-p", addr+":8080", "-v", bin+":/gateway:ro", "-v", fixturePrivateFile(t, "gateway.yaml", []byte(cfg))+":/gateway.yaml:ro", "golang:1.26.11", "/gateway", "-config=/gateway.yaml")
-		f.run(f.cli, "stack", "service", "new", "hello", "--go-module", "example.com/stack/hello", "--components", "http,gateway,grpc-server,registry,config-center")
+		serviceDir := filepath.Join(f.base, "service")
+		f.run(f.cli, "stack", "service", "new", "hello", "--go-module", "example.com/stack/hello", "--components", "http,gateway,grpc-server,registry,config-center", "--dir", serviceDir)
 		f.edit(func(m *stack.Manifest) {
 			m.Network = &stack.Network{External: netName}
 			m.Backends = map[string]stack.Backend{"edge": {Mode: "external", Driver: "etcd", ClusterID: backend.ClusterID, Endpoints: []string{"http://registry:2379"}}, "internal": {Mode: "managed", Driver: "etcd", Members: 1}}
@@ -76,12 +214,40 @@ func TestStackGatewayAdmission(t *testing.T) {
 			m.Services["hello"] = s
 		})
 		t.Cleanup(func() { f.run(f.cli, "stack", "down") })
-		f.run(f.cli, "stack", "up", "--bootstrap")
+		baseline, err := backend.Client.Get(t.Context(), "/", clientv3.WithPrefix())
+		if err != nil {
+			t.Fatal(err)
+		}
+		interruptFirstPublication(t, f)
 		gatewayHello(t, addr)
+		waitGatewayGreeting(t, addr, "GoairixX", "hello.max_name_runes")
+		pendingPath := filepath.Join(f.root, ".goairix", "publisher-hello.json")
+		readObserved := func() stack.PoolInstance {
+			t.Helper()
+			var record struct {
+				Namespace string
+				Instance  stack.PoolInstance
+			}
+			raw, err := os.ReadFile(pendingPath)
+			if err != nil || json.Unmarshal(raw, &record) != nil || record.Namespace == "" {
+				t.Fatalf("read publisher record: %s, %v", raw, err)
+			}
+			return record.Instance
+		}
+		if obs := readObserved(); obs.ID != "" || obs.Lease != 0 {
+			t.Fatalf("interruption missed pending observation: %+v", obs)
+		}
+		// The service has already registered and served traffic without a persisted lease.
+		f.run(f.cli, "stack", "up")
+		gatewayHello(t, addr)
+		obs := readObserved()
+		checkProtocolAddresses(t, f, backend, netName, serviceDir)
+		f.run("docker", "exec", f.project+"-etcd-internal-1", "etcdctl", "put", "/dev/config/hello", "hello: {max_name_runes: 8}")
+		waitGatewayGreeting(t, addr, "GoairixX", "Hello, GoairixX!")
 		before := f.run("docker", "inspect", "--format", "{{.Id}}", f.project+"-hello")
 		first, err := backend.Client.Get(t.Context(), "/http/hello/", clientv3.WithPrefix())
-		if err != nil || len(first.Kvs) != 1 {
-			t.Fatal(err)
+		if err != nil || len(first.Kvs) != 1 || string(first.Kvs[0].Key) != obs.Key || first.Kvs[0].Lease != obs.Lease {
+			t.Fatalf("recovered lease mismatch: observed %+v, pool %v (%v)", obs, first, err)
 		}
 		f.run(f.cli, "stack", "up")
 		gatewayHello(t, addr)
@@ -110,6 +276,7 @@ func TestStackGatewayAdmission(t *testing.T) {
 		}
 		gatewayHello(t, addr)
 		f.run(f.cli, "stack", "down")
+		checkHTTPPoolHistory(t, backend.Client, baseline.Header.Revision+1)
 		if _, err = os.Stat(filepath.Join(f.root, ".goairix", "gateway-routes.yaml")); err != nil {
 			t.Fatal(err)
 		}
