@@ -1,0 +1,303 @@
+# Goairix CLI 使用手册
+
+从零开始可以先创建一个 HTTP 服务，再为它添加组件和业务模块。需要在本机联调多个服务时，新建一个独立的 stack 目录，集中管理网关、配置、服务发现和 Docker Compose 部署。
+
+[安装与命令速查](#安装与命令速查) · [创建服务](#创建服务) · [选择和追加组件](#选择和追加组件) · [添加业务模块](#添加业务模块) · [部署多个服务](#部署多个服务) · [接入已有基础设施](#接入已有基础设施) · [日常操作与排查](#日常操作与排查)
+
+## 安装与命令速查
+
+生成服务需要 macOS 或 Linux、Go 1.26.11、Git，以及能下载 Go 模块和生成工具的网络或缓存。启动 stack 还需要运行中的 Docker 和支持现代 Compose Specification 的 `docker compose` 插件。单独创建、开发或测试 HTTP 服务时可以直接使用 Go。
+
+```sh
+go install github.com/goairix/cli/cmd/goairix@latest
+goairix version
+goairix help
+```
+
+安装位置由 `go env GOBIN` 决定。该值为空时，将 `$(go env GOPATH)/bin` 加入 `PATH`。`goairix version` 同时显示 CLI 版本、内置模板版本、SHA-256 和对应的 app 提交。
+
+| 工作目录 | 命令 | 作用 |
+| --- | --- | --- |
+| 服务的父目录 | `goairix new <name> --go-module <path> --components <list> [--dry-run]` | 创建一个独立服务 |
+| 服务根目录 | `goairix add <component...> [--dry-run]` | 追加一个或多个组件 |
+| 服务根目录 | `goairix module add <name> [--dry-run]` | 创建一个业务模块 |
+| stack 的父目录 | `goairix stack init <name>` | 创建部署清单 |
+| stack 根目录 | `goairix stack service add <path> [--as <alias>] [--dry-run]` | 登记已有服务 |
+| stack 根目录 | `goairix stack service new <name> --go-module <path> --components <list> [--dir <path>] [--dry-run]` | 生成服务并登记 |
+| stack 根目录 | `goairix stack plan` | 离线检查清单并查看部署计划 |
+| stack 根目录 | `goairix stack up [--bootstrap]`、`goairix stack status`、`goairix stack down` | 启动、检查和停止部署 |
+| stack 根目录 | `goairix stack config publish <alias> --file <yaml>` | 将业务配置发布到服务绑定的 key |
+
+交互模式按回车接受方括号中的默认值，可用退格键修改输入，按 Ctrl+C 退出向导。自动化脚本使用完整参数。表中 `[ ]` 表示可选参数，执行时省略方括号。
+
+## 创建服务
+
+在存放项目的父目录运行以下命令。将 `example.com/team/greeter` 换成自己的 Go module 路径，它也会用于生成代码的 import。目标目录必须尚未存在。
+
+```sh
+goairix new greeter --go-module example.com/team/greeter --components http --dry-run
+goairix new greeter --go-module example.com/team/greeter --components http
+cd greeter
+GOWORK=off go run .
+```
+
+在另一个终端请求 `curl -sS 'http://127.0.0.1:8080/v1/hello?name=Goairix'`。成功时业务码为 `200`，问候语为 `Hello, Goairix!`。响应的顶层 `trace_id` 会延续有效的 W3C `traceparent`，没有有效上游上下文时会生成新 ID。关闭链路上报后仍可通过该 ID 关联本地日志。
+
+`new` 初始化 Git 的 `main` 分支并设置项目钩子。提交时带上 `.goairix.yaml`，其中记录了已选组件和模板锁。后续 `add` 和 `module add` 都会读取这份文件。
+
+| 生成项目中的路径 | 开发时在哪里改 |
+| --- | --- |
+| `main.go`、`cmd/app/` | 服务启动、配置路径和优雅关闭 |
+| `configs/config.yaml`、`.env.example` | 监听地址、组件开关和环境变量示例 |
+| `internal/interfaces/` | 所选协议的入站适配器，HTTP 请求在这里交给应用层 |
+| `internal/application/hello/` | Hello 用例及输入、输出 DTO |
+| `internal/domain/hello/` | 领域模型、领域服务和仓储契约 |
+| `internal/infrastructure/` | 仓储实现、配置加载、外部资源和监听器 |
+| `internal/di/` | Wire 入口 `initApp`、基础设施 provider 及业务模块集合 |
+| `api/` | 选择 `grpc-server` 时生成的独立契约模块，包含 proto 和 Go 绑定 |
+
+服务默认读取当前目录的 `configs/config.yaml`，可用 `go run . -config <路径>` 指定配置文件。单项配置也可以通过 `.env` 或进程环境变量覆盖，可用名称见该服务的 `.env.example`。例如端口被占用时，执行 `SERVER_HTTP_PORT=18080 GOWORK=off go run .`，再将请求地址改为端口 `18080`。
+
+## 选择和追加组件
+
+`new --components` 使用逗号分隔列表。交互终端也可以只运行 `goairix new greeter`，按提示填写。每个项目至少选择一个运行入口，包括 `http`、`grpc-server`、`websocket`、`health` 或 `mq`。
+
+| 组件 | 何时选择 |
+| --- | --- |
+| `http`、`websocket`、`health` | 提供 HTTP API、WebSocket 服务或独立健康监听，可分别选择 |
+| `grpc-server`、`grpc-client` | 对外提供 gRPC 方法或调用下游。`grpc` 是同时选择两者的简写 |
+| `gateway` | 让服务的 HTTP 实例接入网关，自动包含 `http`。网关进程可由 stack 单独管理 |
+| `registry` | 启用 gRPC 实例注册或发现，需同时选择 `grpc-server` 或 `grpc-client` |
+| `database`、`redis`、`storage` | 使用数据库、Redis 缓存或文件存储。连接参数在服务配置中填写 |
+| `mq` | 发布和消费消息。用内存驱动可在单进程内验证 Hello 事件 |
+| `config-center`、`observability` | 从静态文件或 etcd 加载配置，或通过 OpenTelemetry 上报日志、指标和链路 |
+
+组件选择决定生成哪些代码和依赖。监听和注册由运行配置决定。例如 `server.http.enabled` 控制 HTTP 监听，`gateway.enabled` 控制 HTTP 实例接入网关，两者可独立配置。服务端还可以开启 `server.grpc.enabled` 并设置 `etcd.grpc.enabled=false`，供固定地址的 gRPC 客户端直连。
+
+### 给已经改过的项目添加组件
+
+在含有 `.goairix.yaml` 的服务根目录执行。这里多个组件名以空格分隔，例如 `goairix add redis health --dry-run`。只添加健康监听可以按下面两步操作。
+
+```sh
+goairix add health --dry-run
+goairix add health
+```
+
+预览会列出拟写入的路径、可能重新生成的文件和新增配置键。正式追加时，CLI 在副本中合并模板、生成代码并验证，然后将结果写回。已安装的组件可以重复指定。如果冲突涉及业务代码，按输出的路径检查本地改动，再重新预览。项目 README 已被改写或删除时，CLI 保留本地处理，并在需要时提示补充说明。
+
+例如，已经替换了 Hello 仓储的项目再追加 `redis` 时，CLI 会保留自定义的 Wire 绑定，并提示接入位置。由业务代码决定给哪个仓储加缓存。使用 Redis 持久化本地分片上传状态时，默认 key 前缀为 `fs:multipart:`。线上服务若自行更改前缀，应先完成在途上传或迁移对应状态。
+
+升级 CLI 后，旧项目继续使用 `.goairix.yaml` 锁定的模板。CLI 按需从对应 GitHub Release 下载 `goairix-templates.zip`，校验摘要和模板元数据并缓存。没有项目记录的服务不支持就地追加。开发工具使用独立缓存，可通过 `GOAIRIX_TOOL_CACHE` 指定位置。
+
+## 添加业务模块
+
+在服务根目录创建 `user` 模块。模块名以小写字母开头，后续可用小写字母和数字。为模块选择尚未使用的 Go 包名。
+
+```sh
+goairix module add user --dry-run
+goairix module add user
+```
+
+以 HTTP 项目为例，生成的文件分别承接一次请求的不同阶段。
+
+| 路径 | 职责 |
+| --- | --- |
+| `internal/interfaces/http/handler/user/`、`internal/interfaces/http/dto/{request,response}/user/` | 接收请求、转换参数并返回响应 |
+| `internal/application/user/service/`、`internal/application/user/dto/` | 编排用例，定义应用层命令与结果 |
+| `internal/domain/user/model/`、`internal/domain/user/service/` | 定义业务模型与领域行为 |
+| `internal/di/modules/user.go` | 提供 `UserModuleSet`，供 Wire 组装依赖 |
+
+已选的入站组件决定生成的适配器。gRPC 服务端生成服务骨架，WebSocket 生成处理器，MQ 的事件处理器位于 `internal/application/user/event/handler/`。CLI 在写入前检查同名目录、文件和声明。已有业务入口和路由表由项目维护。
+
+要让新用例对外可用，先实现领域行为及应用方法，再将 `modules.UserModuleSet` 加入 `internal/di/module.go` 的 `ModulesSet`，让对应入口依赖新处理器，注册实际的路由、RPC 方法或消息订阅，最后执行 `make wire` 和 `make test`。历史项目的目录布局以自己的模板锁和预览结果为准。
+
+## 部署多个服务
+
+下面以已有的 `greeter` 和新建的 `catalog` 为例。网关把 HTTP 请求转给两个服务，gRPC 客户端直接连接目标服务。一个三成员 etcd 集群承担远程配置和 gRPC 注册，网关使用文件路由和静态上游。
+
+### 初始化 stack 和托管后端
+
+回到 `greeter/` 的父目录，创建与它同级的 `shop-dev/`。下面用非交互模式生成最小清单，方便直接使用给出的配置。在终端省略 `</dev/null` 即可使用配置向导。
+
+```sh
+goairix stack init shop-dev </dev/null
+cd shop-dev
+```
+
+将以下内容写入刚生成的 `goairix.stack.yaml`。这是一份添加服务前的完整清单。网关监听本机的 `18080`，后端名 `shared` 可被多个组件引用。单成员开发环境在首次部署前将 `members` 设为 `1`。
+
+```yaml
+schemaVersion: 1
+name: shop-dev
+backends:
+  shared:
+    driver: etcd
+    mode: managed
+    members: 3
+configCenter:
+  backend: shared
+  keyPrefix: /shop/config
+registry:
+  grpc:
+    backend: shared
+    prefix: /shop/grpc
+gateway:
+  mode: managed
+  listen: "127.0.0.1:18080"
+  routesFrom: {type: file}
+  discovery: static
+```
+
+### 添加已有服务和创建新服务
+
+在 `shop-dev/` 运行下面的命令。终端会显示建议的绑定，此例在 `Customize these bindings?` 处按回车。自动化脚本从非交互输入运行时会采用相同的默认值。
+
+```sh
+goairix stack service add ../greeter --as greeter --dry-run
+goairix stack service add ../greeter --as greeter
+goairix stack service new catalog --go-module example.com/team/catalog \
+  --components http,grpc-server,registry,config-center
+goairix stack plan
+```
+
+- `service add` 读取已有服务的 `.goairix.yaml`、Go module 和配置，将绑定写入 stack 清单。服务源码和 Git 仓库保留原样。省略 `--as` 时使用服务项目记录的名称。
+- `service new` 先按所选组件推导绑定，再创建项目并登记。本例生成同级的 `../catalog/`。使用 `--dir` 可指定另一个尚未存在的目标目录，使用 `--dry-run` 可预览。创建过程意外中断后，用原命令重试。
+- 本例中两个服务的 HTTP 路由分别为 `/api/greeter` 和 `/api/catalog`，默认转发时剥离前缀。只有 `catalog` 选择了 `config-center` 和 gRPC 注册所需组件，因此它会绑定 `/shop/config/catalog`，并向 `/shop/grpc` 前缀注册实例。
+- 已登记服务再次 `add` 会沿用保存的绑定。修改其配置 key、对外端口或路由前缀时，编辑 stack 清单中的 `services.<别名>`，再运行 `goairix stack plan`。
+
+### 启动、发布配置和重启
+
+```sh
+goairix stack up --bootstrap
+goairix stack status
+curl -sS 'http://127.0.0.1:18080/api/catalog/v1/hello?name=Goairix'
+```
+
+首次分配托管 etcd 卷时需要 `--bootstrap`。CLI 会为托管后端中尚未初始化的业务 key 准备配置，缺省内容为 `{}`，可用 `services.catalog.seedFile` 指定初始 YAML。更新运行中的 Hello 业务配置时，从 stack 根目录执行以下命令。
+
+```sh
+mkdir -p local
+printf 'hello:\n  max_name_runes: 32\n' > local/catalog.yaml
+goairix stack config publish catalog --file local/catalog.yaml
+```
+
+`publish` 会打印目标集群、key 和修订号，然后提交这份业务文档。目标必须是该服务已绑定且位于 `configCenter.keyPrefix` 下的 key。若期间发生并发修改，先核对当前值，再重新发布。
+
+```sh
+goairix stack down
+goairix stack up
+goairix stack status
+```
+
+`down` 保留托管数据卷。日常重启使用 `up` 复用原集群。遇到成员数、集群身份或卷不一致时，应恢复原配置和卷后重试。部署文件分为三类。
+
+| 路径 | 如何管理 |
+| --- | --- |
+| `goairix.stack.yaml`、`goairix.stack.lock` | 前者保存部署意图，后者在部署时锁定镜像及构建输入。两者都适合提交 |
+| `.goairix/` | 本机生成的 Compose 配置、资源归属和运行记录，保留以便重启和停止 |
+| `local/` | 本机 env 文件、证书及业务配置等。与 `.goairix/` 一起由 stack 的 `.gitignore` 忽略 |
+
+## 接入已有基础设施
+
+### 使用已有 etcd
+
+已有集群在 `backends` 声明为 `external`。以下为替换托管后端的清单片段，端点、十六进制集群 ID 和证书路径需换成实际值。集群端点应从消费方容器可达。账号配置填写环境变量名，实际值在运行命令的环境中提供。
+
+```yaml
+backends:
+  shared:
+    driver: etcd
+    mode: external
+    clusterID: "1a2b3c4d5e6f7890"
+    endpoints:
+      - "https://etcd-1.internal:2379"
+      - "https://etcd-2.internal:2379"
+    tls: {caFile: local/etcd-ca.pem}
+configCenter:
+  backend: shared
+  keyPrefix: /shop/config
+  auth: {usernameEnv: CONFIG_READER, passwordEnv: CONFIG_READER_PASSWORD}
+  publishAuth: {usernameEnv: CONFIG_WRITER, passwordEnv: CONFIG_WRITER_PASSWORD}
+```
+
+为业务 key 准备好初始配置并开通相应读写权限。CLI 在部署时核对端点的集群身份及用途，在显式执行 `config publish` 时更新绑定的业务 key。配置、网关路由、HTTP 注册和 gRPC 注册可以引用同一后端名称，也可以分别引用独立集群。同一集群中应为这些用途分配独立的 key 或前缀。
+
+### 使用已有 HTTP 网关
+
+在 stack 清单中设置 `gateway.mode: external` 和 `gateway.baseURL`。网关由其维护者运行和更新。根据它获取上游地址的方式选择接入模式。
+
+| 网关如何找到上游 | stack 如何接入 |
+| --- | --- |
+| 静态地址 | 设置 `discovery: static`，为服务填写从网关可达的 `http.publish` 和路由。运行 `up` 后，将 `.goairix/gateway-routes.yaml` 中的路由及上游交给网关维护者部署 |
+| etcd 实例发现 | 设置 `discovery: registry`，让 `registry.http` 指向网关订阅的集群和前缀。服务需要 `gateway` 组件和已开启的 HTTP 监听。填写共享的 `network.external` 和真实 `app.name` 对应的 `gateway.pools` 策略 |
+
+静态接入可以直接使用前面生成的 `greeter`。将以下字段合并进 stack 清单，把 `192.0.2.10` 换成部署主机上网关可达的实际 IP。服务在容器内仍监听自己的 HTTP 端口。
+
+```yaml
+gateway:
+  mode: external
+  baseURL: "https://gateway.internal"
+  routesFrom: {type: file}
+  discovery: static
+services:
+  greeter:
+    path: ../greeter
+    http:
+      publish: "192.0.2.10:18081"
+      route: {prefix: /api/greeter, stripPrefix: true}
+```
+
+动态接入的清单片段如下。示例中的 `shared` 指上面声明的已有后端，`shop-edge` 是网关已加入的 Docker 网络。若 etcd 开启鉴权，为路由读取与实例注册配置各自的凭据。
+
+```yaml
+network: {external: shop-edge}
+registry:
+  http: {backend: shared, prefix: /shop/http}
+gateway:
+  mode: external
+  baseURL: "https://gateway.internal"
+  routesFrom: {type: etcd, backend: shared, key: /shop/routes}
+  discovery: registry
+  pools: {orders: dedicated}
+```
+
+`orders` 必须与服务的 `app.name` 一致。选择 `dedicated` 时，CLI 会检查池中是否已有其他实例。网关维护者允许共用同一池时可选 `join`。已有路由的目标和前缀剥离设置须与清单匹配。网关使用文件路由时，将当前路由文件放入 stack 目录，并设置 `routesFrom: {type: file, file: local/routes.yaml}`。
+
+可在服务的 `http` 绑定中配置只读探测，例如 `probe: {path: /api/orders/version, contains: "orders-service"}`。使用该服务真实存在且能识别上游的接口，`status` 才能验证实际转发。HTTPS 探测需要令牌时，可用 `bearerEnv` 引用环境变量。
+
+### 配置服务间 gRPC 直连
+
+在调用方项目的 `grpc_client.targets` 中声明逻辑目标名，让业务代码使用该目标连接。在 stack 的 `services.<调用方>.grpcClients` 中为已有目标指定部署地址或发现名。下面两行是可选写法，分别对应两个逻辑目标。
+
+```yaml
+grpcClients:
+  inventory: {mode: fixed, address: "inventory.internal:3000"}
+  user: {mode: discovery, serviceName: example-user.HelloService}
+```
+
+固定地址需要 `grpc-client`。动态发现还需要 `registry` 和 `registry.grpc` 绑定。发布方选择 `grpc-server,registry` 并启用监听后可设置 `grpc.register: true`。调用方使用服务发布的契约构造客户端，直接连接目标实例。HTTP 网关只参与 HTTP 请求转发。
+
+可以对照两个公开示例查看实际调用链。[example-order](https://github.com/goairix/example-order) 提供 HTTP 入口并调用 [example-user](https://github.com/goairix/example-user) 的 gRPC 服务。部署这两个示例时还需准备业务容器能访问的 RabbitMQ，并用各服务的 `envFile` 传入 `MQ_AMQP_HOST`、`MQ_AMQP_PORT`、`MQ_AMQP_USERNAME`、`MQ_AMQP_PASSWORD` 和 `MQ_AMQP_VHOST`。
+
+## 日常操作与排查
+
+以下 Make 目标属于生成的服务，应在服务根目录执行。
+
+| 任务 | 命令与说明 |
+| --- | --- |
+| 准备开发环境 | `make init` 安装开发工具和钩子，并在缺少 `.env` 时从示例创建。`make install-hooks` 可在重新检出后单独安装钩子 |
+| 修改装配或本地热重载 | `make wire` 更新 Wire 生成代码，`make run` 生成装配后用 Fresh 监听源码 |
+| 检查代码 | `make test` 和 `make lint`。带 gRPC 服务端的项目还会在 `make test` 时测试独立的 `api` 模块 |
+| 维护 gRPC 契约 | 在服务根目录运行 `make proto` 和 `make proto-breaking`。服务拥有自己的 `api/go.mod`，同仓库根目录项目可用 `api/v0.1.0` 格式的标签发布契约。具体导入、版本及兼容规则见生成项目的 `api/README.md` |
+
+Wire 装配代码和所选协议的 Go 绑定随服务提交。团队成员检出服务后可直接构建和测试。首次生成或追加组件所用的 Wire、Buf 等工具由模板包中的 `tooling/versions.lock` 锁定，CLI 在临时目录运行 `tooling/generate.sh`。日常修改装配或契约时，服务的 Makefile 使用开发者 `PATH` 中的工具。[模板包的工具目录](../internal/scaffold/templates/tooling/)
+
+| 遇到的情况 | 检查位置 |
+| --- | --- |
+| `goairix add` 找不到项目记录 | 切换到含 `.goairix.yaml` 的服务根目录。文件原已纳入 Git 时，从项目历史恢复 |
+| 旧项目找不到模板或校验失败 | 检查锁定版本的 Release 是否包含 `goairix-templates.zip` 及当前网络。若报缓存损坏，按诊断清理对应缓存项再重试，并保留项目锁原值 |
+| 新模块生成后请求返回 404 | 检查模块集合、Wire 生成结果和 HTTP 路由注册。模块命令只生成代码骨架 |
+| 预览显示 Gateway off | 核对服务的 HTTP 组件和监听开关。动态网关还需 `gateway` 组件及正确的池分配，外部静态网关还需可达的发布地址 |
+| 更换端口后仍无法启动 stack | 检查网关 `listen`、各服务 `http.publish` 和宿主机实际占用。在 stack 根目录重新运行 `goairix stack plan`，再运行 `up` |
+
+[返回项目首页](../README.md)
