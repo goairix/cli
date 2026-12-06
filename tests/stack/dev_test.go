@@ -36,7 +36,7 @@ func TestStackDevOnlyAppliesOnCommand(t *testing.T) {
 		return f.run("docker", "inspect", "--format", "{{.Id}} {{.State.StartedAt}} {{.State.Running}}", f.project+"-"+name)
 	}
 	others := map[string]string{}
-	for _, name := range []string{"catalog", "gateway", "etcd-shared-1"} {
+	for _, name := range []string{"catalog", "gateway", "etcd-shared-1", "manager-shared-api", "manager-shared-web"} {
 		others[name] = identity(name)
 	}
 	first := identity("passport")
