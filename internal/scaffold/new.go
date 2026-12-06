@@ -62,6 +62,11 @@ func Create(ctx context.Context, parent string, project Project) error {
 	if err = prepare(ctx, dir); err != nil {
 		return err
 	}
+	if _, ok := files["api/go.mod"]; ok {
+		if err := runChild(ctx, filepath.Join(dir, "api"), "go", "build", "-mod=readonly", "./..."); err != nil {
+			return err
+		}
+	}
 	if err = runChild(ctx, dir, "go", "build", "./..."); err != nil {
 		return err
 	}

@@ -162,12 +162,17 @@ func sameSnapshot(before, now map[string]fingerprint) error {
 	return nil
 }
 
-func validateCandidate(ctx context.Context, dir string) error {
+func (c ChangeSet) validateCandidate(ctx context.Context, dir string) error {
 	if err := prepare(ctx, dir); err != nil {
 		return err
 	}
 	if err := runChild(ctx, dir, "go", "build", "./..."); err != nil {
 		return err
+	}
+	if c.apiModule {
+		if err := runChild(ctx, filepath.Join(dir, "api"), "go", "test", "-mod=readonly", "./..."); err != nil {
+			return err
+		}
 	}
 	return runChild(ctx, dir, "go", "test", "./...")
 }
@@ -184,7 +189,7 @@ func ApplyAdd(ctx context.Context, root string, changes ChangeSet) error {
 			return runChild(ctx, candidate, "go", "build", "-mod=readonly", "-tags=wireinject", "./internal/di/...")
 		})
 	}
-	return applyChanges(ctx, root, changes, validateCandidate)
+	return applyChanges(ctx, root, changes, changes.validateCandidate)
 }
 
 func applyChanges(ctx context.Context, root string, c ChangeSet, validate func(context.Context, string) error) error {
@@ -288,7 +293,8 @@ func applyChanges(ctx context.Context, root string, c ChangeSet, validate func(c
 		}
 		writes := maps.Clone(c.files)
 		generated := func(k string) bool {
-			return k == "go.sum" || k == "go.mod" || path.Base(k) == "wire_gen.go" || strings.HasSuffix(k, ".pb.go")
+			return k == "go.sum" || k == "go.mod" || c.apiModule && (k == "api/go.sum" || k == "api/go.mod") ||
+				path.Base(k) == "wire_gen.go" || strings.HasSuffix(k, ".pb.go")
 		}
 		for k, v := range candidateFiles {
 			_, plan := writes[k]

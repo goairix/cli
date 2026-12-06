@@ -38,7 +38,7 @@ func (c ChangeSet) regeneratedPaths(dir *os.Root) ([]string, error) {
 		}
 		return dir.ReadFile(k)
 	}
-	return generatedPaths(paths, contents, func(name string) bool { _, changed := c.files[name]; return changed })
+	return generatedPaths(paths, c.apiModule, contents, func(name string) bool { _, changed := c.files[name]; return changed })
 }
 
 // GeneratedPaths lists the outputs of the pack's Wire and protobuf recipes for new --dry-run.
@@ -47,11 +47,15 @@ func GeneratedPaths(files map[string]File) ([]string, error) {
 	for name := range files {
 		paths[name] = true
 	}
-	return generatedPaths(paths, func(name string) ([]byte, error) { return files[name].Data, nil }, func(name string) bool { return paths[name] })
+	return generatedPaths(paths, paths["api/go.mod"], func(name string) ([]byte, error) { return files[name].Data, nil }, func(name string) bool { return paths[name] })
 }
 
-func generatedPaths(paths map[string]bool, contents func(string) ([]byte, error), alreadyListed func(string) bool) ([]string, error) {
+func generatedPaths(paths map[string]bool, apiModule bool, contents func(string) ([]byte, error), alreadyListed func(string) bool) ([]string, error) {
 	outputs := map[string]bool{"go.sum": true}
+	if apiModule {
+		outputs["api/go.mod"] = true
+		outputs["api/go.sum"] = true
+	}
 	gen, err := contents("api/buf.gen.yaml")
 	if err != nil {
 		return nil, err

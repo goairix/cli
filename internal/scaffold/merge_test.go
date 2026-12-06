@@ -188,3 +188,22 @@ func TestAddGRPCPublicationRequiresOptIn(t *testing.T) {
 		t.Fatalf("lost user's explicit choice: %s, %v", out, err)
 	}
 }
+
+func TestMergeModuleAddsContractAlongsideLocalReplacement(t *testing.T) {
+	base := []byte("module corp.example/service/v2\n\ngo 1.26.11\n")
+	local := append(bytes.Clone(base), []byte("\nrequire example.org/local v1.0.0\n\nreplace example.org/local => ../local\n")...)
+	target := append(bytes.Clone(base), []byte("\nrequire corp.example/service/api v0.0.0\n\nreplace corp.example/service/api => ./api\n")...)
+	got, err := mergeModule(base, local, target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, directive := range []string{"example.org/local v1.0.0", "example.org/local => ../local", "corp.example/service/api v0.0.0", "corp.example/service/api => ./api"} {
+		if !strings.Contains(string(got), directive) {
+			t.Fatalf("lost %q in %s", directive, got)
+		}
+	}
+	local = append(local, []byte("replace corp.example/service/api => ../fork\n")...)
+	if _, err := mergeModule(base, local, target); err == nil {
+		t.Fatal("overwrote conflicting local API replacement")
+	}
+}

@@ -44,6 +44,7 @@ type ChangeSet struct {
 	Regenerated                         []string
 	root                                string
 	modulePaths                         []string
+	apiModule                           bool
 	files                               map[string]replacement
 	inputs                              map[string]fingerprint
 	tools                               map[string]File
@@ -196,6 +197,7 @@ func PlanAdd(ctx context.Context, root string, requested []string) (ChangeSet, e
 	if err != nil {
 		return c, err
 	}
+	_, c.apiModule = targets["api/go.mod"]
 	c.tools = make(map[string]File)
 	for k, f := range targets {
 		if strings.HasPrefix(k, "scripts/tools/") {
@@ -234,7 +236,7 @@ func PlanAdd(ctx context.Context, root string, requested []string) (ChangeSet, e
 		}
 	}
 	if helloChanged {
-		c.Notes = append(c.Notes, "Review your Hello binding in internal/di/components.go and internal/di/entries.go. Connect the new component to your repository or SayHello use case.")
+		c.Notes = append(c.Notes, "Review your Hello binding in internal/di. Connect the new component to your repository or SayHello use case.")
 	}
 	paths := map[string]bool{}
 	for k := range originals {
@@ -258,7 +260,7 @@ func PlanAdd(ctx context.Context, root string, requested []string) (ChangeSet, e
 		}
 		if manual && (businessBinding(k, after.Data, p.Module) ||
 			strings.HasPrefix(k, "internal/di/") && !strings.HasPrefix(k, "internal/di/provider/") ||
-			strings.HasPrefix(k, "cmd/app/") || strings.HasPrefix(k, "api/buf")) {
+			strings.HasPrefix(k, "cmd/app/") || !c.apiModule && strings.HasPrefix(k, "api/buf")) {
 			c.Notes = append(c.Notes, "Manual application binding: "+k+" (supply your own business port in internal/di).")
 			continue
 		}

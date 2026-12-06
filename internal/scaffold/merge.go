@@ -69,6 +69,24 @@ func mergeModule(base, local, target []byte) ([]byte, error) {
 		}
 		docs = append(docs, f)
 	}
+	// Merge new replacements by module path so independent local replaces survive an add.
+	for _, r := range slices.Clone(docs[2].Replace) {
+		samePath := func(other *modfile.Replace) bool { return other.Old.Path == r.Old.Path }
+		if slices.ContainsFunc(docs[0].Replace, samePath) {
+			continue
+		}
+		for _, other := range docs[1].Replace {
+			if samePath(other) && (other.Old != r.Old || other.New != r.New) {
+				return nil, fmt.Errorf("go.mod: conflicting replacement for %s", r.Old.Path)
+			}
+		}
+		if err := docs[1].AddReplace(r.Old.Path, r.Old.Version, r.New.Path, r.New.Version); err != nil {
+			return nil, err
+		}
+		if err := docs[2].DropReplace(r.Old.Path, r.Old.Version); err != nil {
+			return nil, err
+		}
+	}
 	type dep struct {
 		version  string
 		indirect bool
