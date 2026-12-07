@@ -1,40 +1,36 @@
 _goairix_complete() {
-  local cur=$2 word reply item kind raw quote= prefix= skipped= i
-  local -a args
-  args=()
+  local line=${COMP_LINE:0:COMP_POINT} raw= value word reply item kind prefix= quote= skipped i
+  local -a args=(__complete)
   COMPREPLY=()
 
-  # Readline normally splits --option=value at '='. Pass the equivalent two words.
+  # Bash 3 keeps '=' in a word; newer versions may split it into multiple COMP_WORDS.
+  # Rejoin adjacent fragments using the original separators, up to the cursor only.
+  line=${line#*"${COMP_WORDS[0]}"}
   for ((i=1; i<COMP_CWORD; i++)); do
     word=${COMP_WORDS[i]}
-    if [[ $word == = && ${COMP_WORDS[i-1]} == -* ]]; then
-      continue
+    raw+=$word
+    line=${line#*"$word"}
+    if [[ $line == [[:space:]]* ]]; then
+      args+=("$raw")
+      raw=
     fi
-    args+=("$word")
   done
-  # Bash 3 keeps the whole assignment in COMP_WORDS but gives Readline only the value.
-  if [[ ${COMP_WORDS[COMP_CWORD]} == -*=* && $cur != -*=* && $cur != = ]]; then
-    skipped=${COMP_WORDS[COMP_CWORD]%%=*}=
-    cur=$skipped$cur
-  fi
-  if [[ $cur == = && ${COMP_WORDS[COMP_CWORD-1]} == -* ]]; then
-    cur=
-  fi
-  reply=$(command goairix __complete "${args[@]}" "$cur") || return 0
+  raw+=${line#"${line%%[![:space:]]*}"}
+  # Readline replaces only $2; leave any earlier '=' or opening quote in the buffer.
+  skipped=${raw%"$2"}
+  value=$raw
+  case $raw in
+    -*=*) prefix=${raw%%=*}=; value=${raw#*=} ;;
+  esac
+  case $value in
+    \'*|\"*) quote=${value:0:1} ;;
+  esac
+  reply=$(command goairix "${args[@]}" "$prefix${value#"$quote"}") || return 0
   [[ -n $reply ]] || return 0
   case $reply in
     :directories|:files)
       kind=file
       [[ $reply == :directories ]] && kind=directory
-      if [[ $cur == -*=* ]]; then
-        prefix=${cur%%=*}=
-        cur=${cur#*=}
-      fi
-      raw=${COMP_WORDS[COMP_CWORD]}
-      [[ $raw == -*=* ]] && raw=${raw#*=}
-      case $raw in
-        \'*|\"*) quote=${raw:0:1} ;;
-      esac
       while IFS= read -r item; do
         [[ -d $item ]] && item=${item%/}/
         # Readline keeps the opening quote when it replaces the current word.
@@ -48,12 +44,14 @@ _goairix_complete() {
             ;;
           *) printf -v word '%q' "$item" ;;
         esac
-        COMPREPLY+=("${prefix#"$skipped"}$word")
-      done < <(compgen -A "$kind" -- "$cur")
+        word=$prefix$quote$word
+        COMPREPLY+=("${word#"$skipped"}")
+      done < <(compgen -A "$kind" -- "$value")
       ;;
     *)
       while IFS= read -r item; do
-        COMPREPLY+=("${item#"$skipped"}")
+        word=$prefix$quote${item#"$prefix"}
+        COMPREPLY+=("${word#"$skipped"}")
       done <<< "$reply"
       ;;
   esac

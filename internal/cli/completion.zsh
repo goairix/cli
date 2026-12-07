@@ -5,7 +5,7 @@ _goairix() {
   reply=$(command goairix __complete "${(@)words[2,CURRENT-1]}" "$PREFIX") || return 1
   case $reply in
     :directories|:files)
-      compset -P '-*='
+      compset -P '(-|--)(dir|file)='
       if [[ $reply == :directories ]]; then
         _files -/
       else

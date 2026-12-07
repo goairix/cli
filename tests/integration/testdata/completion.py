@@ -10,7 +10,9 @@ from pathlib import Path
 
 shell, binary = map(Path, sys.argv[1:])
 Path("service").mkdir()
+Path("build=local").mkdir()
 Path("team docs").mkdir()
+Path("team docs/env=local.yaml").touch()
 Path("team docs/service config.yaml").touch()
 Path("goairix.stack.yaml").write_text(
     "schemaVersion: 1\nname: shop\nservices:\n  catalog: {path: catalog}\n"
@@ -69,7 +71,7 @@ try:
     if shell.name == "zsh":
         setup = "bindkey -e; autoload -Uz compinit; compinit -D; source <(goairix completion zsh)"
     else:
-        setup = "set -o emacs; bind 'set show-all-if-ambiguous on'; eval \"$(goairix completion bash)\""
+        setup = "set -u; set -o emacs; bind 'set show-all-if-ambiguous on'; eval \"$(goairix completion bash)\""
     send(setup + "; PS1='READY> '; printf '\\036ready\\037'\r")
     wait_for(b"\x1eready\x1f")
     menu("goairix ", ["add", "completion", "help", "module", "new", "skill", "stack", "version"])
@@ -80,6 +82,10 @@ try:
     completed("goairix module ", "goairix", "module", "add")
     completed("goairix skill ", "goairix", "skill", "install")
     completed("goairix new demo --components=http,grpc-s", "goairix", "new", "demo", "--components=http,grpc-server")
+    completed("goairix new demo -components=http,grpc-s", "goairix", "new", "demo", "-components=http,grpc-server")
+    completed("goairix skill install --dir build=lo", "goairix", "skill", "install", "--dir", "build=local/")
+    completed("goairix skill install --dir=build=lo", "goairix", "skill", "install", "--dir=build=local/")
+    completed(r"goairix stack config publish order --file team\ docs/env=lo", "goairix", "stack", "config", "publish", "order", "--file", "team docs/env=local.yaml")
     completed("goairix stack dev cat", "goairix", "stack", "dev", "catalog")
     completed("goairix skill install --dir tea", "goairix", "skill", "install", "--dir", "team docs/")
     completed("goairix stack config publish order --file=team\\ docs/serv", "goairix", "stack", "config", "publish", "order", "--file=team docs/service config.yaml")

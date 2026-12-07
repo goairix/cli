@@ -59,26 +59,43 @@ func childCommands(path string) []string {
 	return slices.Compact(children)
 }
 
+// FlagSet accepts both dash spellings. Commands that parse an exact switch store it with two dashes.
 var commandOptions = map[string][]string{
-	"new":                  {"--components", "--go-module", "--dry-run"},
+	"new":                  {"-components", "-go-module", "-dry-run"},
 	"add":                  {"--dry-run"},
 	"module add":           {"--dry-run"},
-	"skill install":        {"--dir"},
-	"stack service add":    {"--as", "--repo", "--branch", "--dry-run"},
-	"stack service new":    {"--go-module", "--components", "--dir", "--repo", "--branch", "--dry-run"},
+	"skill install":        {"-dir"},
+	"stack service add":    {"-as", "-repo", "-branch", "-dry-run"},
+	"stack service new":    {"-go-module", "-components", "-dir", "-repo", "-branch", "-dry-run"},
 	"stack up":             {"--bootstrap"},
-	"stack config publish": {"--file"},
+	"stack config publish": {"-file"},
+}
+
+func longOption(key string) string {
+	if len(key) > 1 && key[0] == '-' && key[1] != '-' {
+		return "-" + key
+	}
+	return key
 }
 
 // Flags on these commands follow a required service, module, or project argument.
-func optionsAt(path string, positional []string) []string {
+func optionsAt(path string, positional []string, word string) []string {
 	switch path {
 	case "new", "module add", "stack service new", "stack service add", "stack config publish":
 		if len(positional) == 0 {
 			return nil
 		}
 	}
-	return commandOptions[path]
+	var options []string
+	short := longOption(word) != word
+	for _, option := range commandOptions[path] {
+		if !short {
+			options = append(options, longOption(option))
+		} else if !strings.HasPrefix(option, "--") {
+			options = append(options, option)
+		}
+	}
+	return options
 }
 
 type completionContext struct {
@@ -95,15 +112,10 @@ func (c *completionContext) consume(word string) bool {
 	}
 	if strings.HasPrefix(word, "-") {
 		key, _, inline := strings.Cut(word, "=")
-		if key != "--lang" {
-			// Go FlagSet also accepts a single dash for its value-taking flags.
-			if takesOptionValue(key) && !strings.HasPrefix(key, "--") {
-				key = "-" + key
-			}
-			if !slices.Contains(optionsAt(c.path, c.positional), key) {
-				return false
-			}
+		if key != "--lang" && !slices.Contains(optionsAt(c.path, c.positional, key), key) {
+			return false
 		}
+		key = longOption(key)
 		if !inline && (key == "--lang" || takesOptionValue(key)) {
 			c.pending = key
 		}
@@ -133,11 +145,11 @@ func writeCompletions(root string, words []string, out io.Writer) error {
 		}
 	}
 	current := words[len(words)-1]
-	options := optionsAt(c.path, c.positional)
+	options := optionsAt(c.path, c.positional, current)
 	var prefix string
 	if key, value, inline := strings.Cut(current, "="); c.pending == "" && inline &&
 		(key == "--lang" || slices.Contains(options, key)) {
-		prefix, c.pending, current = key+"=", key, value
+		prefix, c.pending, current = key+"=", longOption(key), value
 	}
 	var candidates []string
 	switch {
@@ -158,7 +170,7 @@ func writeCompletions(root string, words []string, out io.Writer) error {
 		}
 	case strings.HasPrefix(current, "-"):
 		candidates = append([]string{"--help", "-h", "--lang"}, options...)
-		candidates = slices.DeleteFunc(candidates, func(s string) bool { return slices.Contains(c.used, s) })
+		candidates = slices.DeleteFunc(candidates, func(s string) bool { return slices.Contains(c.used, longOption(s)) })
 	default:
 		candidates = childCommands(c.path)
 		switch c.path {
