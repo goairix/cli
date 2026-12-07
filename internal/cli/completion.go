@@ -69,6 +69,7 @@ var commandOptions = map[string][]string{
 	"stack service new":    {"-go-module", "-components", "-dir", "-repo", "-branch", "-dry-run"},
 	"stack up":             {"--bootstrap"},
 	"stack config publish": {"-file"},
+	"stack config render":  {"-out"},
 }
 
 func longOption(key string) string {
@@ -81,7 +82,7 @@ func longOption(key string) string {
 // Flags on these commands follow a required service, module, or project argument.
 func optionsAt(path string, positional []string, word string) []string {
 	switch path {
-	case "new", "module add", "stack service new", "stack service add", "stack config publish":
+	case "new", "module add", "stack service new", "stack service add", "stack config publish", "stack config render":
 		if len(positional) == 0 {
 			return nil
 		}
@@ -159,7 +160,7 @@ func writeCompletions(root string, words []string, out io.Writer) error {
 			candidates = []string{"en", "zh"}
 		case "--dir":
 			candidates = []string{":directories"}
-		case "--file":
+		case "--file", "--out":
 			candidates = []string{":files"}
 		case "--components":
 			parts := strings.Split(current, ",")
@@ -180,7 +181,7 @@ func writeCompletions(root string, words []string, out io.Writer) error {
 			if len(c.positional) == 0 {
 				candidates = []string{":directories"}
 			}
-		case "stack dev", "stack config publish":
+		case "stack dev", "stack config publish", "stack config render":
 			if len(c.positional) == 0 {
 				candidates = serviceChoices(root, c.path)
 			}
@@ -225,11 +226,11 @@ func serviceChoices(root, path string) []string {
 	}
 	var names []string
 	for name, service := range m.Services {
-		if path == "stack dev" || service.ConfigKey != "" {
+		if path != "stack config publish" || service.ConfigKey != "" {
 			names = append(names, name)
 		}
 	}
-	if path == "stack dev" && m.Gateway != nil && m.Gateway.Mode == "managed" {
+	if g := m.Gateway; g != nil && g.Mode == "managed" && (path != "stack config publish" || g.ConfigFrom.Type == "etcd") {
 		names = append(names, "gateway")
 	}
 	return names

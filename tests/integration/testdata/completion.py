@@ -78,7 +78,7 @@ try:
     menu("goairix stack ", ["config", "dev", "down", "help", "init", "plan", "service", "status", "up"])
     menu("goairix stack service ", ["add", "new"])
     menu("goairix completion ", ["bash", "zsh"])
-    completed("goairix --lang=zh stack config ", "goairix", "--lang=zh", "stack", "config", "publish")
+    menu("goairix --lang=zh stack config ", ["publish", "render"])
     completed("goairix module ", "goairix", "module", "add")
     completed("goairix skill ", "goairix", "skill", "install")
     completed("goairix new demo --components=http,grpc-s", "goairix", "new", "demo", "--components=http,grpc-server")

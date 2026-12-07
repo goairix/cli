@@ -46,7 +46,7 @@ func takesOptionValue(key string) bool {
 		return false
 	}
 	switch strings.TrimPrefix(name, "-") {
-	case "go-module", "components", "as", "dir", "repo", "branch", "file":
+	case "go-module", "components", "as", "dir", "repo", "branch", "file", "out":
 		return true
 	}
 	return false

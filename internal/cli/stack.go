@@ -22,10 +22,11 @@ const stackHelpZH = `用法：goairix stack <命令>
   up [--bootstrap]   启动部署环境
   dev <服务别名>      构建并重载指定服务
   status             查看运行状态
-  config publish     发布服务配置
+  config render      将服务或托管网关的完整配置写入新文件
+  config publish     发布服务或托管网关配置
   down               停止部署环境`
 
-const stackUsage = "goairix stack init <name> | service add|new | plan | up [--bootstrap] | dev <alias> | status | config publish | down"
+const stackUsage = "goairix stack init <name> | service add|new | plan | up [--bootstrap] | dev <alias> | status | config render|publish | down"
 
 func stackCommand(ctx context.Context, lang locale.Language, root string, args []string, in io.Reader, out io.Writer, tty bool) error {
 	help := lang.Text(stackUsage, stackHelpZH)
@@ -162,19 +163,26 @@ func stackCommand(ctx context.Context, lang locale.Language, root string, args [
 		_, err = fmt.Fprint(out, status)
 		return err
 	case "config":
-		if len(args) < 3 || args[1] != "publish" {
+		if len(args) < 3 || (args[1] != "publish" && args[1] != "render") {
 			return errors.New(commandUsage(lang, "stack config"))
 		}
-		f := flag.NewFlagSet("stack config publish", flag.ContinueOnError)
-
-		file := f.String("file", "", lang.Text("YAML document", "YAML 配置文件"))
+		f := flag.NewFlagSet("stack config "+args[1], flag.ContinueOnError)
+		var file string
+		if args[1] == "render" {
+			f.StringVar(&file, "out", "", lang.Text("new output YAML file", "新的输出配置文件"))
+		} else {
+			f.StringVar(&file, "file", "", lang.Text("YAML document", "YAML 配置文件"))
+		}
 		if err := parseFlags(f, args[3:], lang, out); err != nil {
 			return err
 		}
-		if *file == "" || f.NArg() != 0 {
-			return errors.New(lang.Text("config publish requires --file <yaml>", "config publish 需要提供 --file <yaml>"))
+		if file == "" || f.NArg() != 0 {
+			return errors.New(commandUsage(lang, f.Name()))
 		}
-		return stack.Publish(ctx, root, args[2], *file, lang, func(message string) error { _, err := fmt.Fprintln(out, message); return err })
+		if args[1] == "render" {
+			return stack.RenderConfig(root, args[2], file)
+		}
+		return stack.Publish(ctx, root, args[2], file, lang, func(message string) error { _, err := fmt.Fprintln(out, message); return err })
 	case "plan":
 		if len(args) != 1 {
 			return errors.New(commandUsage(lang, "stack plan"))

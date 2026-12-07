@@ -5,8 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"reflect"
-	"slices"
 
 	"github.com/goairix/cli/internal/locale"
 	"github.com/goairix/cli/internal/stack/helper/wire"
@@ -146,16 +146,94 @@ func SeedStackDocuments(ctx context.Context, root string, p Plan, r EtcdRuntime)
 	return nil
 }
 
-func PublishStackConfig(ctx context.Context, root, alias, file string, p Plan, r EtcdRuntime, lang locale.Language, preview func(string) error) error {
+func (p Plan) configService(alias string) (ServicePlan, error) {
+	for _, s := range p.Services {
+		if s.Alias == alias {
+			if s.PendingClone {
+				return ServicePlan{}, locale.Errorf("service %s checkout is missing at %s", "缺少服务 %s 的源码目录 %s", alias, s.Path)
+			}
+			return s, nil
+		}
+	}
+	if alias == "gateway" && p.Manifest.Gateway != nil && p.Manifest.Gateway.Mode == "external" {
+		return ServicePlan{}, locale.Errorf("the external gateway configuration is managed by its operator", "外部网关配置由其运营方管理")
+	}
+	return ServicePlan{}, locale.Errorf("unknown stack service %q", "stack 中没有服务 %q", alias)
+}
+
+// RenderConfig exports the same complete document used for startup, without initializing the stack.
+func RenderConfig(root, alias, file string) error {
+	m, err := Load(root)
+	if err != nil {
+		return err
+	}
+	p, err := BuildPlan(root, m)
+	if err != nil {
+		return err
+	}
+	var doc []byte
+	if alias == "gateway" && p.gateway != nil {
+		if p.gateway.PendingClone {
+			return locale.Errorf("gateway checkout is missing at %s; clone it before rendering", "缺少网关源码目录 %s，请先克隆再渲染", p.gateway.Path)
+		}
+		doc, _, err = gatewayBootstrap(root, p)
+		if err != nil {
+			return err
+		}
+	} else {
+		s, err := p.configService(alias)
+		if err != nil {
+			return err
+		}
+		doc = s.Config
+	}
+
+	path := servicePath(root, file)
+	dir, err := os.OpenRoot(filepath.Dir(path))
+	if err != nil {
+		return err
+	}
+	defer func() { _ = dir.Close() }()
+	return replaceFile(dir, filepath.Base(path), nil, doc, 0600)
+}
+
+func (p Plan) publishTarget(alias string) (remoteConfig, error) {
 	m := p.Manifest
-	s, ok := m.Services[alias]
+	if g := m.Gateway; alias == "gateway" && g != nil && g.Mode == "managed" {
+		if g.ConfigFrom.Type != "etcd" {
+			return remoteConfig{}, locale.Errorf("managed gateway has no etcd configuration key", "托管网关未绑定 etcd 配置键")
+		}
+		for _, s := range p.Services {
+			if s.PendingClone && s.Binding.HTTP != nil && s.Binding.HTTP.Route != nil {
+				return remoteConfig{}, locale.Errorf("cannot validate gateway route %s until service %s is checked out", "需要先克隆服务 %[2]s，才能验证网关路由 %[1]s", s.Binding.HTTP.Route.Prefix, s.Alias)
+			}
+		}
+		return p.remoteGateway(), nil
+	}
+	s, err := p.configService(alias)
+	if err != nil {
+		return remoteConfig{}, err
+	}
 	c := m.ConfigCenter
-	if !ok || c == nil || s.ConfigKey == "" {
-		return fmt.Errorf("%s has no bound configuration key", alias)
+	key := m.Services[alias].ConfigKey
+	if c == nil || key == "" || key != s.Binding.ConfigKey {
+		return remoteConfig{}, locale.Errorf("service %s has no matching configKey", "服务 %s 未绑定匹配的 configKey", alias)
 	}
-	if !inConfigDirectory(c.KeyPrefix, s.ConfigKey) {
-		return fmt.Errorf("cannot publish %q outside configCenter.keyPrefix %q", s.ConfigKey, c.KeyPrefix)
+	if !inConfigDirectory(c.KeyPrefix, key) {
+		return remoteConfig{}, fmt.Errorf("cannot publish %q outside configCenter.keyPrefix %q", key, c.KeyPrefix)
 	}
+	return s.remoteConfig(c), nil
+}
+
+func PublishStackConfig(ctx context.Context, root, alias, file string, p Plan, r EtcdRuntime, lang locale.Language, preview func(string) error) error {
+	target, err := p.publishTarget(alias)
+	if err != nil {
+		return err
+	}
+	return target.publishFile(ctx, root, alias, file, p.Manifest, r, lang, preview)
+}
+
+func (target remoteConfig) publishFile(ctx context.Context, root, alias, file string, m Manifest, r EtcdRuntime, lang locale.Language, preview func(string) error) error {
 	if preview == nil {
 		return errors.New("publish requires a preview")
 	}
@@ -163,26 +241,23 @@ func PublishStackConfig(ctx context.Context, root, alias, file string, p Plan, r
 	if err != nil {
 		return err
 	}
-	index := slices.IndexFunc(p.Services, func(s ServicePlan) bool { return s.Alias == alias })
-	if index < 0 {
-		return fmt.Errorf("missing project configuration for %s", alias)
-	}
-	if err := p.Services[index].remoteConfig(c).request.CheckConfig(doc); err != nil {
+	if err := target.request.CheckConfig(doc); err != nil {
 		return err
 	}
 	if err := VerifyStackEtcd(ctx, root, m, r); err != nil {
 		return err
 	}
-	b, err := r.backend(m, c.Backend)
+	binding, err := target.reader(root, m, r)
 	if err != nil {
 		return err
 	}
-	binding := EndpointBinding{Root: root, BackendName: c.Backend, Purpose: alias + " config publish", Key: s.ConfigKey, Backend: b, Auth: c.PublishAuth, Runtime: r}
+	binding.Auth = target.publish
+	binding.Purpose = alias + " config publish"
 	resp, err := binding.execute(ctx, wire.Request{Operation: "preview", Document: doc})
 	if err != nil {
 		return err
 	}
-	if err := preview(fmt.Sprintf(lang.Text("cluster %s, key %q, preview revision %d, %s", "集群 %s，配置键 %q，预览修订号 %d，%s"), b.ClusterID, s.ConfigKey, resp.Revision, diffSummary(lang, resp.Diff))); err != nil {
+	if err := preview(fmt.Sprintf(lang.Text("cluster %s, key %q, preview revision %d, %s", "集群 %s，配置键 %q，预览修订号 %d，%s"), binding.Backend.ClusterID, binding.Key, resp.Revision, diffSummary(lang, resp.Diff))); err != nil {
 		return err
 	}
 	current, err := Load(root)

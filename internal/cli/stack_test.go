@@ -365,3 +365,138 @@ func TestSelectStackGo(t *testing.T) {
 		}
 	}
 }
+
+func TestStackConfigRender(t *testing.T) {
+	root := t.TempDir()
+	service := moduleFixture(t, "http", "config-center", "gateway")
+	source := filepath.Join(service, "source.yaml")
+	const raw = "app: {name: orders}\nserver: {http: {enabled: true, port: 8081}}\nhello: {limit: 1}\n"
+	write := func(path, contents string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(contents), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(source, raw)
+	write(filepath.Join(root, "seed.yaml"), "hello: {limit: 9}\n")
+	edge := filepath.Join(root, "edge")
+	write(filepath.Join(edge, "go.mod"), "module example.org/edge\n")
+	write(filepath.Join(edge, "deploy/docker/gateway.Dockerfile"), "FROM scratch\n")
+	write(filepath.Join(edge, "gateway.yaml"), "server: {read_timeout: 37s}\n")
+	write(filepath.Join(root, stack.ManifestFile), `schemaVersion: 1
+name: shop
+backends: {shared: {driver: etcd, mode: managed, members: 1}}
+configCenter: {backend: shared, keyPrefix: /config}
+gateway:
+  mode: managed
+  path: edge
+  listen: 127.0.0.1:8080
+  discovery: static
+  configFrom: {type: etcd, backend: shared, key: /gateway}
+services:
+  order:
+    path: `+service+`
+    configFile: source.yaml
+    configKey: /config/order
+    seedFile: seed.yaml
+    http: {route: {prefix: /orders, stripPrefix: true}}
+`)
+	t.Setenv("PATH", t.TempDir())
+	render := func(alias, dest string) error {
+		t.Helper()
+		var log bytes.Buffer
+		return Run(t.Context(), root, []string{"stack", "config", "render", alias, "--out", dest}, nil, &log, false)
+	}
+	for alias, fields := range map[string][]string{
+		"order":   {"limit: 9", "host: 0.0.0.0", "name: orders"},
+		"gateway": {"read_timeout: 37s", "prefix: /orders", "service: orders", "host: order", "port: 8081"},
+	} {
+		out := filepath.Join(root, alias+".yaml")
+		if err := render(alias, out); err != nil {
+			t.Fatal(err)
+		}
+		got, err := os.ReadFile(out)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, want := range fields {
+			if !bytes.Contains(got, []byte(want)) {
+				t.Errorf("%s missing %q in %s", alias, want, got)
+			}
+		}
+		info, err := os.Stat(out)
+		if err != nil || info.Mode().Perm() != 0600 {
+			t.Fatalf("output mode: %v, %v", info, err)
+		}
+		if err := render(alias, out); err == nil {
+			t.Fatal("overwrote existing output")
+		}
+	}
+	link := filepath.Join(root, "source-link")
+	if err := os.Symlink(source, link); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{source, link} {
+		if err := render("order", path); err == nil {
+			t.Fatalf("overwrote %s", path)
+		}
+	}
+	if got, err := os.ReadFile(source); err != nil || string(got) != raw {
+		t.Fatal("source changed", err)
+	}
+	if _, err := os.Lstat(filepath.Join(root, ".goairix")); !os.IsNotExist(err) {
+		t.Fatalf("unexpected runtime state: %v", err)
+	}
+	manifestPath := filepath.Join(root, stack.ManifestFile)
+	before, err := os.ReadFile(manifestPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Both commands must reject an absent routed checkout, even when its clone URL is known.
+	write(manifestPath, strings.Replace(string(before), "path: "+service, "path: missing-order\n    repo: https://example.invalid/orders.git\n    branch: main", 1))
+	out := filepath.Join(root, "partial.yaml")
+	for _, cmd := range [][]string{
+		{"render", "order", "--out", out},
+		{"render", "gateway", "--out", out},
+		{"publish", "gateway", "--file", source},
+	} {
+		err := Run(t.Context(), root, append([]string{"stack", "config"}, cmd...), nil, &bytes.Buffer{}, false)
+		if err == nil || !strings.Contains(err.Error(), "missing-order") {
+			t.Fatalf("%v accepted missing checkout: %v", cmd, err)
+		}
+	}
+	if _, err := os.Lstat(out); !os.IsNotExist(err) {
+		t.Fatalf("partial document: %v", err)
+	}
+	write(manifestPath, string(before))
+	if err := os.Rename(edge, edge+".away"); err != nil {
+		t.Fatal(err)
+	}
+	missing := filepath.Join(root, "missing.yaml")
+	if err := render("gateway", missing); err == nil || !strings.Contains(err.Error(), "checkout") {
+		t.Fatalf("missing checkout: %v", err)
+	}
+	if _, err := os.Lstat(missing); !os.IsNotExist(err) {
+		t.Fatalf("unexpected output: %v", err)
+	}
+
+	write(filepath.Join(root, stack.ManifestFile), "schemaVersion: 1\nname: shop\ngateway: {mode: external, baseURL: http://edge:8080, discovery: static, configFrom: {type: file}}\n")
+	for _, cmd := range [][]string{{"render", "gateway", "--out", missing}, {"publish", "gateway", "--file", source}} {
+		err := Run(t.Context(), root, append([]string{"stack", "config"}, cmd...), nil, &bytes.Buffer{}, false)
+		if err == nil || !strings.Contains(err.Error(), "external gateway") {
+			t.Fatalf("%s: %v", cmd[0], err)
+		}
+	}
+
+	write(filepath.Join(root, stack.ManifestFile), "schemaVersion: 1\nname: shop\nservices: {gateway: {path: "+service+", configFile: source.yaml}}\n")
+	if err := render("gateway", missing); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(missing); err != nil || !bytes.Contains(got, []byte("name: orders")) {
+		t.Fatalf("static business service named gateway: %v", err)
+	}
+
+}

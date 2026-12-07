@@ -3,7 +3,6 @@ package stack
 import (
 	"context"
 	"errors"
-	"fmt"
 	"net"
 	"os"
 	"path/filepath"
@@ -234,8 +233,9 @@ func Publish(ctx context.Context, root, alias, file string, lang locale.Language
 		if err != nil {
 			return err
 		}
-		if m.Services[alias].ConfigKey == "" {
-			return fmt.Errorf(lang.Text("service %s has no configKey", "服务 %s 未绑定 configKey"), alias)
+		target, err := p.publishTarget(alias)
+		if err != nil {
+			return err
 		}
 		network, builder, managed, err := RuntimeInputs(ctx, root)
 		if err != nil {
@@ -245,6 +245,6 @@ func Publish(ctx context.Context, root, alias, file string, lang locale.Language
 		if err != nil {
 			return err
 		}
-		return PublishStackConfig(ctx, root, alias, file, p, runtime, lang, preview)
+		return target.publishFile(ctx, root, alias, file, m, runtime, lang, preview)
 	})
 }

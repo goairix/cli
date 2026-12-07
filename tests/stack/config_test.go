@@ -391,3 +391,85 @@ func configFromContainerNetwork(t *testing.T) {
 	}
 
 }
+
+func TestManagedGatewayPublication(t *testing.T) {
+	requireEtcdE2E(t)
+	f := securedEtcd(t)
+	rt := stack.EtcdRuntime{Network: f.Network, HelperImage: fixtureHelperImage(t)}
+	root := t.TempDir()
+	const key = "/config/order" // The fixture grants its reader and publisher access to this single key.
+	m := stack.Manifest{
+		SchemaVersion: 1, Name: "shop",
+		Backends: map[string]stack.Backend{"routes": {Mode: "external", Driver: "etcd", ClusterID: f.ClusterID, Endpoints: []string{"https://" + f.Name + ":2379"}, TLS: stack.TLS{CAFile: f.CAPath}}},
+		Gateway:  &stack.Gateway{Mode: "managed", Listen: "127.0.0.1:8080", Discovery: "static", ConfigFrom: stack.ConfigFrom{Type: "etcd", Backend: "routes", Key: key, Auth: f.Roles["config"], PublishAuth: f.Roles["publisher"]}},
+		Services: map[string]stack.Service{"order": {Path: "order", HTTP: &stack.HTTPBinding{Route: &stack.Route{Prefix: "/orders"}}}},
+	}
+	save := func() {
+		t.Helper()
+		body, err := yaml.Marshal(m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, stack.ManifestFile), body, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	save()
+	plan := stack.Plan{Manifest: m, Services: []stack.ServicePlan{{Alias: "order", Name: "orders", HTTPPort: 8000, Binding: m.Services["order"]}}}
+	const complete = "server: {route_prefix: /private-policy}\ndiscovery: {type: static, static: {services: {orders: [{host: order, port: 8000}]}}}\nroutes: [{prefix: /orders, service: orders}]"
+	file := fixturePrivateFile(t, "gateway.yaml", []byte(complete))
+	publish := func(file string, preview func(string) error) error {
+		return stack.PublishStackConfig(t.Context(), root, "gateway", file, plan, rt, locale.English, preview)
+	}
+	plan.Services[0].PendingClone = true
+	if err := publish(file, func(string) error { t.Fatal("previewed incomplete route bindings"); return nil }); err == nil || !strings.Contains(err.Error(), "order") {
+		t.Fatalf("accepted pending routed checkout: %v", err)
+	}
+	plan.Services[0].PendingClone = false
+	invalid := fixturePrivateFile(t, "bad.yaml", []byte(strings.Replace(complete, "port: 8000", "port: 9999", 1)))
+	if err := publish(invalid, func(string) error { t.Fatal("previewed invalid bindings"); return nil }); err == nil || !strings.Contains(err.Error(), "discovery.static.services.orders") {
+		t.Fatalf("invalid gateway: %v", err)
+	}
+	if err := publish(file, func(view string) error {
+		if !strings.Contains(view, key) || !strings.Contains(view, f.ClusterID) || strings.Contains(view, "private-policy") {
+			t.Errorf("gateway preview: %s", view)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	resp, err := f.Admin.Get(t.Context(), key)
+	if err != nil || len(resp.Kvs) != 1 || string(resp.Kvs[0].Value) != complete {
+		t.Fatalf("wrong publication: %v", err)
+	}
+	err = publish(file, func(string) error { _, e := f.Admin.Put(t.Context(), key, "operator update"); return e })
+	if err == nil || !strings.Contains(err.Error(), "preview again") {
+		t.Fatalf("concurrent publication: %v", err)
+	}
+	resp, err = f.Admin.Get(t.Context(), key)
+	if err != nil || len(resp.Kvs) != 1 || string(resp.Kvs[0].Value) != "operator update" {
+		t.Fatalf("overwrote operator update: %v", err)
+	}
+	m.ConfigCenter = &stack.ConfigCenter{Backend: "routes", KeyPrefix: "/config", Auth: f.Roles["config"], PublishAuth: f.Roles["publisher"]}
+	binding := m.Services["order"]
+	binding.ConfigKey = key
+	m.Services["order"] = binding
+	plan.Manifest = m
+	save()
+	if err := publish(file, func(string) error { t.Fatal("previewed reserved key"); return nil }); err == nil || !strings.Contains(err.Error(), "conflicts") {
+		t.Fatalf("gateway key shared with service: %v", err)
+	}
+
+	const serviceDoc = "app: {name: gateway-business}\n"
+	m.Gateway = nil
+	m.Services = map[string]stack.Service{"gateway": {Path: "gateway-business", ConfigKey: key}}
+	plan = stack.Plan{Manifest: m, Services: []stack.ServicePlan{{Alias: "gateway", Binding: m.Services["gateway"], Config: []byte(serviceDoc)}}}
+	save()
+	if err := publish(fixturePrivateFile(t, "service.yaml", []byte(serviceDoc)), func(string) error { return nil }); err != nil {
+		t.Fatalf("business service named gateway: %v", err)
+	}
+	resp, err = f.Admin.Get(t.Context(), key)
+	if err != nil || len(resp.Kvs) != 1 || string(resp.Kvs[0].Value) != serviceDoc {
+		t.Fatalf("wrong service publication: %v", err)
+	}
+}
