@@ -6,7 +6,7 @@
 
 ## 安装与命令速查
 
-生成服务需要 macOS 或 Linux、Go 1.26.11、Git，以及能下载 Go 模块和生成工具的网络或缓存。启动 stack 还需要运行中的 Docker 和支持现代 Compose Specification 的 `docker compose` 插件。单独创建、开发或测试 HTTP 服务时可以直接使用 Go。
+生成服务需要 macOS 或 Linux、Git，以及能下载 Go 模块和生成工具的网络或缓存。服务模板要求 Go 1.26.11 或更高版本。启动 stack 还需要运行中的 Docker 和支持现代 Compose Specification 的 `docker compose` 插件。单独创建、开发或测试 HTTP 服务时可以直接使用 Go。
 
 ```sh
 go install github.com/goairix/cli/cmd/goairix@latest
@@ -32,6 +32,19 @@ goairix help
 | stack 根目录 | `goairix stack config publish <alias> --file <yaml>` | 将业务配置发布到服务绑定的 key |
 
 交互模式按回车接受方括号中的默认值，可用退格键修改输入，按 Ctrl+C 退出向导。自动化脚本使用完整参数。表中 `[ ]` 表示可选参数，执行时省略方括号。
+
+### 选择 stack 的 Go 工具链
+
+交互运行 `goairix stack service new` 时，CLI 列出本机满足最低版本的 Go SDK，显示版本和安装路径。输入对应编号即可使用该版本。生成工具、Wire 和最终构建都使用所选 SDK，终端默认的 Go 版本保持原样。
+
+直接回车或输入 `0`、没有合适的本机版本，或使用非交互命令时，CLI 使用 stack 私有的 SDK。内置下载支持 macOS 和 Linux 的 amd64、arm64。首次从 Go 官方下载最低版本，校验后安装到 `goairix.stack.yaml` 同级的 `.go/go1.26.11.<系统>-<架构>/`。同一 stack 后续创建服务时会校验并复用这份 SDK。`.go/` 由 Git 忽略，`--dry-run` 可以离线预览。
+
+如果需要代理，在 stack 根目录只为本次命令传入代理地址。下面的端口按本机代理调整。
+
+```sh
+HTTPS_PROXY=http://127.0.0.1:7890 goairix --lang=zh stack service new passport \
+  --go-module example.com/team/passport --components http,grpc-server
+```
 
 ### 命令补全
 

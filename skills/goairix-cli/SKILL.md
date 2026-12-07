@@ -29,6 +29,8 @@ description: 使用 goairix CLI 创建和扩展 Go 服务、添加 DDD 业务模
 
 团队共享 `catalog` 时，将示例仓库地址、Go 模块名和分支替换为实际值。新服务生成在 `shop/catalog/`，把服务代码提交并推送到指定分支，把 stack 清单提交到部署仓库。其他开发者检出部署仓库后，`goairix stack up` 会把缺失的服务克隆到 `catalog/`。如果团队已有服务仓库，先将其检出到 stack 下的 `./catalog`，再用 `goairix stack service add ./catalog --repo https://github.com/YOUR-ORG/catalog.git --branch main` 登记。
 
+非交互运行 `stack service new` 时，CLI 在 stack 根目录的 `.go/` 安装并复用所需的最低 Go 版本。交互运行时可以选择已有的同版本或更高版本 SDK。网络需要代理时，把 `HTTPS_PROXY` 传给本次命令。
+
 首次分配托管 etcd 数据卷时使用 `goairix stack up --bootstrap`，后续启动使用 `stack up`。
 
 在已部署的 stack 中，按变更范围执行相应命令。

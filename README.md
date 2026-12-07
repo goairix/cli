@@ -17,12 +17,14 @@
 
 ## 安装
 
-在 macOS 或 Linux 上准备 Go 1.26.11 和 Git，将 Go 可执行文件目录加入 `PATH`。
+在 macOS 或 Linux 上准备 Git，并将 Go 命令安装目录（`GOBIN` 或 `GOPATH/bin`）加入 `PATH`。源码安装和服务模板所需的最低 Go 版本是 1.26.11。终端默认使用旧版本时，可以只为安装命令指定 `GOTOOLCHAIN=go1.26.11`。
 
 ```sh
 go install github.com/goairix/cli/cmd/goairix@latest
 goairix help
 ```
+
+在 stack 中创建服务时，可以选择本机 Go 1.26.11 或更高版本，也可以让 CLI 将工具链下载到当前 stack 的 `.go/`。[工具链选择与代理](docs/user-guide.md#选择-stack-的-go-工具链)
 
 默认使用英文提示。运行 `goairix --lang=zh new greeter` 可用中文向导选择组件，`goairix --lang=zh stack init shop` 可用中文配置部署环境。
 
