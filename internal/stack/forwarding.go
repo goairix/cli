@@ -121,7 +121,7 @@ func checkExternalRoutes(ctx context.Context, root string, p Plan, r EtcdRuntime
 			return err
 		}
 		var found bool
-		targets, found, err = ReadRouteTargets(ctx, EndpointBinding{Root: root, BackendName: source.Backend, Purpose: gatewayConfigRead, Key: source.Key, Backend: backend, Auth: source.Auth, Runtime: r})
+		targets, found, err = ReadRouteTargets(ctx, EndpointBinding{Root: root, BackendName: source.Backend, Purpose: gatewayConfigRead, Key: source.Key, Backend: backend, Auth: source.Auth, Runtime: r}, g.discoveryType())
 		if err != nil {
 			return fmt.Errorf("external gateway configuration key %q: %w", source.Key, err)
 		}
@@ -138,7 +138,7 @@ func checkExternalRoutes(ctx context.Context, root string, p Plan, r EtcdRuntime
 		if err != nil {
 			return err
 		}
-		targets, err = wire.RouteTargets(b)
+		targets, err = (wire.Request{Discovery: g.discoveryType()}).RouteTargets(b)
 		if err != nil {
 			return fmt.Errorf("external gateway configuration %q: %w", source.File, err)
 		}

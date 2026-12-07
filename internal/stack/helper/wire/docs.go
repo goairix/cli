@@ -165,11 +165,15 @@ func (r Request) CheckConfig(data []byte) error {
 }
 
 func (r Request) gatewayRoutes(doc map[string]any) (map[string]RouteTarget, error) {
-	server, _ := doc["server"].(map[string]any)
+	if server, present := doc["server"]; present || r.ConfigKind == "gateway" {
+		if _, ok := server.(map[string]any); !ok {
+			return nil, errors.New("expected server mapping")
+		}
+	}
 	discovery, _ := doc["discovery"].(map[string]any)
 	routes, err := routeTargets(doc["routes"])
-	if server == nil || discovery == nil || err != nil {
-		return nil, errors.New("expected server, discovery and valid routes")
+	if discovery == nil || err != nil {
+		return nil, errors.New("expected discovery and valid routes")
 	}
 	mode, _ := discovery["type"].(string)
 	if mode != r.Discovery && r.Discovery != "" {
@@ -293,12 +297,12 @@ type RouteTarget struct {
 }
 
 // RouteTargets never returns the full gateway document, which may contain credentials.
-func RouteTargets(doc []byte) (map[string]RouteTarget, error) {
+func (r Request) RouteTargets(doc []byte) (map[string]RouteTarget, error) {
 	cfg, err := configMapping(doc)
 	if err != nil {
 		return nil, err
 	}
-	return (Request{}).gatewayRoutes(cfg)
+	return r.gatewayRoutes(cfg)
 }
 
 func routeTargets(raw any) (map[string]RouteTarget, error) {

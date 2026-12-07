@@ -32,10 +32,9 @@ func (s ServicePlan) remoteConfig(c *ConfigCenter) remoteConfig {
 func (p Plan) remoteGateway() remoteConfig {
 	g := p.Manifest.Gateway
 	b := g.ConfigFrom
-	req := wire.Request{Key: b.Key, ConfigKind: "gateway", Discovery: g.Discovery}
-	if g.Discovery == "registry" {
+	req := wire.Request{Key: b.Key, ConfigKind: "gateway", Discovery: g.discoveryType()}
+	if req.Discovery == "etcd" {
 		registry := p.Manifest.Registry.HTTP
-		req.Discovery = "etcd"
 		req.RegistryAuth = registry.ReadAuth != (Auth{}) || registry.Auth != (Auth{}) || p.Manifest.Backends[registry.Backend].Auth != (Auth{})
 	}
 	for _, s := range p.Services {

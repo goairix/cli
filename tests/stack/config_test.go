@@ -15,6 +15,32 @@ import (
 	"github.com/goairix/cli/internal/stack/helper/wire"
 )
 
+func TestExternalGatewayEtcdDiscovery(t *testing.T) {
+	requireEtcdE2E(t)
+	f := startEtcdFixture(t)
+	ctx := t.Context()
+	req := wire.Request{Operation: "routes", Key: "/gateway", Endpoints: []string{f.URL}, ClusterID: f.ClusterID}
+	const doc = "discovery: {type: etcd, etcd: {endpoints: [http://registry:2379], prefix: /http}}\nroutes: [{prefix: /orders, service: orders}]"
+	for _, tc := range []struct{ mode, config, field string }{
+		{"etcd", doc, ""},
+		{"static", "server: {}\n" + doc, "discovery.type"},
+		{"etcd", "routes: [{prefix: /orders, service: orders}]", "discovery"},
+	} {
+		if _, err := f.Client.Put(ctx, req.Key, tc.config); err != nil {
+			t.Fatal(err)
+		}
+		req.Discovery = tc.mode
+		res, err := wire.Execute(ctx, req)
+		if tc.field == "" {
+			if err != nil || res.Routes["/orders"].Service != "orders" {
+				t.Errorf("expected external route, got %v (%v)", res.Routes, err)
+			}
+		} else if err == nil || !strings.Contains(err.Error(), tc.field) {
+			t.Errorf("expected error for %s, got %v", tc.field, err)
+		}
+	}
+}
+
 func TestStackConfigTransactions(t *testing.T) {
 	requireEtcdE2E(t)
 	t.Run("ContainerNetwork", configFromContainerNetwork)
@@ -250,7 +276,7 @@ func configFromContainerNetwork(t *testing.T) {
 		t.Fatal(err)
 	}
 	routeBinding := stack.EndpointBinding{Root: root, BackendName: "alias", Purpose: "gateway routes", Key: "/config/routes", Backend: b, Runtime: rt}
-	if _, found, err := stack.ReadRouteTargets(ctx, routeBinding); err != nil || found {
+	if _, found, err := stack.ReadRouteTargets(ctx, routeBinding, "static"); err != nil || found {
 		t.Fatalf("missing external route: %v %v", found, err)
 	}
 	operatorDoc := "server: {route_prefix: /v1}\ndiscovery: {type: static, static: {services: []}}\nroutes: [{prefix: /api, service: order, strip_prefix: true}]"
@@ -258,9 +284,12 @@ func configFromContainerNetwork(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	routesFound, found, err := stack.ReadRouteTargets(ctx, routeBinding)
+	routesFound, found, err := stack.ReadRouteTargets(ctx, routeBinding, "static")
 	if err != nil || !found || routesFound["/api"].Service != "order" {
 		t.Fatalf("external routes: %v %v", found, err)
+	}
+	if _, _, err := stack.ReadRouteTargets(ctx, routeBinding, "etcd"); err == nil || !strings.Contains(err.Error(), "discovery.type") {
+		t.Fatalf("accepted incompatible discovery: %v", err)
 	}
 	if err := stack.VerifyStackEtcd(ctx, root, m, rt); err != nil {
 		t.Fatal(err)

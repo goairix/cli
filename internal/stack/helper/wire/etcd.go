@@ -188,7 +188,7 @@ func Execute(ctx context.Context, r Request) (Result, error) {
 		}
 	case "routes":
 		if result.Revision != 0 {
-			result.Routes, err = RouteTargets(current)
+			result.Routes, err = r.RouteTargets(current)
 		}
 	case "preview":
 		result.Diff = redactedDiff(current, r.Document)

@@ -29,8 +29,11 @@ const legacySeedHelper = "9ba165aa345947ffd3d5e74e765ef8b5e3ee1a76e89dd7dcdd2ff5
 // v0.6.3 projected routes without validating the complete external gateway document.
 const legacyRouteHelper = "3f1524a84b36eb6bd06406fd43f41714170a5f11f86baec5226189bc05c50081"
 
+// This helper validated gateway documents without checking the external discovery mode.
+const legacyDiscoveryHelper = "f2c28e3a9de772c7b8c35eaa0bc1284f2a6d7219975141625503c7042677eb8d"
+
 func compatibleHelper(locked string) bool {
-	return locked == "" || locked == legacySeedHelper || locked == legacyRouteHelper || locked == EtcdHelperDigest()
+	return locked == "" || locked == legacySeedHelper || locked == legacyRouteHelper || locked == legacyDiscoveryHelper || locked == EtcdHelperDigest()
 }
 
 // EtcdHelperDigest identifies the complete embedded build context for the stack lock.
@@ -328,9 +331,9 @@ func ReadRegistryInstances(ctx context.Context, b EndpointBinding, protocol stri
 
 type RouteTarget = wire.RouteTarget
 
-func ReadRouteTargets(ctx context.Context, b EndpointBinding) (map[string]RouteTarget, bool, error) {
+func ReadRouteTargets(ctx context.Context, b EndpointBinding, discovery string) (map[string]RouteTarget, bool, error) {
 	b.Prefix = false
 	b.CheckWrite = false
-	res, err := b.execute(ctx, wire.Request{Operation: "routes"})
+	res, err := b.execute(ctx, wire.Request{Operation: "routes", Discovery: discovery})
 	return res.Routes, res.Revision != 0, err
 }

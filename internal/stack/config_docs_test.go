@@ -21,7 +21,7 @@ func TestStackSeedBoundaries(t *testing.T) {
 			t.Fatalf("invalid seed %q", doc)
 		}
 	}
-	if !compatibleHelper(legacySeedHelper) || !compatibleHelper(legacyRouteHelper) || compatibleHelper("unknown") {
+	if !compatibleHelper(legacySeedHelper) || !compatibleHelper(legacyRouteHelper) || !compatibleHelper(legacyDiscoveryHelper) || compatibleHelper("unknown") {
 		t.Fatal("only a known helper lock may be upgraded")
 	}
 }
@@ -70,12 +70,13 @@ func TestStackExternalEtcdHelperBuild(t *testing.T) {
 
 func TestStackRouteTargets(t *testing.T) {
 	doc := []byte("server: {}\ndiscovery: {type: static, static: {services: []}}\nauth_schemes: {jwt: {secret: private}}\nroutes:\n  - {prefix: /api, service: orders, strip_prefix: true, metadata: {sensitive: private}}")
-	routes, err := wire.RouteTargets(doc)
+	req := wire.Request{Discovery: "static"}
+	routes, err := req.RouteTargets(doc)
 	if err != nil || len(routes) != 1 || routes["/api"].Service != "orders" || !routes["/api"].StripPrefix {
 		t.Fatalf("invalid projection: %v %v", routes, err)
 	}
 	for _, invalid := range []string{"", "routes: []", "routes: [secret-value]", "routes: []\n---\n{}", "routes: [{prefix: /api, service: orders}, {prefix: /api, service: other}]"} {
-		if _, err := wire.RouteTargets([]byte(invalid)); err == nil || strings.Contains(err.Error(), "secret-value") {
+		if _, err := req.RouteTargets([]byte(invalid)); err == nil || strings.Contains(err.Error(), "secret-value") {
 			t.Fatal("unredacted or missing route validation error")
 		}
 	}
@@ -127,6 +128,7 @@ func TestManagedGatewayChecksOnlyStackBindings(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct{ old, new, field string }{
+		{"server: {route_prefix: /v1}\n", "", "server"},
 		{"/orders", "/other", "/orders"},
 		{"service: orders", "service: other", "/orders"},
 		{"strip_prefix: true", "strip_prefix: false", "/orders"},

@@ -11,6 +11,34 @@ import (
 	"github.com/goairix/cli/internal/locale"
 )
 
+func TestExternalGatewayDiscovery(t *testing.T) {
+	const static = "discovery: {type: static, static: {services: {orders: [{host: upstream, port: 8000}]}}}\n"
+	const registry = "discovery: {type: etcd, etcd: {endpoints: [http://etcd:2379], prefix: /http}}\n"
+	const routes = "routes: [{prefix: /orders, service: orders}]\n"
+	for _, tc := range []struct{ name, discovery, config, field string }{
+		{"join with default server", "registry", registry, ""},
+		{"static with default server", "static", static, ""},
+		{"join with static gateway", "registry", "server: {}\n" + static, "discovery.type"},
+		{"static with registry gateway", "static", "server: {}\n" + registry, "discovery.type"},
+		{"invalid server", "registry", "server: invalid\n" + registry, "server"},
+		{"null server", "registry", "server: null\n" + registry, "server"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			g := &Gateway{Mode: "external", Discovery: tc.discovery, ConfigFrom: ConfigFrom{Type: "file", File: "gateway.yaml"}}
+			if tc.discovery == "registry" {
+				g.Pools = map[string]string{"orders": "join"}
+			}
+			p := Plan{Manifest: Manifest{Gateway: g}, Services: []ServicePlan{{Name: "orders", Binding: Service{HTTP: &HTTPBinding{Route: &Route{Prefix: "/orders"}}}}}}
+			writeTestFile(t, filepath.Join(root, "gateway.yaml"), tc.config+routes)
+			err := checkExternalRoutes(t.Context(), root, p, EtcdRuntime{})
+			if tc.field == "" && err != nil || tc.field != "" && (err == nil || !strings.Contains(err.Error(), tc.field)) {
+				t.Fatalf("expected error field %q, got %v", tc.field, err)
+			}
+		})
+	}
+}
+
 func TestExternalGatewayEvidence(t *testing.T) {
 	root := t.TempDir()
 	gateway := &Gateway{Mode: "external", Discovery: "registry", Pools: map[string]string{"upstream": "join"}, ConfigFrom: ConfigFrom{Type: "file"}}
