@@ -35,12 +35,22 @@ func (g *Gateway) source() Service {
 	return s
 }
 
-func resolveGateway(root string, g *Gateway) (*ServicePlan, error) {
+func resolveGateway(root string, g *Gateway, services []ServicePlan) (*ServicePlan, error) {
 	s := g.source()
 	name := servicePath(root, s.Path)
 	path, err := canonicalPath(name)
 	if err != nil {
 		return nil, err
+	}
+	// Old stacks could assign gateway/ to a business service while the gateway was built remotely.
+	for _, service := range services {
+		if overlaps(path, service.Path) {
+			return nil, locale.Errorf(
+				"source directory %s overlaps service %s; set gateway.path to a separate directory",
+				"源码目录 %s 与服务 %s 重叠，请将 gateway.path 指向独立目录",
+				s.Path, service.Alias,
+			)
+		}
 	}
 	stackRoot, err := canonicalPath(root)
 	if err != nil {

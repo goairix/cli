@@ -57,19 +57,10 @@ func buildPlan(root string, m Manifest, resolve func(string, string, Service, Ma
 	if err := checkPlanPorts(m); err != nil {
 		return plan, err
 	}
-	if g := m.Gateway; g != nil && g.Mode == "managed" {
-		plan.gateway, err = resolveGateway(root, g)
-		if err != nil {
-			return plan, fmt.Errorf("gateway: %w", err)
-		}
-	}
 	for _, alias := range keys(m.Services) {
 		svc, err := resolve(root, alias, m.Services[alias], m)
 		if err != nil {
 			return plan, locale.Errorf("services.%s: %w", "services.%s：%w", alias, err)
-		}
-		if plan.gateway != nil && overlaps(plan.gateway.Path, svc.Path) {
-			return plan, fmt.Errorf("gateway path overlaps service %s", alias)
 		}
 		for _, existing := range plan.Services {
 			if overlaps(existing.Path, svc.Path) || existing.Module != "" && existing.Module == svc.Module || existing.Name != "" && existing.Name == svc.Name {
@@ -80,6 +71,12 @@ func buildPlan(root string, m Manifest, resolve func(string, string, Service, Ma
 			}
 		}
 		plan.Services = append(plan.Services, svc)
+	}
+	if g := m.Gateway; g != nil && g.Mode == "managed" {
+		plan.gateway, err = resolveGateway(root, g, plan.Services)
+		if err != nil {
+			return plan, fmt.Errorf("gateway: %w", err)
+		}
 	}
 	if plan.gateway != nil && !plan.gateway.PendingClone {
 		if _, _, err := gatewayBootstrap(root, plan); err != nil {

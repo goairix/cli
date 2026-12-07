@@ -84,7 +84,7 @@ func (r *runtimeState) reloadDev(ctx context.Context, alias string, lang locale.
 	doc.previous = nil
 	p := Plan{Manifest: m}
 	if gateway {
-		p.gateway, err = resolveGateway(r.root, m.Gateway)
+		p.gateway, err = resolveGateway(r.root, m.Gateway, nil)
 		if err != nil {
 			return err
 		}

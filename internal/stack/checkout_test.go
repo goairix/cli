@@ -241,3 +241,25 @@ func TestGatewayWithMissingBusinessCheckout(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestOldStackGatewayPathCollision(t *testing.T) {
+	root := t.TempDir()
+	m := Manifest{SchemaVersion: 1, Name: "shop",
+		Gateway:  &Gateway{Mode: "managed", Listen: "127.0.0.1:8080", RoutesFrom: RoutesFrom{Type: "file"}, Discovery: "static"},
+		Services: map[string]Service{"catalog": {Path: "gateway", Repo: "https://example.org/catalog.git", Branch: "main"}},
+	}
+	check := func() {
+		t.Helper()
+		_, err := PreviewPlan(root, m)
+		if err == nil || !strings.Contains(err.Error(), "gateway.path") || !strings.Contains(err.Error(), "catalog") {
+			t.Fatalf("expected migration instructions for catalog, got %v", err)
+		}
+	}
+	check()
+	serviceFixture(t, filepath.Join(root, "gateway"), "catalog", "example.com/catalog")
+	check()
+	m.Gateway.Path = "edge"
+	if _, err := PreviewPlan(root, m); err != nil {
+		t.Fatal(err)
+	}
+}
