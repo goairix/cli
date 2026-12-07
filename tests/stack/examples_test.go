@@ -1,6 +1,7 @@
 package stack_test
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/json"
@@ -158,17 +159,38 @@ func TestStackExamples(t *testing.T) {
 		t.Fatal(plan)
 	}
 	cli("up")
-	// A missing external key must fall back to the selected local limit without seeding etcd.
-	if resp, err := etcd.Admin.Get(t.Context(), "/config/order"); err != nil || resp.Count != 0 {
-		t.Fatalf("missing key after up: %v %v", resp, err)
+	renderOrder := func(name string) (string, []byte) {
+		t.Helper()
+		file := filepath.Join(local, name+".yaml")
+		cli("config", "render", "order", "--out", file)
+		data, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return file, data
+	}
+	config, rendered := renderOrder("initial")
+	resp, err := etcd.Admin.Get(t.Context(), "/config/order")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(resp.Kvs) != 1 || !bytes.Equal(resp.Kvs[0].Value, rendered) {
+		t.Fatal("external key was not initialized with the complete rendered order configuration")
 	}
 	awaitHello(t, addr, "1234", 0)
 	awaitHello(t, addr, "Go", 200)
-	config := filepath.Join(local, "order.yaml")
-	if err := os.WriteFile(config, []byte("hello:\n  max_name_runes: 64\n"), 0600); err != nil {
-		t.Fatal(err)
+	publishOrder := func(file string, data []byte) {
+		t.Helper()
+		updated := bytes.Replace(data, []byte("max_name_runes: 3\n"), []byte("max_name_runes: 64\n"), 1)
+		if bytes.Equal(updated, data) {
+			t.Fatal("rendered order configuration is missing the selected business limit")
+		}
+		if err := os.WriteFile(file, updated, 0600); err != nil {
+			t.Fatal(err)
+		}
+		cli("config", "publish", "order", "--file", file)
 	}
-	t.Log(cli("config", "publish", "order", "--file", config))
+	publishOrder(config, rendered)
 	result := awaitHello(t, addr, "Goairix", 200)
 	t.Logf("order=%s user=%s etcd=%s rabbitmq=%s cluster=%s served_by=%s trace=%s", publicOrder, publicUser, fixtureImage, rabbitImage, etcd.ClusterID, result.Data.ServedBy, result.Trace)
 	awaitExample(t, "correlated user RPC and AMQP event", func() (bool, error) {
@@ -219,11 +241,13 @@ func TestStackExamples(t *testing.T) {
 		u.GRPC = &stack.GRPCBinding{Register: false}
 		m.Services["user"] = u
 	})
+	publishOrder(renderOrder("fixed"))
 	cli("up")
 	awaitHello(t, addr, "Fixed", 200)
 	registry("/examples/http/example-order/", true)
 	registry("/examples/grpc/example-user.HelloService/", false)
 	f.edit(func(m *stack.Manifest) { m.Gateway.Discovery = "static" })
+	publishOrder(renderOrder("static"))
 	cli("up")
 	awaitHello(t, addr, "Static", 200)
 	registry("/examples/http/example-order/", false)
