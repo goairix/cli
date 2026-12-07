@@ -13,6 +13,7 @@ type Plan struct {
 	Services        []ServicePlan
 	composeServices []string
 	lockPresent     bool
+	gateway         *ServicePlan
 }
 
 type ServicePlan struct {
@@ -56,10 +57,19 @@ func buildPlan(root string, m Manifest, resolve func(string, string, Service, Ma
 	if err := checkPlanPorts(m); err != nil {
 		return plan, err
 	}
+	if g := m.Gateway; g != nil && g.Mode == "managed" {
+		plan.gateway, err = resolveGateway(root, g)
+		if err != nil {
+			return plan, fmt.Errorf("gateway: %w", err)
+		}
+	}
 	for _, alias := range keys(m.Services) {
 		svc, err := resolve(root, alias, m.Services[alias], m)
 		if err != nil {
 			return plan, locale.Errorf("services.%s: %w", "services.%s：%w", alias, err)
+		}
+		if plan.gateway != nil && overlaps(plan.gateway.Path, svc.Path) {
+			return plan, fmt.Errorf("gateway path overlaps service %s", alias)
 		}
 		for _, existing := range plan.Services {
 			if overlaps(existing.Path, svc.Path) || existing.Module != "" && existing.Module == svc.Module || existing.Name != "" && existing.Name == svc.Name {
@@ -70,6 +80,11 @@ func buildPlan(root string, m Manifest, resolve func(string, string, Service, Ma
 			}
 		}
 		plan.Services = append(plan.Services, svc)
+	}
+	if plan.gateway != nil && !plan.gateway.PendingClone {
+		if _, _, err := gatewayBootstrap(root, plan); err != nil {
+			return plan, fmt.Errorf("gateway: %w", err)
+		}
 	}
 	return plan, nil
 }
@@ -102,6 +117,13 @@ func (p Plan) Description(lang locale.Language) string {
 	}
 	if g := p.Manifest.Gateway; g != nil {
 		fmt.Fprintf(&out, lang.Text("Gateway: %s, routes=%s, discovery=%s\n", "网关：%s，路由来源=%s，服务发现=%s\n"), g.Mode, g.RoutesFrom.Type, g.Discovery)
+		if p.gateway != nil {
+			if p.gateway.PendingClone {
+				fmt.Fprintf(&out, lang.Text("  clone %s (%s) into %s during up\n", "  启动时将 %s（%s）克隆到 %s\n"), p.gateway.Binding.Repo, p.gateway.Binding.Branch, p.gateway.Path)
+			} else {
+				fmt.Fprintf(&out, lang.Text("  build local source %s\n", "  从本地源码构建 %s\n"), p.gateway.Path)
+			}
+		}
 		if g.Listen != "" {
 			fmt.Fprintf(&out, lang.Text("  listen %s\n", "  监听地址 %s\n"), g.Listen)
 		}

@@ -53,6 +53,11 @@ func Init(parent string, m Manifest) error {
 		if err := replaceFile(stage, ".gitignore", nil, []byte(".goairix/\nlocal/\n"), 0644); err != nil {
 			return err
 		}
+		if g := m.Gateway; g != nil && g.Mode == "managed" {
+			if err := ignoreNewService(stage, filepath.Clean(g.source().Path), true); err != nil {
+				return err
+			}
+		}
 		if err := stage.Chmod(".", 0755); err != nil {
 			return err
 		}

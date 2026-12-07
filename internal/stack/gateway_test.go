@@ -35,3 +35,35 @@ func TestGatewayKeepsVerifiedDiscoveryWhenLoadingRemoteRoutes(t *testing.T) {
 		}
 	}
 }
+
+func TestGatewayPolicyMerge(t *testing.T) {
+	const project = "server: {read_timeout: 12s}\ntelemetry: {enabled: true}\nauth_schemes: {team: {type: jwt}}\nroutes:\n- {name: protected, prefix: /catalog, strip_prefix: true, service: actual, middleware: {auth: {mode: required, scheme: team}}}\n- {name: custom, prefix: /custom, service: legacy}\ndiscovery: {static: {services: {legacy: [{host: legacy.internal, port: 89}]}}}\n"
+	p := Plan{Manifest: Manifest{Gateway: &Gateway{Mode: "managed", Repo: "custom", RoutesFrom: RoutesFrom{Type: "file"}, Discovery: "static"}}, gateway: &ServicePlan{Config: []byte(project)}, Services: []ServicePlan{{Alias: "catalog", Name: "actual", HTTPPort: 8010, Binding: Service{HTTP: &HTTPBinding{Route: &Route{Prefix: "/catalog", StripPrefix: true}}}}}}
+	b, _, err := gatewayBootstrap(t.TempDir(), p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, value := range []string{"required", "team", "legacy.internal", "12s", "enabled: true", "8010", "/custom"} {
+		if !strings.Contains(string(b), value) {
+			t.Fatalf("missing %q: %s", value, b)
+		}
+	}
+	if strings.Count(string(b), "prefix: /catalog") != 1 || strings.Contains(string(b), "mode: none") {
+		t.Fatal(string(b))
+	}
+	for _, bad := range []string{strings.Replace(project, "service: actual", "service: other", 1), strings.Replace(project, "strip_prefix: true", "strip_prefix: false", 1), strings.Replace(project, "name: custom", "name: catalog", 1)} {
+		p.gateway.Config = []byte(bad)
+		if _, _, err := gatewayBootstrap(t.TempDir(), p); err == nil {
+			t.Error("accepted route conflict")
+		}
+	}
+}
+
+func TestGatewayKeepsCaseInsensitiveRoutePolicy(t *testing.T) {
+	source := []byte("Routes:\n- Name: catalog\n  Prefix: /catalog\n  Service: actual\n  Middleware: {auth: {mode: required}}\n")
+	p := Plan{Manifest: Manifest{Gateway: &Gateway{Mode: "managed", Discovery: "static", RoutesFrom: RoutesFrom{Type: "file"}}}, gateway: &ServicePlan{Config: source}, Services: []ServicePlan{{Alias: "catalog", Name: "actual", Binding: Service{HTTP: &HTTPBinding{Route: &Route{Prefix: "/catalog"}}}}}}
+	data, _, err := gatewayBootstrap(t.TempDir(), p)
+	if err != nil || strings.Contains(string(data), "mode: none") || strings.Count(string(data), "/catalog") != 1 || !strings.Contains(string(data), "required") {
+		t.Fatalf("%s %v", data, err)
+	}
+}

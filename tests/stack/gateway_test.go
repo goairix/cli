@@ -336,3 +336,33 @@ func TestStackGatewayAdmission(t *testing.T) {
 		}
 	})
 }
+
+func TestManagedGatewayLegacyLock(t *testing.T) {
+	f := newRuntimeFixture(t)
+	upstream := cloneFixture(t, f.base, "gateway", "ef15d3bd4c6fa23b1ee951ee1c84e77fd680026d")
+	// A local mirror exercises the real official tag without requiring a second network clone.
+	t.Setenv("GIT_CONFIG_COUNT", "1")
+	t.Setenv("GIT_CONFIG_KEY_0", "url.file://"+upstream+".insteadOf")
+	t.Setenv("GIT_CONFIG_VALUE_0", "https://github.com/goairix/gateway.git")
+	f.edit(func(m *stack.Manifest) {
+		m.Gateway = &stack.Gateway{Mode: "managed", Listen: freeAddr(t), Discovery: "static", RoutesFrom: stack.RoutesFrom{Type: "file"}}
+	})
+	const rev = "ef15d3bd4c6fa23b1ee951ee1c84e77fd680026d"
+	f.run(f.cli, "stack", "up")
+	checkout := filepath.Join(f.root, "gateway")
+	if got := f.run("git", "-C", checkout, "rev-parse", "HEAD"); got != rev {
+		t.Fatal(got)
+	}
+	lock, err := os.ReadFile(filepath.Join(f.root, "goairix.stack.lock"))
+	if err != nil || !strings.Contains(string(lock), "gatewayCommit: "+rev) {
+		t.Fatalf("legacy lock: %s %v", lock, err)
+	}
+	f.run(f.cli, "stack", "down")
+	if err := os.Rename(checkout, filepath.Join(f.base, "first-checkout")); err != nil {
+		t.Fatal(err)
+	}
+	f.run(f.cli, "stack", "up")
+	if got := f.run("git", "-C", checkout, "rev-parse", "HEAD"); got != rev {
+		t.Fatal(got)
+	}
+}

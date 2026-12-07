@@ -81,6 +81,9 @@ func previewService(root, alias string, binding Service, m Manifest) (ServicePla
 	}
 	// An env file shared with an absent checkout can only be validated after cloning.
 	if env := binding.EnvFile; env != "" {
+		if g := m.Gateway; g != nil && g.Mode == "managed" {
+			m = m.withService("gateway", g.source())
+		}
 		for _, other := range m.Services {
 			checkout := servicePath(root, other.Path)
 			if other.Repo == "" || !containsPath(checkout, servicePath(root, env)) {
@@ -122,21 +125,24 @@ func prepareServiceSources(ctx context.Context, root string, m Manifest) (Plan, 
 	if err != nil {
 		return Plan{}, err
 	}
-	for _, binding := range m.Services {
-		if binding.Repo == "" {
-			continue
+	preview, err := PreviewPlan(root, m)
+	if err != nil {
+		return Plan{}, err
+	}
+	var missing []ServicePlan
+	if preview.gateway != nil && preview.gateway.PendingClone {
+		missing = append(missing, *preview.gateway)
+	}
+	for _, s := range preview.Services {
+		if s.PendingClone {
+			missing = append(missing, s)
 		}
-		if _, err := os.Lstat(servicePath(root, binding.Path)); !errors.Is(err, os.ErrNotExist) {
-			continue
-		}
-		preview, err := PreviewPlan(root, m)
-		if err != nil {
-			return Plan{}, err
-		}
-		if err := checkoutMissing(ctx, root, m, preview.Services); err != nil {
-			return Plan{}, err
-		}
-		break
+	}
+	if len(missing) == 0 {
+		return preview, nil
+	}
+	if err := checkoutMissing(ctx, root, m, missing); err != nil {
+		return Plan{}, err
 	}
 	return BuildPlan(root, m)
 }
@@ -157,9 +163,6 @@ func checkoutMissing(ctx context.Context, root string, m Manifest, services []Se
 	var pending []checkout
 	staged := map[string]string{}
 	for _, s := range services {
-		if !s.PendingClone {
-			continue
-		}
 		parentPath := filepath.Dir(filepath.Clean(s.Binding.Path))
 		if err := stack.MkdirAll(parentPath, 0755); err != nil {
 			return err
@@ -185,7 +188,12 @@ func checkoutMissing(ctx context.Context, root string, m Manifest, services []Se
 				err = errors.Join(err, scaffold.RemoveCandidate(parent, candidate, temp))
 			}
 		}()
-		if err := scaffold.CloneBranch(ctx, candidate, s.Binding.Repo, s.Binding.Branch); err != nil {
+		if s.Alias == "gateway" && m.Gateway != nil && m.Gateway.Mode == "managed" && m.Gateway.Repo == "" {
+			err = scaffold.CloneCommit(ctx, candidate, s.Binding.Repo, "stack-gateway", gatewayCommit)
+		} else {
+			err = scaffold.CloneBranch(ctx, candidate, s.Binding.Repo, s.Binding.Branch)
+		}
+		if err != nil {
 			return locale.Errorf("clone service %s (branch %s): %w", "克隆服务 %s（分支 %s）：%w", s.Alias, s.Binding.Branch, err)
 		}
 		staged[s.Path] = filepath.Join(parentPath, temp)
@@ -209,6 +217,13 @@ func checkoutMissing(ctx context.Context, root string, m Manifest, services []Se
 		return path, nil
 	}
 	view := m
+	if g := m.Gateway; g != nil && g.Mode == "managed" {
+		gateway := *g
+		if gateway.Path, err = rebase(g.source().Path); err != nil {
+			return err
+		}
+		view.Gateway = &gateway
+	}
 	view.Services = maps.Clone(m.Services)
 	for alias, s := range view.Services {
 		if s.Path, err = rebase(s.Path); err != nil {

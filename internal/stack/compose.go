@@ -120,7 +120,11 @@ func writeRecipe(dir string, s ServicePlan, lock imageLock, envRules []string) (
 	if err = saveFile(path+".dockerignore", ignores); err != nil {
 		return nil, err
 	}
-	return map[string]any{"context": s.Path, "dockerfile": path, "args": map[string]string{"BUILDER": lock.Builder}}, nil
+	args := map[string]string{"BUILDER": lock.Builder}
+	if strings.Contains(string(recipe), "$GO_IMAGE") || strings.Contains(string(recipe), "${GO_IMAGE}") {
+		args["GO_IMAGE"] = lock.Builder
+	}
+	return map[string]any{"context": s.Path, "dockerfile": path, "args": args}, nil
 }
 
 func dynamicPublisher(m Manifest, s ServicePlan) bool {
@@ -182,7 +186,7 @@ func (r *runtimeState) render(ctx context.Context, p Plan, l imageLock, clusters
 		}
 	}
 	if g := p.Manifest.Gateway; g != nil && g.Mode == "managed" {
-		if err := addGatewayCompose(r.root, p, doc.Services, r.Network, l.Builder); err != nil {
+		if err := r.renderGateway(p, doc.Services, l); err != nil {
 			return nil, err
 		}
 	}

@@ -140,3 +140,27 @@ func TestChineseCommandHelpAndErrors(t *testing.T) {
 		})
 	}
 }
+
+func TestInitSelectsManagedGatewaySource(t *testing.T) {
+	for _, tc := range []struct{ name, inputs, path, repo, branch string }{
+		{"official", "\n\n", "./gateway", "", ""},
+		{"project", "edge\ngit@github.com:team/edge.git\ndev\n", "edge", "git@github.com:team/edge.git", "dev"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			var out bytes.Buffer
+			in := "managed\n" + tc.inputs + "\n\n\nno\nno\n"
+			if err := Run(t.Context(), root, []string{"--lang=zh", "stack", "init", "shop"}, strings.NewReader(in), &out, true); err != nil {
+				t.Fatal(err)
+			}
+			m, err := stack.Load(filepath.Join(root, "shop"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			g := m.Gateway
+			if g == nil || g.Path != tc.path || g.Repo != tc.repo || g.Branch != tc.branch || !strings.Contains(out.String(), "网关 Git 仓库") {
+				t.Fatal(g, out.String())
+			}
+		})
+	}
+}

@@ -172,3 +172,72 @@ func TestRejectInvalidCheckoutBeforePublication(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestManagedGatewayCheckout(t *testing.T) {
+	root, upstream := t.TempDir(), t.TempDir()
+	writeTestFile(t, filepath.Join(root, ManifestFile), "schemaVersion: 1\nname: shop\ngateway:\n  mode: managed\n  listen: 127.0.0.1:8080\n  discovery: static\n  routesFrom: {type: file}\n  path: edge\n  repo: "+upstream+"\n  branch: customize\n")
+	fixtureGit(t, upstream, "init", "-q", "-b", "customize")
+	writeTestFile(t, filepath.Join(upstream, "go.mod"), "module example.org/edge\n\ngo 1.26\n")
+	writeTestFile(t, filepath.Join(upstream, "deploy/docker/gateway.Dockerfile"), "ARG GO_IMAGE\nFROM ${GO_IMAGE}\n")
+	fixtureGit(t, upstream, "add", ".")
+	fixtureGit(t, upstream, "-c", "user.name=Test", "-c", "user.email=test@local", "commit", "-qm", "incomplete gateway")
+	m, err := Load(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := PreviewPlan(root, m)
+	if err != nil || !strings.Contains(p.String(), "customize") {
+		t.Fatalf("preview: %s %v", p.String(), err)
+	}
+	edge := filepath.Join(root, "edge")
+	if _, err := prepareServiceSources(t.Context(), root, m); err == nil {
+		t.Fatal("published gateway without configuration")
+	}
+	if _, err := os.Lstat(edge); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal(err)
+	}
+	writeTestFile(t, filepath.Join(upstream, "gateway.yaml"), "server: {shutdown_timeout: 20s}\n")
+	fixtureGit(t, upstream, "add", ".")
+	fixtureGit(t, upstream, "-c", "user.name=Test", "-c", "user.email=test@local", "commit", "-qm", "add gateway config")
+	if _, err = prepareServiceSources(t.Context(), root, m); err != nil {
+		t.Fatal(err)
+	}
+	if got := fixtureGit(t, edge, "branch", "--show-current"); got != "customize" {
+		t.Fatal(got)
+	}
+	if b, err := os.ReadFile(filepath.Join(root, ".gitignore")); err != nil || !strings.Contains(string(b), "/edge/") {
+		t.Fatal(string(b), err)
+	}
+	fixtureGit(t, edge, "switch", "-qc", "local")
+	writeTestFile(t, filepath.Join(edge, "gateway.yaml"), "server: {shutdown_timeout: 47s}\n")
+	if err := os.Rename(upstream, upstream+".offline"); err != nil {
+		t.Fatal(err)
+	}
+	p, err = prepareServiceSources(t.Context(), root, m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, _, err := gatewayBootstrap(root, p)
+	if err != nil || !strings.Contains(string(cfg), "47s") || fixtureGit(t, edge, "branch", "--show-current") != "local" {
+		t.Fatalf("local source: %s, %v", cfg, err)
+	}
+}
+
+func TestGatewayWithMissingBusinessCheckout(t *testing.T) {
+	root := t.TempDir()
+	remote := t.TempDir()
+	serviceFixture(t, remote, "shop-service", "example.com/shop")
+	fixtureGit(t, remote, "init", "-q", "-b", "dev")
+	fixtureGit(t, remote, "add", ".")
+	fixtureGit(t, remote, "-c", "user.name=Test", "-c", "user.email=test@local", "commit", "-qm", "service")
+	writeTestFile(t, filepath.Join(root, "edge", "go.mod"), "module example.com/edge\n")
+	writeTestFile(t, filepath.Join(root, "edge", "deploy/docker/gateway.Dockerfile"), "FROM scratch\n")
+	writeTestFile(t, filepath.Join(root, "edge", "gateway.yaml"), "routes:\n- {name: shop, service: shop-service, prefix: /shop}\n")
+	m := Manifest{SchemaVersion: 1, Name: "team", Gateway: &Gateway{Mode: "managed", Listen: "127.0.0.1:8080", Path: "edge", Discovery: "static", RoutesFrom: RoutesFrom{Type: "file"}}, Services: map[string]Service{"shop": {Path: "shop", Repo: remote, Branch: "dev", HTTP: &HTTPBinding{Route: &Route{Prefix: "/shop"}}}}}
+	if _, err := PreviewPlan(root, m); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := prepareServiceSources(t.Context(), root, m); err != nil {
+		t.Fatal(err)
+	}
+}

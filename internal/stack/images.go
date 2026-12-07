@@ -153,12 +153,14 @@ func lockImages(ctx context.Context, root string, m Manifest) (imageLock, error)
 		}
 	}
 	if m.Gateway != nil && m.Gateway.Mode == "managed" {
-		if l.Gateway == "" {
+		g := m.Gateway
+		// The legacy lock identifies the default checkout; custom branches follow the service clone policy.
+		if g.Repo == "" {
 			l.Gateway = gatewayCommit
+		} else {
+			l.Gateway = ""
 		}
-		if l.Gateway != gatewayCommit {
-			return l, fmt.Errorf("unsupported locked gateway commit %s", l.Gateway)
-		}
+		m = m.withService("gateway", g.source())
 	}
 	for _, alias := range keys(m.Services) {
 		s := m.Services[alias]
@@ -257,7 +259,7 @@ func pinRecipe(src []byte, resolve func(string) (string, error)) ([]byte, error)
 			return nil, errors.New("invalid FROM instruction")
 		}
 		ref := parts[n]
-		if !stages[strings.ToLower(ref)] && ref != "$BUILDER" && ref != "${BUILDER}" {
+		if !stages[strings.ToLower(ref)] && ref != "$BUILDER" && ref != "${BUILDER}" && ref != "$GO_IMAGE" && ref != "${GO_IMAGE}" {
 			if strings.ContainsAny(ref, "$\\") {
 				return nil, fmt.Errorf("use a concrete FROM image or ${BUILDER} for %s", ref)
 			}

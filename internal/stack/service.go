@@ -66,6 +66,15 @@ func checkRegistration(root, target, alias, module string, m Manifest) (Service,
 		return Service{}, false, err
 	}
 	entry := Service{Path: relative}
+	if g := m.Gateway; g != nil && g.Mode == "managed" {
+		path, err := canonicalPath(servicePath(root, g.source().Path))
+		if err != nil {
+			return entry, false, err
+		}
+		if alias == "gateway" || overlaps(path, target) {
+			return entry, false, fmt.Errorf("service %s conflicts with managed gateway %s", alias, path)
+		}
+	}
 	same := false
 	var aliases []string
 	for name := range m.Services {

@@ -78,6 +78,9 @@ type Network struct {
 }
 
 type Gateway struct {
+	Path       string            `yaml:"path,omitempty"`
+	Repo       string            `yaml:"repo,omitempty"`
+	Branch     string            `yaml:"branch,omitempty"`
 	Mode       string            `yaml:"mode"`
 	Listen     string            `yaml:"listen,omitempty"`
 	BaseURL    string            `yaml:"baseURL,omitempty"`
@@ -253,10 +256,16 @@ func (m Manifest) Validate() error {
 	if g := m.Gateway; g != nil {
 		switch g.Mode {
 		case "external":
+			if g.Path != "" || g.Repo != "" || g.Branch != "" {
+				return locale.Errorf("external gateway cannot bind source code", "外部网关不能绑定源码")
+			}
 			if !checkWebURL(g.BaseURL) || g.Listen != "" {
 				return locale.Errorf("external gateway needs baseURL and cannot own a listener", "外部网关需要 baseURL，请移除监听地址配置")
 			}
 		case "managed":
+			if err := (Service{Repo: g.Repo, Branch: g.Branch}).ValidateSource(); err != nil {
+				return fmt.Errorf("gateway: %w", err)
+			}
 			if !checkSocket(g.Listen) || g.BaseURL != "" {
 				return locale.Errorf("managed gateway needs a listen address", "托管网关需要有效的监听地址")
 			}

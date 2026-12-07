@@ -273,6 +273,11 @@ func (p *stackPrompts) initStack(m *stack.Manifest) error {
 		if mode == "external" {
 			g.BaseURL = p.ask(p.lang.Text("Gateway URL", "网关 URL"), "")
 		} else {
+			g.Path = p.ask(p.lang.Text("Gateway source directory", "网关源码目录"), "./gateway")
+			g.Repo = p.ask(p.lang.Text("Gateway Git repository (empty for official v0.3.0)", "网关 Git 仓库（留空使用官方 v0.3.0）"), "")
+			if g.Repo != "" {
+				g.Branch = p.ask(p.lang.Text("Gateway Git branch", "网关 Git 分支"), "main")
+			}
 			g.Listen = p.ask(p.lang.Text("Gateway listen", "网关监听地址"), "127.0.0.1:8080")
 		}
 		g.RoutesFrom.Type = p.ask(p.lang.Text("Route source (file/etcd)", "路由来源（file 或 etcd）"), "file")

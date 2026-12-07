@@ -2,6 +2,7 @@ package stack
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -17,11 +18,68 @@ import (
 // gatewayCommit is the peeled, immutable source of the published gateway v0.3.0.
 const gatewayCommit = "ef15d3bd4c6fa23b1ee951ee1c84e77fd680026d"
 
+const gatewayRepo = "https://github.com/goairix/gateway.git"
+
+// The official v0.3.0 file contains example credentials and routes that old stacks never enabled.
+const gatewayExampleDigest = "1214bbd2b15db3f2256143cb6f5378562b91bac21b481ab47c43ecc8ec94a6aa"
+
+func (g *Gateway) source() Service {
+	s := Service{Path: g.Path, Repo: g.Repo, Branch: g.Branch, Build: &Build{Dockerfile: "deploy/docker/gateway.Dockerfile"}}
+	if s.Path == "" {
+		s.Path = "gateway"
+	}
+	if s.Repo == "" {
+		s.Repo = gatewayRepo
+		s.Branch = "v0.3.0"
+	}
+	return s
+}
+
+func resolveGateway(root string, g *Gateway) (*ServicePlan, error) {
+	s := g.source()
+	name := servicePath(root, s.Path)
+	path, err := canonicalPath(name)
+	if err != nil {
+		return nil, err
+	}
+	stackRoot, err := canonicalPath(root)
+	if err != nil {
+		return nil, err
+	}
+	p := &ServicePlan{Alias: "gateway", Path: path, Binding: s}
+	if _, err := os.Lstat(name); errors.Is(err, os.ErrNotExist) {
+		p.PendingClone = true
+		_, err = cloneDestination(stackRoot, s.Path)
+		return p, err
+	} else if err != nil {
+		return nil, err
+	}
+	if _, err := serviceRelativePath(stackRoot, path); err != nil {
+		return nil, err
+	}
+	if err := checkAttachmentAncestors(path, stackRoot); err != nil {
+		return nil, err
+	}
+	if err := checkPlanBuild(*p); err != nil {
+		return nil, err
+	}
+	dir, err := os.OpenRoot(path)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = dir.Close() }()
+	p.Config, err = regularFile(dir, "gateway.yaml")
+	if err != nil {
+		return nil, err
+	}
+	return p, nil
+}
+
 func gatewayRoutes(p Plan) ([]byte, error) {
 	routes := []map[string]any{}
 	for _, s := range p.Services {
 		h := s.Binding.HTTP
-		if h == nil || h.Route == nil {
+		if s.PendingClone || h == nil || h.Route == nil {
 			continue
 		}
 		routes = append(routes, map[string]any{"name": s.Alias, "prefix": h.Route.Prefix, "strip_prefix": h.Route.StripPrefix, "service": s.Name, "middleware": map[string]any{"auth": map[string]string{"mode": "none"}}})
@@ -36,7 +94,7 @@ func gatewayBootstrap(root string, p Plan) ([]byte, ServicePlan, error) {
 	mount.Environment["GATEWAY_SERVER_LISTEN"] = ":8080"
 	mount.Environment["CONFIG_CENTER_TYPE"] = "static"
 	mount.Environment["GATEWAY_DISCOVERY_TYPE"] = "static"
-	cfg := map[string]any{"server": map[string]string{"listen": ":8080"}}
+	cfg := map[string]any{"server": map[string]any{"listen": ":8080"}}
 	routes, e := gatewayRoutes(p)
 	if e != nil {
 		return nil, mount, e
@@ -73,7 +131,7 @@ func gatewayBootstrap(root string, p Plan) ([]byte, ServicePlan, error) {
 	} else {
 		services := map[string]any{}
 		for _, s := range p.Services {
-			if s.Binding.HTTP == nil || s.Binding.HTTP.Route == nil {
+			if s.PendingClone || s.Binding.HTTP == nil || s.Binding.HTTP.Route == nil {
 				continue
 			}
 			host, port := s.Alias, s.HTTPPort
@@ -92,11 +150,29 @@ func gatewayBootstrap(root string, p Plan) ([]byte, ServicePlan, error) {
 		}
 		cfg["discovery"] = map[string]any{"type": "static", "static": map[string]any{"services": services}}
 	}
+	if p.gateway != nil {
+		cfg, e = mergeGatewayConfig(p.gateway.Config, cfg, g)
+		if e != nil {
+			return nil, mount, e
+		}
+	}
+	// The gateway's Viper decoder drops an empty mapping; an empty sequence decodes to a real, empty static service map.
+	if g.Mode == "managed" && g.Discovery == "static" {
+		if upstreams, ok := at(cfg, "discovery.static.services").(map[string]any); ok && len(upstreams) == 0 {
+			if err := put(cfg, "discovery.static.services", []any{}); err != nil {
+				return nil, mount, err
+			}
+		}
+	}
 	out, err := yaml.Marshal(cfg)
 	return out, mount, err
 }
 
-func addGatewayCompose(root string, p Plan, services map[string]map[string]any, network, builder string) error {
+func (r *runtimeState) renderGateway(p Plan, services map[string]map[string]any, lock imageLock) error {
+	if p.gateway == nil || p.gateway.PendingClone {
+		return errors.New("gateway checkout is missing; run stack up")
+	}
+	root := r.root
 	data, env, err := gatewayBootstrap(root, p)
 	if err != nil {
 		return err
@@ -112,7 +188,22 @@ func addGatewayCompose(root string, p Plan, services map[string]map[string]any, 
 	if err != nil {
 		return err
 	}
-	services["gateway"] = map[string]any{"image": "goairix-local/gateway:" + gatewayCommit[:12] + "-" + digest([]byte(builder))[:12], "build": map[string]any{"context": "https://github.com/goairix/gateway.git#" + gatewayCommit, "dockerfile": "deploy/docker/gateway.Dockerfile", "args": map[string]string{"GO_IMAGE": builder}}, "ports": []any{map[string]any{"host_ip": host, "published": port, "target": 8080}}, "volumes": append(env.Volumes, file+":/etc/gateway/gateway.yaml:ro"), "environment": env.Environment}
+	rules, err := buildEnvRules(root, p.gateway.Path, p.Manifest.Services)
+	if err != nil {
+		return err
+	}
+	build, err := writeRecipe(r.dir, *p.gateway, lock, rules)
+	if err != nil {
+		return err
+	}
+	build["labels"] = map[string]string{ownerLabel: r.Owner}
+	services["gateway"] = map[string]any{
+		"image":       "goairix-local/" + r.Owner[:20] + "-gateway",
+		"build":       build,
+		"ports":       []any{map[string]any{"host_ip": host, "published": port, "target": 8080}},
+		"volumes":     append(env.Volumes, file+":/etc/gateway/gateway.yaml:ro"),
+		"environment": env.Environment,
+	}
 	return nil
 }
 
