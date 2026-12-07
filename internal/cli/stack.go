@@ -6,9 +6,12 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"golang.org/x/term"
 
 	"github.com/goairix/cli/internal/locale"
 	"github.com/goairix/cli/internal/stack"
@@ -156,12 +159,12 @@ func stackCommand(ctx context.Context, lang locale.Language, root string, args [
 		if len(args) != 1 {
 			return errors.New(commandUsage(lang, "stack status"))
 		}
-		status, err := stack.Status(ctx, root, lang)
-		if err != nil {
-			return err
+		if display, ok := out.(*os.File); ok && term.IsTerminal(int(display.Fd())) {
+			if _, err := fmt.Fprintln(out, lang.Text("Checking Docker and stack status…", "正在查询 Docker 和 stack 状态…")); err != nil {
+				return err
+			}
 		}
-		_, err = fmt.Fprint(out, status)
-		return err
+		return stack.Status(ctx, root, lang, out)
 	case "config":
 		if len(args) < 3 || (args[1] != "publish" && args[1] != "render") {
 			return errors.New(commandUsage(lang, "stack config"))

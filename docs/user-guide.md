@@ -307,6 +307,8 @@ goairix stack config publish catalog --file local/catalog.yaml
 
 在 stack 根目录运行 `stack plan`，查看清单指定的文件或 etcd key，以及网关发现上游的方式。`stack status` 可核对当前容器启动时实际指定的来源。注册发现使用 etcd 的网关也可以从文件读取配置；看到注册记录不能据此确定网关配置已发布或应用已热加载。
 
+在终端运行 `goairix stack status` 后，会先显示查询提示，再按固定顺序逐段输出项目、容器、监听端口和注册情况。独立的探测最多同时执行四项。外部 etcd 或网关响应较慢时，可以先查看已经输出的结果，按 Ctrl+C 可取消剩余检查。输出重定向到文件或管道时只包含状态报告。
+
 目标可填写业务服务别名，托管网关使用 `gateway`。运行 `render` 可按当前源码和 stack 清单重新装配完整 YAML。先检出相关项目，指定一个父目录已存在的新文件。输出权限为 `0600`，适合放在已被 Git 忽略的 `local/` 目录。
 
 ```sh

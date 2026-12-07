@@ -70,7 +70,9 @@ esac
 		{locale.English, []string{"etcd key", "/live/edge", "adoption unverified", "upstream discovery: static", "mounted file", "/host/shop.yaml", "/run/goairix/config.yaml", "configuration source: unavailable"}},
 		{locale.Chinese, []string{"etcd 键", "/live/edge", "生效情况尚未验证", "上游发现：static", "挂载文件", "/host/shop.yaml", "/run/goairix/config.yaml", "配置来源：无法确认"}},
 	} {
-		got, err := Status(t.Context(), root, tc.lang)
+		var buf strings.Builder
+		err := Status(t.Context(), root, tc.lang, &buf)
+		got := buf.String()
 		if err != nil {
 			t.Fatal(err)
 		}

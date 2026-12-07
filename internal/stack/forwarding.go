@@ -76,31 +76,34 @@ func gatewayProbe(ctx context.Context, base string, p RouteProbe, lang locale.La
 	return fmt.Sprintf(lang.Text("verified (HTTP %d, expected upstream response)", "已验证（HTTP %d，收到预期的上游响应）"), resp.StatusCode)
 }
 
-func reportGatewayProbes(ctx context.Context, m Manifest, lang locale.Language) string {
+func (report *statusReport) gatewayChecks(m Manifest, lang locale.Language) {
 	if m.Gateway == nil {
-		return lang.Text("gateway forwarding: disabled\n", "网关转发：已关闭\n")
+		report.pending.WriteString(lang.Text("gateway forwarding: disabled\n", "网关转发：已关闭\n"))
+		return
 	}
 	g := m.Gateway
 	base := g.BaseURL
 	if g.Mode == "managed" {
 		base = "http://" + g.Listen
 	}
-	var out strings.Builder
+	hasRoutes := false
 	for _, alias := range keys(m.Services) {
 		h := m.Services[alias].HTTP
 		if h == nil || h.Route == nil {
 			continue
 		}
-		result := lang.Text("unverified (no read-only probe configured)", "尚未验证（未配置只读探测）")
-		if h.Probe != nil && validRouteProbe(h.Route, h.Probe) {
-			result = gatewayProbe(ctx, base, *h.Probe, lang)
-		}
-		fmt.Fprintf(&out, lang.Text("%s gateway forwarding %s: %s\n", "%s 网关转发 %s：%s\n"), g.Mode, alias, result)
+		hasRoutes = true
+		report.probe(func(ctx context.Context) (string, error) {
+			result := lang.Text("unverified (no read-only probe configured)", "尚未验证（未配置只读探测）")
+			if h.Probe != nil && validRouteProbe(h.Route, h.Probe) {
+				result = gatewayProbe(ctx, base, *h.Probe, lang)
+			}
+			return fmt.Sprintf(lang.Text("%s gateway forwarding %s: %s\n", "%s 网关转发 %s：%s\n"), g.Mode, alias, result), nil
+		})
 	}
-	if out.Len() == 0 {
-		return g.Mode + lang.Text(" gateway forwarding: no service routes\n", " 网关转发：未配置服务路由\n")
+	if !hasRoutes {
+		report.pending.WriteString(g.Mode + lang.Text(" gateway forwarding: no service routes\n", " 网关转发：未配置服务路由\n"))
 	}
-	return out.String()
 }
 
 func checkExternalRoutes(ctx context.Context, root string, p Plan, r EtcdRuntime) error {

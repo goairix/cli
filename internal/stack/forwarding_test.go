@@ -49,14 +49,24 @@ func TestExternalGatewayEvidence(t *testing.T) {
 	defer server.Close()
 	gateway.BaseURL = server.URL
 	h.Probe = &RouteProbe{Path: "/api/check", Contains: "instance=upstream"}
-	if got := reportGatewayProbes(t.Context(), p.Manifest, locale.English); !strings.Contains(got, "verified (HTTP 200, expected upstream response)") {
+	renderProbes := func(lang locale.Language) string {
+		t.Helper()
+		var report statusReport
+		var out strings.Builder
+		report.gatewayChecks(p.Manifest, lang)
+		if err := report.write(t.Context(), &out); err != nil {
+			t.Fatal(err)
+		}
+		return out.String()
+	}
+	if got := renderProbes(locale.English); !strings.Contains(got, "verified (HTTP 200, expected upstream response)") {
 		t.Fatal(got)
 	}
-	if got := reportGatewayProbes(t.Context(), p.Manifest, locale.Chinese); !strings.Contains(got, "已验证（HTTP 200，收到预期的上游响应）") {
+	if got := renderProbes(locale.Chinese); !strings.Contains(got, "已验证（HTTP 200，收到预期的上游响应）") {
 		t.Fatal(got)
 	}
 	h.Probe.Path = "/api/private"
-	if got := reportGatewayProbes(t.Context(), p.Manifest, locale.English); !strings.Contains(got, "unverified (HTTP 401)") {
+	if got := renderProbes(locale.English); !strings.Contains(got, "unverified (HTTP 401)") {
 		t.Fatal(got)
 	}
 	for _, bad := range []string{"https://another.host/api/check", "//another.host/check", "/api/../health", "/health", "/api/%2e%2e/health"} {

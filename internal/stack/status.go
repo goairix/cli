@@ -5,12 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"gopkg.in/yaml.v3"
@@ -168,37 +170,110 @@ func reportContainerSources(ctx context.Context, id string, gateway bool, lang l
 	return report
 }
 
-func Status(ctx context.Context, root string, lang locale.Language) (string, error) {
+// A report keeps presentation order while independent, read-only probes run concurrently.
+type statusReport struct {
+	pending strings.Builder
+	checks  []statusCheck
+}
+
+type statusCheck struct {
+	prefix string
+	run    func(context.Context) (string, error)
+	done   chan struct{}
+	text   string
+	err    error
+}
+
+func (report *statusReport) probe(run func(context.Context) (string, error)) {
+	report.checks = append(report.checks, statusCheck{prefix: report.pending.String(), run: run, done: make(chan struct{})})
+	report.pending.Reset()
+}
+
+func (report *statusReport) write(ctx context.Context, out io.Writer) error {
+	ctx, cancel := context.WithCancel(ctx)
+	jobs := make(chan *statusCheck, len(report.checks))
+	for i := range report.checks {
+		jobs <- &report.checks[i]
+	}
+	close(jobs)
+	var workers sync.WaitGroup
+	// Docker run is relatively expensive; bound simultaneous helper containers across the whole report.
+	for range min(4, len(report.checks)) {
+		workers.Go(func() {
+			for check := range jobs {
+				if ctx.Err() != nil {
+					return
+				}
+				check.text, check.err = check.run(ctx)
+				close(check.done)
+			}
+		})
+	}
+	defer func() {
+		cancel()
+		workers.Wait()
+	}()
+	for i := range report.checks {
+		check := &report.checks[i]
+		if _, err := io.WriteString(out, check.prefix); err != nil {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-check.done:
+		}
+		if check.err != nil {
+			return check.err
+		}
+		if _, err := io.WriteString(out, check.text); err != nil {
+			return err
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	_, err := io.WriteString(out, report.pending.String())
+	return err
+}
+
+func Status(ctx context.Context, root string, lang locale.Language, out io.Writer) error {
 	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
 	real, err := checkStackDirectory(root)
 	if err != nil {
-		return "", err
+		return err
 	}
 	project, err := runtimeProject(real)
 	if err != nil {
-		return "", err
+		return err
 	}
 	r, err := readRuntime(ctx, real, project)
 	if err != nil {
-		return "", err
+		return err
 	}
 	if err = r.load(); err != nil {
-		return "", err
+		return err
 	}
 	observed := make(map[[2]string]actualResource)
 	if err = r.checkProject(ctx, observed); err != nil {
-		return "", err
+		return err
 	}
-	var out strings.Builder
+	var report statusReport
 	stage := statusStage(lang, r.Stage)
-	fmt.Fprintf(&out, lang.Text("Project %s: %s\n", "项目 %s：%s\n"), r.Project, stage)
+	if _, err := fmt.Fprintf(out, lang.Text("Project %s: %s\n", "项目 %s：%s\n"), r.Project, stage); err != nil {
+		return err
+	}
 	for _, alias := range keys(r.PendingDev) {
-		fmt.Fprintf(&out, lang.Text("  Pending reload: goairix stack dev %s\n", "  重载待完成：goairix stack dev %s\n"), alias)
+		fmt.Fprintf(&report.pending, lang.Text("  Pending reload: goairix stack dev %s\n", "  重载待完成：goairix stack dev %s\n"), alias)
 	}
 	var l imageLock
 	if b, e := os.ReadFile(filepath.Join(real, "goairix.stack.lock")); e == nil {
 		_ = yaml.Unmarshal(b, &l)
+	}
+	services := make(map[string]serviceObservation, len(r.Services))
+	for _, service := range r.Services {
+		services[service.Alias] = service
 	}
 	for _, name := range keys(r.Resources) {
 		rec := r.Resources[name][0]
@@ -206,7 +281,7 @@ func Status(ctx context.Context, root string, lang locale.Language) (string, err
 		if !seen {
 			a, err = r.owned(ctx, rec.Kind, name)
 			if err != nil {
-				return out.String(), err
+				return err
 			}
 		}
 		state := a.State
@@ -215,104 +290,31 @@ func Status(ctx context.Context, root string, lang locale.Language) (string, err
 		} else if rec.Kind == "network" {
 			state = lang.Text("present", "已存在")
 		}
-		fmt.Fprintf(&out, "%s %s: %s (%s)\n", rec.Kind, name, state, a.ID)
+		fmt.Fprintf(&report.pending, "%s %s: %s (%s)\n", rec.Kind, name, state, a.ID)
 		if rec.Kind != "container" {
 			continue
 		}
 		alias, manager := strings.CutPrefix(rec.Service, "manager-")
 		alias, web := strings.CutSuffix(alias, "-web")
 		if _, managed := r.Managed[alias]; manager && web && managed && a.State == "running" {
-			addr, err := docker(ctx, "container", "port", a.ID, "80/tcp")
-			if err != nil {
-				return out.String(), err
-			}
-			fmt.Fprintf(&out, lang.Text("  etcd-manager %s: http://%s\n", "  etcd 管理端 %s：http://%s\n"), alias, addr)
-		}
-		gateway := rec.Service == "gateway"
-		for _, s := range r.Services {
-			if s.Alias != rec.Service {
-				continue
-			}
-			gateway = false
-			if a.State == "running" {
-				out.WriteString(reportContainerSources(ctx, a.ID, false, lang))
-			}
-			for _, p := range []struct {
-				name, host string
-				port       int
-			}{{"HTTP", s.HTTPHost, s.HTTP}, {"gRPC", s.GRPCHost, s.GRPC}} {
-				state := lang.Text("disabled", "已关闭")
-				if p.port > 0 {
-					state = lang.Text("unverified", "尚未验证")
-					if a.State == "running" && l.Builder != "" {
-						if err := checkListen(ctx, l.Builder, a.ID, p.host, p.port); err == nil {
-							state = lang.Text("listening", "正在监听")
-						} else {
-							state = lang.Text("TCP probe failed", "TCP 探测失败")
-						}
-					}
-				}
-				fmt.Fprintf(&out, "  %s: %s\n", p.name, state)
-			}
-			registered := func(proto string, enabled bool) string {
-				if !enabled {
-					return lang.Text("disabled", "已关闭")
-				}
-				if a.State != "running" {
-					return lang.Text("unverified (container not running)", "尚未验证（容器未运行）")
-				}
-				rows, err := r.registered(ctx, r.ObservedManifest, s, a.ID, proto)
+			report.probe(func(ctx context.Context) (string, error) {
+				addr, err := docker(ctx, "container", "port", a.ID, "80/tcp")
 				if err != nil {
-					return lang.Text("unverified (", "尚未验证 (") + err.Error() + ")"
+					return "", err
 				}
-				if len(rows) == 0 {
-					return lang.Text("absent (registry read)", "注册中心无此实例")
-				}
-				var parts []string
-				for _, row := range rows {
-					parts = append(parts, fmt.Sprintf(lang.Text("%s %s lease %x", "%s %s 租约 %x"), row.Instance.Service, row.Instance.Address, row.Instance.Lease))
-				}
-				return lang.Text("registered (", "已注册 (") + strings.Join(parts, ", ") + ")"
-			}
-			discovery := lang.Text("disabled", "已关闭")
-			if s.Outbound {
-				discovery = lang.Text("configured (client connection unverified)", "已配置（尚未验证客户端连接）")
-			}
-			fmt.Fprintf(&out, lang.Text("  HTTP registration: %s\n  gRPC registration: %s\n  outbound gRPC discovery: %s\n  message consumer: unverified\n", "  HTTP 注册：%s\n  gRPC 注册：%s\n  出站 gRPC 服务发现：%s\n  消息消费者：尚未验证\n"), registered("http", s.HTTPRegistry), registered("grpc", s.GRPCRegistry), discovery)
+				return fmt.Sprintf(lang.Text("  etcd-manager %s: http://%s\n", "  etcd 管理端 %s：http://%s\n"), alias, addr), nil
+			})
 		}
-		if gateway && a.State == "running" {
-			out.WriteString(reportContainerSources(ctx, a.ID, true, lang))
+		if service, ok := services[rec.Service]; ok {
+			report.serviceChecks(r, service, a, l.Builder, lang)
+		} else if rec.Service == "gateway" && a.State == "running" {
+			report.probe(func(ctx context.Context) (string, error) { return reportContainerSources(ctx, a.ID, true, lang), nil })
 		}
 	}
 	for _, alias := range keys(r.Managed) {
-		b, err := os.ReadFile(filepath.Join(r.history, "cluster-"+alias+".json"))
-		if err != nil {
-			return out.String(), err
-		}
-		var c clusterRecord
-		if err = json.Unmarshal(b, &c); err != nil {
-			return out.String(), err
-		}
-		if c.Phase != "established" {
-			continue
-		}
-		ready, err := c.verifyMembers(ctx)
-		if ready {
-			fmt.Fprintf(&out, lang.Text("etcd %s: quorum and leader verified (cluster %s, %d/%d endpoints", "etcd %s：已验证多数派和主节点（集群 %s，%d/%d 个端点"), alias, c.ClusterID, len(c.online), len(c.Volumes))
-			if len(c.online) < len(c.Volumes) {
-				out.WriteString(lang.Text(", degraded", "，已降级"))
-			}
-			out.WriteString(lang.Text(")\n", "）\n"))
-			for _, member := range keys(c.Volumes) {
-				state := lang.Text("offline", "离线")
-				if slices.Contains(c.online, member) {
-					state = lang.Text("verified member ", "已验证成员 ") + c.Members[member]
-				}
-				fmt.Fprintf(&out, "  %s: %s\n", memberURL(member, 2379), state)
-			}
-		} else {
-			fmt.Fprintf(&out, lang.Text("etcd %s: unavailable (%v)\n", "etcd %s：不可用（%v）\n"), alias, err)
-		}
+		report.probe(func(ctx context.Context) (string, error) {
+			return r.clusterStatus(ctx, alias, lang)
+		})
 	}
 	if r.Observer.HelperImage != "" {
 		for _, name := range keys(r.ObservedManifest.Backends) {
@@ -320,27 +322,125 @@ func Status(ctx context.Context, root string, lang locale.Language) (string, err
 			if b.Mode != "external" {
 				continue
 			}
-			binding, ok := observedEndpointKey(r.ObservedManifest, name)
+			readScope, ok := observedEndpointKey(r.ObservedManifest, name)
 			for _, ep := range b.Endpoints {
-				result := lang.Text("unverified (no read scope)", "尚未验证（没有读取权限）")
-				if ok {
-					b.Endpoints = []string{ep}
-					binding.Root = real
-					binding.Runtime = r.Observer
-					binding.Backend = b
-					binding.BackendName = name
-					response, e := VerifyEndpoints(ctx, binding)
-					if e != nil {
-						result = e.Error()
-					} else if len(response) > 0 {
-						result = lang.Text("verified cluster ", "已验证集群 ") + response[0].ClusterID
+				report.probe(func(ctx context.Context) (string, error) {
+					result := lang.Text("unverified (no read scope)", "尚未验证（没有读取权限）")
+					if ok {
+						binding := readScope
+						binding.Root = real
+						binding.Runtime = r.Observer
+						binding.Backend = b
+						binding.Backend.Endpoints = []string{ep}
+						binding.BackendName = name
+						response, e := VerifyEndpoints(ctx, binding)
+						if e != nil {
+							result = e.Error()
+						} else if len(response) > 0 {
+							result = lang.Text("verified cluster ", "已验证集群 ") + response[0].ClusterID
+						}
 					}
-				}
-				fmt.Fprintf(&out, lang.Text("etcd %s endpoint %s: %s\n", "etcd %s 端点 %s：%s\n"), name, ep, result)
+					return fmt.Sprintf(lang.Text("etcd %s endpoint %s: %s\n", "etcd %s 端点 %s：%s\n"), name, ep, result), nil
+				})
 			}
 		}
 	}
-	out.WriteString(reportGatewayProbes(ctx, r.AppliedManifest, lang))
+	report.gatewayChecks(r.AppliedManifest, lang)
+	return report.write(ctx, out)
+}
+
+func (report *statusReport) serviceChecks(r *runtimeState, s serviceObservation, a actualResource, builder string, lang locale.Language) {
+	if a.State == "running" {
+		report.probe(func(ctx context.Context) (string, error) { return reportContainerSources(ctx, a.ID, false, lang), nil })
+	}
+	for _, p := range []struct {
+		name, host string
+		port       int
+	}{{"HTTP", s.HTTPHost, s.HTTP}, {"gRPC", s.GRPCHost, s.GRPC}} {
+		report.probe(func(ctx context.Context) (string, error) {
+			state := lang.Text("disabled", "已关闭")
+			if p.port > 0 {
+				state = lang.Text("unverified", "尚未验证")
+				if a.State == "running" && builder != "" {
+					if err := checkListen(ctx, builder, a.ID, p.host, p.port); err == nil {
+						state = lang.Text("listening", "正在监听")
+					} else {
+						state = lang.Text("TCP probe failed", "TCP 探测失败")
+					}
+				}
+			}
+			return fmt.Sprintf("  %s: %s\n", p.name, state), nil
+		})
+	}
+	for _, protocol := range []struct {
+		key, name string
+		enabled   bool
+	}{
+		{"http", "HTTP", s.HTTPRegistry}, {"grpc", "gRPC", s.GRPCRegistry},
+	} {
+		report.probe(func(ctx context.Context) (string, error) {
+			state := r.registrationStatus(ctx, s, a, protocol.key, protocol.enabled, lang)
+			return fmt.Sprintf(lang.Text("  %s registration: %s\n", "  %s 注册：%s\n"), protocol.name, state), nil
+		})
+	}
+	discovery := lang.Text("disabled", "已关闭")
+	if s.Outbound {
+		discovery = lang.Text("configured (client connection unverified)", "已配置（尚未验证客户端连接）")
+	}
+	fmt.Fprintf(&report.pending, lang.Text("  outbound gRPC discovery: %s\n  message consumer: unverified\n", "  出站 gRPC 服务发现：%s\n  消息消费者：尚未验证\n"), discovery)
+}
+
+func (r *runtimeState) registrationStatus(ctx context.Context, s serviceObservation, a actualResource, proto string, enabled bool, lang locale.Language) string {
+	if !enabled {
+		return lang.Text("disabled", "已关闭")
+	}
+	if a.State != "running" {
+		return lang.Text("unverified (container not running)", "尚未验证（容器未运行）")
+	}
+	rows, err := r.registered(ctx, r.ObservedManifest, s, a.ID, proto)
+	if err != nil {
+		return lang.Text("unverified (", "尚未验证 (") + err.Error() + ")"
+	}
+	if len(rows) == 0 {
+		return lang.Text("absent (registry read)", "注册中心无此实例")
+	}
+	var parts []string
+	for _, row := range rows {
+		parts = append(parts, fmt.Sprintf(lang.Text("%s %s lease %x", "%s %s 租约 %x"), row.Instance.Service, row.Instance.Address, row.Instance.Lease))
+	}
+	return lang.Text("registered (", "已注册 (") + strings.Join(parts, ", ") + ")"
+}
+
+func (r *runtimeState) clusterStatus(ctx context.Context, alias string, lang locale.Language) (string, error) {
+	var out strings.Builder
+	b, err := os.ReadFile(filepath.Join(r.history, "cluster-"+alias+".json"))
+	if err != nil {
+		return "", err
+	}
+	var c clusterRecord
+	if err = json.Unmarshal(b, &c); err != nil {
+		return "", err
+	}
+	if c.Phase != "established" {
+		return "", nil
+	}
+	ready, err := c.verifyMembers(ctx)
+	if ready {
+		fmt.Fprintf(&out, lang.Text("etcd %s: quorum and leader verified (cluster %s, %d/%d endpoints", "etcd %s：已验证多数派和主节点（集群 %s，%d/%d 个端点"), alias, c.ClusterID, len(c.online), len(c.Volumes))
+		if len(c.online) < len(c.Volumes) {
+			out.WriteString(lang.Text(", degraded", "，已降级"))
+		}
+		out.WriteString(lang.Text(")\n", "）\n"))
+		for _, member := range keys(c.Volumes) {
+			state := lang.Text("offline", "离线")
+			if slices.Contains(c.online, member) {
+				state = lang.Text("verified member ", "已验证成员 ") + c.Members[member]
+			}
+			fmt.Fprintf(&out, "  %s: %s\n", memberURL(member, 2379), state)
+		}
+	} else {
+		fmt.Fprintf(&out, lang.Text("etcd %s: unavailable (%v)\n", "etcd %s：不可用（%v）\n"), alias, err)
+	}
 	return out.String(), nil
 }
 
