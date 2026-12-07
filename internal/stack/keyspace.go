@@ -143,6 +143,9 @@ func ValidateManifestKeyUses(m Manifest) error {
 		if err := check(b.Backend, "gateway route read", b.Auth); err != nil {
 			return err
 		}
+		if err := check(b.Backend, "gateway config publish", b.PublishAuth); err != nil {
+			return err
+		}
 	}
 	if reg := m.Registry; reg != nil {
 		for _, v := range []struct {

@@ -276,11 +276,6 @@ func (s *ServicePlan) resolveBindings(root string, m Manifest, p scaffold.Projec
 		}
 		b := m.ConfigCenter
 		urls := backendURLs(m, b.Backend)
-		for k, v := range map[string]any{"type": "etcd", "etcd.endpoints": urls, "etcd.key": binding.ConfigKey} {
-			if err := put(doc, "config_center."+k, v); err != nil {
-				return err
-			}
-		}
 		env["CONFIG_CENTER_TYPE"] = "etcd"
 		env["CONFIG_CENTER_ETCD_ENDPOINTS"] = strings.Join(urls, ",")
 		env["CONFIG_CENTER_ETCD_KEY"] = binding.ConfigKey
@@ -374,6 +369,19 @@ func prepareBindings(root string, p scaffold.Project, data []byte, s *ServicePla
 	if err != nil {
 		return err
 	}
+	if b.SeedFile != "" {
+		data, err := os.ReadFile(servicePath(root, b.SeedFile))
+		if err != nil {
+			return fmt.Errorf("seedFile: %w", err)
+		}
+		seed, err := decodeDocument(data)
+		if err != nil {
+			return fmt.Errorf("seedFile: %w", err)
+		}
+		if err := overlayConfig(doc, seed); err != nil {
+			return fmt.Errorf("seedFile: %w", err)
+		}
+	}
 	s.Name, _ = at(doc, "app.name").(string)
 	if !validName(s.Name) {
 		return errors.New("expected a valid app.name in service configuration")
@@ -415,6 +423,46 @@ func prepareBindings(root string, p scaffold.Project, data []byte, s *ServicePla
 			}
 		}
 	}
+	return s.setConfig(doc)
+}
+
+// The loader opens a local YAML file before reading the remote document. Keep only optional dial settings there.
+func (s *ServicePlan) setConfig(doc map[string]any) error {
+	if s.Environment["CONFIG_CENTER_TYPE"] == "etcd" {
+		if err := normalizeConfigKeys(doc, "config_center"); err != nil {
+			return err
+		}
+		center, _ := doc["config_center"].(map[string]any)
+		if err := normalizeConfigKeys(center, "etcd"); err != nil {
+			return err
+		}
+		dial, _ := center["etcd"].(map[string]any)
+		bootstrap := map[string]any{}
+		for _, key := range []string{"timeout", "allow_insecure_auth"} {
+			if err := normalizeConfigKeys(dial, key); err != nil {
+				return err
+			}
+			if value, ok := dial[key]; ok {
+				if err := put(bootstrap, "config_center.etcd."+key, value); err != nil {
+					return err
+				}
+			}
+		}
+		var err error
+		s.Bootstrap, err = yaml.Marshal(bootstrap)
+		if err != nil {
+			return err
+		}
+		delete(doc, "config_center")
+	}
+	var err error
 	s.Config, err = yaml.Marshal(doc)
 	return err
+}
+
+func (s ServicePlan) mountedConfig() []byte {
+	if s.Bootstrap != nil {
+		return s.Bootstrap
+	}
+	return s.Config
 }

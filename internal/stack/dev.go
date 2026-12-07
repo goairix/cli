@@ -68,12 +68,16 @@ func (r *runtimeState) reloadDev(ctx context.Context, alias string, lang locale.
 	if (!gateway && i < 0) || r.Stage != "applied" || !reflect.DeepEqual(m, r.AppliedManifest) {
 		return locale.Errorf("apply the stack manifest with stack up before running stack dev %s", "请先用 stack up 部署当前清单，再运行 stack dev %s", alias)
 	}
+	if !r.RemoteConfigInitialized && (binding.ConfigKey != "" || gateway && m.Gateway.RoutesFrom.Type == "etcd") {
+		return locale.Errorf("run stack up to initialize full remote configuration before reloading %s", "请先运行 stack up 初始化完整远程配置，再重载 %s", alias)
+	}
 	var lock imageLock
 	if exists, err := readPlanLock(r.root, &lock); err != nil {
 		return err
 	} else if !exists {
 		return locale.Errorf("missing image lock; run stack up first", "缺少镜像锁文件，请先运行 stack up")
 	}
+
 	doc, err := r.devCompose(alias)
 	if err != nil {
 		return err

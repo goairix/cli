@@ -134,7 +134,7 @@ func lockImages(ctx context.Context, root string, m Manifest) (imageLock, error)
 	}
 	if len(m.Backends) > 0 {
 		h := EtcdHelperDigest()
-		if l.Helper != "" && l.Helper != h {
+		if !compatibleHelper(l.Helper) {
 			return l, errors.New("locked etcd helper differs from installed release")
 		}
 		l.Helper = h

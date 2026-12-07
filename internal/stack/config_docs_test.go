@@ -2,7 +2,6 @@ package stack
 
 import (
 	"bytes"
-	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -22,9 +21,8 @@ func TestStackSeedBoundaries(t *testing.T) {
 			t.Fatalf("invalid seed %q", doc)
 		}
 	}
-	m := Manifest{ConfigCenter: &ConfigCenter{Backend: "external", KeyPrefix: "/config"}, Backends: map[string]Backend{"external": {Mode: "external"}}, Services: map[string]Service{"orders": {ConfigKey: "/config/order", SeedFile: "missing"}}}
-	if err := SeedStackDocuments(context.Background(), t.TempDir(), m, EtcdRuntime{}, nil); err != nil {
-		t.Fatal(err)
+	if !compatibleHelper(legacySeedHelper) || compatibleHelper("unknown") {
+		t.Fatal("only a known helper lock may be upgraded")
 	}
 }
 

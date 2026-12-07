@@ -16,8 +16,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/goairix/cli/internal/stack"
 	clientv3 "go.etcd.io/etcd/client/v3"
+	"gopkg.in/yaml.v3"
+
+	"github.com/goairix/cli/internal/stack"
 )
 
 func gatewayHello(t *testing.T, addr string) {
@@ -106,12 +108,29 @@ exec "$REAL_DOCKER" "$@"
 	if err = os.WriteFile(filepath.Join(shim, "docker"), []byte(script), 0700); err != nil {
 		t.Fatal(err)
 	}
-	const remote = `app: {name: other}
-gateway: {etcd: {prefix: /other}}
-server: {http: {host: 127.0.0.1}, grpc: {host: 127.0.0.1}}
-hello: {max_name_runes: 7}
-`
-	out, err := localRun(f.root, []string{"PATH=" + shim + string(os.PathListSeparator) + os.Getenv("PATH"), "REAL_DOCKER=" + realDocker, "TEST_PROJECT=" + f.project, "REMOTE_DOCUMENT=" + remote}, f.cli, "stack", "up", "--bootstrap")
+	m, err := stack.Load(f.root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := stack.BuildPlan(f.root, m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cfg map[string]any
+	if err := yaml.Unmarshal(p.Services[0].Config, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	cfg["app"].(map[string]any)["name"] = "other"
+	cfg["gateway"].(map[string]any)["etcd"].(map[string]any)["prefix"] = "/other"
+	for _, proto := range []string{"http", "grpc"} {
+		cfg["server"].(map[string]any)[proto].(map[string]any)["host"] = "127.0.0.1"
+	}
+	cfg["hello"].(map[string]any)["max_name_runes"] = 7
+	remote, err := yaml.Marshal(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := localRun(f.root, []string{"PATH=" + shim + string(os.PathListSeparator) + os.Getenv("PATH"), "REAL_DOCKER=" + realDocker, "TEST_PROJECT=" + f.project, "REMOTE_DOCUMENT=" + string(remote)}, f.cli, "stack", "up", "--bootstrap")
 	var exit *exec.ExitError
 	if !errors.As(err, &exit) || exit.Sys().(syscall.WaitStatus).Signal() != syscall.SIGKILL {
 		t.Fatalf("expected to interrupt stack up at publisher startup: %v\n%s", err, out)
@@ -212,18 +231,39 @@ func TestStackGatewayAdmission(t *testing.T) {
 	requireEtcdE2E(t)
 	t.Run("ManagedRouteDocument", func(t *testing.T) {
 		f := newRuntimeFixture(t)
+		gateway := cloneFixture(t, f.root, "gateway", "ef15d3bd4c6fa23b1ee951ee1c84e77fd680026d")
+		if err := os.WriteFile(filepath.Join(gateway, "gateway.yaml"), []byte("server: {route_prefix: /v1}\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
 		addr := freeAddr(t)
 		f.edit(func(m *stack.Manifest) {
 			m.Backends = map[string]stack.Backend{"routes": {Mode: "managed", Driver: "etcd", Members: 1}}
+			m.ConfigCenter = &stack.ConfigCenter{Backend: "routes", KeyPrefix: "/dev/config/"}
 			m.Gateway = &stack.Gateway{Mode: "managed", Listen: addr, Discovery: "static", RoutesFrom: stack.RoutesFrom{Type: "etcd", Backend: "routes", Key: "/dev/routes"}}
 		})
-		f.run(f.cli, "stack", "service", "new", "service", "--go-module", "example.com/stack/service", "--components", "http")
+		f.run(f.cli, "new", "service", "--go-module", "example.com/stack/service", "--components", "http,config-center")
+		f.run(f.cli, "stack", "service", "add", "./service", "--as", "service")
 		f.run(f.cli, "stack", "up", "--bootstrap")
 		doc := f.run("docker", "exec", f.project+"-etcd-routes-1", "etcdctl", "get", "/dev/routes", "--print-value-only")
-		if !strings.Contains(doc, "strip_prefix: true") || !strings.Contains(doc, "prefix: /api/service") {
+		if !strings.Contains(doc, "route_prefix: /v1") || !strings.Contains(doc, "discovery:") || !strings.Contains(doc, "strip_prefix: true") || !strings.Contains(doc, "prefix: /api/service") {
 			t.Fatalf("bad route document: %s", doc)
 		}
-		gatewayHello(t, addr)
+		service := f.run("docker", "exec", f.project+"-etcd-routes-1", "etcdctl", "get", "/dev/config/service", "--print-value-only")
+		if !strings.Contains(service, "max_name_runes:") || !strings.Contains(service, "host: 0.0.0.0") {
+			t.Fatal("missing effective service configuration")
+		}
+		client := http.Client{Timeout: 5 * time.Second}
+		res, err := client.Get("http://" + addr + "/v1/api/service/hello?name=Goairix")
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, err := io.ReadAll(res.Body)
+		if closeErr := res.Body.Close(); closeErr != nil {
+			t.Fatal(closeErr)
+		}
+		if err != nil || res.StatusCode != http.StatusOK || !strings.Contains(string(body), "Hello, Goairix!") {
+			t.Fatalf("remote gateway and service: %d %s (%v)", res.StatusCode, body, err)
+		}
 	})
 	t.Run("RepeatUpAndPoolConflict", func(t *testing.T) {
 		f := newRuntimeFixture(t)
@@ -234,8 +274,9 @@ func TestStackGatewayAdmission(t *testing.T) {
 		cfg := "server:\n  listen: ':8080'\ndiscovery:\n  type: etcd\n  etcd:\n    endpoints: [http://registry:2379]\n    prefix: /http\nroutes:\n  - name: service\n    service: hello\n    prefix: /api/service\n    strip_prefix: true\n    middleware: {auth: {mode: none}}\n"
 		bin := linuxFixtureBinary(t, cloneFixture(t, t.TempDir(), "gateway", "ef15d3bd4c6fa23b1ee951ee1c84e77fd680026d"), "./cmd/gateway")
 		runFixtureContainer(t, "--network", netName, "-p", addr+":8080", "-v", bin+":/gateway:ro", "-v", fixturePrivateFile(t, "gateway.yaml", []byte(cfg))+":/gateway.yaml:ro", "golang:1.26.11", "/gateway", "-config=/gateway.yaml")
-		serviceDir := filepath.Join(f.base, "service")
-		f.run(f.cli, "stack", "service", "new", "hello", "--go-module", "example.com/stack/hello", "--components", "http,gateway,grpc-server,registry,config-center", "--dir", serviceDir)
+		serviceDir := filepath.Join(f.root, "hello")
+		f.run(f.cli, "new", "hello", "--go-module", "example.com/stack/hello", "--components", "http,gateway,grpc-server,registry,config-center")
+		f.run(f.cli, "stack", "service", "add", "./hello", "--as", "hello")
 		f.edit(func(m *stack.Manifest) {
 			m.Network = &stack.Network{External: netName}
 			m.Backends = map[string]stack.Backend{"edge": {Mode: "external", Driver: "etcd", ClusterID: backend.ClusterID, Endpoints: []string{"http://registry:2379"}}, "internal": {Mode: "managed", Driver: "etcd", Members: 1}}
@@ -277,7 +318,9 @@ func TestStackGatewayAdmission(t *testing.T) {
 		gatewayHello(t, addr)
 		obs := readObserved()
 		checkProtocolAddresses(t, f, backend, netName, serviceDir)
-		f.run("docker", "exec", f.project+"-etcd-internal-1", "etcdctl", "put", "/dev/config/hello", "hello: {max_name_runes: 8}")
+		current := f.run("docker", "exec", f.project+"-etcd-internal-1", "etcdctl", "get", "/dev/config/hello", "--print-value-only")
+		updated := strings.Replace(current, "max_name_runes: 7", "max_name_runes: 8", 1)
+		f.run("docker", "exec", f.project+"-etcd-internal-1", "etcdctl", "put", "/dev/config/hello", updated)
 		waitGatewayGreeting(t, addr, "GoairixX", "Hello, GoairixX!")
 		before := f.run("docker", "inspect", "--format", "{{.Id}}", f.project+"-hello")
 		first, err := backend.Client.Get(t.Context(), "/http/hello/", clientv3.WithPrefix())
@@ -295,12 +338,8 @@ func TestStackGatewayAdmission(t *testing.T) {
 		// A targeted reload republishes this service on its existing network namespace.
 		holder := f.project + "-ns-hello"
 		holderID := f.run("docker", "inspect", "-f", "{{.Id}} {{.State.StartedAt}}", holder)
-		configPath := filepath.Join(serviceDir, "configs", "config.yaml")
-		source, err := os.ReadFile(configPath)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(configPath, append(source, []byte("\ndev_revision: 2\n")...), 0600); err != nil {
+		// A remote-bound service reloads code changes; its business settings live in etcd.
+		if err := os.WriteFile(filepath.Join(serviceDir, "dev_revision.go"), []byte("package main\nfunc init() { println(\"dev revision 2\") }\n"), 0600); err != nil {
 			t.Fatal(err)
 		}
 		f.run(f.cli, "stack", "dev", "hello")

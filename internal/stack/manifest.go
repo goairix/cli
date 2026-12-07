@@ -90,11 +90,12 @@ type Gateway struct {
 }
 
 type RoutesFrom struct {
-	File    string `yaml:"file,omitempty"`
-	Type    string `yaml:"type"`
-	Backend string `yaml:"backend,omitempty"`
-	Key     string `yaml:"key,omitempty"`
-	Auth    Auth   `yaml:"auth,omitempty"`
+	PublishAuth Auth   `yaml:"publishAuth,omitempty"`
+	File        string `yaml:"file,omitempty"`
+	Type        string `yaml:"type"`
+	Backend     string `yaml:"backend,omitempty"`
+	Key         string `yaml:"key,omitempty"`
+	Auth        Auth   `yaml:"auth,omitempty"`
 }
 
 // Service binds a checked-out project to the selected deployment resources.
@@ -282,6 +283,14 @@ func (m Manifest) Validate() error {
 			return locale.Errorf("gateway discovery must be registry or static", "网关服务发现方式应为 registry 或 static")
 		}
 		r := g.RoutesFrom
+		if r.PublishAuth != (Auth{}) {
+			if g.Mode != "managed" || r.Type != "etcd" {
+				return fmt.Errorf("gateway publishAuth requires a managed gateway with etcd configuration")
+			}
+			if err := checkAuth(r.PublishAuth); err != nil {
+				return err
+			}
+		}
 		if r.File != "" && (r.Type != "file" || g.Mode != "external" || !filepath.IsLocal(r.File)) {
 			return locale.Errorf("routesFrom.file must be a stack-relative external gateway route file", "routesFrom.file 必须是相对于 stack 目录的外部网关路由文件")
 		}

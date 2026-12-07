@@ -23,39 +23,35 @@ func mergeGatewayConfig(source []byte, bindings map[string]any, g *Gateway) (map
 			return bindings, nil
 		}
 	}
-	if err := normalizeGatewayKeys(base, "routes", "config_center"); err != nil {
+	if err := normalizeConfigKeys(base, "routes", "config_center"); err != nil {
 		return nil, err
 	}
-	if g.RoutesFrom.Type == "file" {
-		generated := bindings["routes"].([]any)
-		routes, err := mergeGatewayRoutes(base["routes"], generated)
-		if err != nil {
-			return nil, err
-		}
-		bindings["routes"] = routes
-		delete(base, "config_center")
-	} else {
-		// Remote routes are read from their own document.
-		delete(base, "routes")
+	routes, err := mergeGatewayRoutes(base["routes"], bindings["routes"].([]any))
+	if err != nil {
+		return nil, err
 	}
-	if err := overlayGateway(base, bindings); err != nil {
+	bindings["routes"] = routes
+	if g.RoutesFrom.Type == "file" {
+		delete(base, "config_center")
+	}
+	if err := overlayConfig(base, bindings); err != nil {
 		return nil, err
 	}
 	return base, nil
 }
 
-func overlayGateway(base, bindings map[string]any) error {
+func overlayConfig(base, bindings map[string]any) error {
 	for key, v := range bindings {
-		if err := normalizeGatewayKeys(base, key); err != nil {
+		if err := normalizeConfigKeys(base, key); err != nil {
 			return err
 		}
 		nested, ok := v.(map[string]any)
 		if ok && base[key] != nil {
 			old, ok := base[key].(map[string]any)
 			if !ok {
-				return fmt.Errorf("gateway.yaml: %s must be a mapping", key)
+				return fmt.Errorf("%s must be a mapping", key)
 			}
-			if err := overlayGateway(old, nested); err != nil {
+			if err := overlayConfig(old, nested); err != nil {
 				return err
 			}
 			continue
@@ -66,14 +62,14 @@ func overlayGateway(base, bindings map[string]any) error {
 }
 
 // Viper accepts mixed-case YAML keys; overlaying another spelling would make the effective policy ambiguous.
-func normalizeGatewayKeys(doc map[string]any, keys ...string) error {
+func normalizeConfigKeys(doc map[string]any, keys ...string) error {
 	for _, key := range keys {
 		for spelling, value := range doc {
 			if spelling == key || !strings.EqualFold(spelling, key) {
 				continue
 			}
 			if _, ok := doc[key]; ok {
-				return fmt.Errorf("gateway.yaml: duplicate field %s", key)
+				return fmt.Errorf("duplicate field %s", key)
 			}
 			delete(doc, spelling)
 			doc[key] = value
@@ -97,7 +93,7 @@ func mergeGatewayRoutes(value any, generated []any) ([]any, error) {
 		if !ok {
 			return nil, fmt.Errorf("gateway.yaml: invalid route")
 		}
-		if err := normalizeGatewayKeys(route, "name", "prefix", "service", "strip_prefix"); err != nil {
+		if err := normalizeConfigKeys(route, "name", "prefix", "service", "strip_prefix"); err != nil {
 			return nil, err
 		}
 	}

@@ -21,6 +21,13 @@ import (
 //go:embed helper/main.go helper/probe.go helper/wire/*.go helper/Dockerfile helper/helper.mod helper/helper.sum
 var etcdHelperFiles embed.FS
 
+// v0.6.2 used this helper to create the seed markers upgraded by stack up.
+const legacySeedHelper = "9ba165aa345947ffd3d5e74e765ef8b5e3ee1a76e89dd7dcdd2ff5fa447f8813"
+
+func compatibleHelper(locked string) bool {
+	return locked == "" || locked == legacySeedHelper || locked == EtcdHelperDigest()
+}
+
 // EtcdHelperDigest identifies the complete embedded build context for the stack lock.
 func EtcdHelperDigest() string {
 	h := sha256.New()
@@ -229,13 +236,7 @@ func verifyStackEtcd(ctx context.Context, root string, m Manifest, r EtcdRuntime
 			return fmt.Errorf("%s: no verified endpoint", purpose)
 		}
 		ids[backend] = result[0].ClusterID
-		if purpose == "gateway route read" && m.Gateway.Mode == "managed" && b.Mode == "external" {
-			for _, ep := range result {
-				if !ep.Found {
-					return fmt.Errorf("%s: %s is missing external route key %q on cluster %s", purpose, ep.URL, key, ep.ClusterID)
-				}
-			}
-		}
+
 		return nil
 	}
 	for _, alias := range keys(m.Services) {

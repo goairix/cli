@@ -140,6 +140,67 @@ func TestStackConfigTransactions(t *testing.T) {
 		t.Fatal("competing seed operations did not commit atomically")
 	}
 
+	// Neither of two publishers that observed an absent external key may replace the winner.
+	req.Operation, req.Key, req.Revision = "create", "/external/race", 0
+	for _, doc := range []string{"first", "second"} {
+		next := req
+		next.Document = []byte(doc)
+		go func() { _, e := wire.Execute(ctx, next); results <- outcome{e} }()
+	}
+	for range 2 {
+		if e := (<-results).err; e != nil {
+			t.Fatal(e)
+		}
+	}
+	winner, rev := value(req.Key)
+	req.Document = []byte("late")
+	if _, err := run(); err != nil {
+		t.Fatal(err)
+	}
+	if doc, next := value(req.Key); (winner != "first" && winner != "second") || doc != winner || next != rev {
+		t.Fatal("external create replaced an existing value")
+	}
+	req.Operation = "seed"
+
+	for _, tc := range []struct{ kind, old, full string }{
+		{"service", "{}", "app: {name: order}"},
+		{"gateway", "routes: []", "server: {route_prefix: /v1}\ndiscovery: {type: static}\nroutes: []"},
+	} {
+		req.Key, req.ConfigKind, req.Document = "/legacy/"+tc.kind, tc.kind, []byte(tc.full)
+		mark := wire.Marker(req.Owner, req.Key)
+		_, err := f.Client.Txn(ctx).Then(clientv3.OpPut(req.Key, tc.old), clientv3.OpPut(mark, "1")).Commit()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := run(); err != nil {
+			t.Fatal(err)
+		}
+		doc, upgraded := value(req.Key)
+		if doc != tc.full {
+			t.Fatal("unmodified legacy document was not upgraded")
+		}
+		if _, err := run(); err != nil {
+			t.Fatal(err)
+		}
+		if _, rev := value(req.Key); rev != upgraded {
+			t.Fatal("upgraded a document twice")
+		}
+		_, err = f.Client.Txn(ctx).Then(clientv3.OpPut(req.Key, tc.old), clientv3.OpPut(mark, "1")).Commit()
+		if err != nil {
+			t.Fatal(err)
+		}
+		edited, err := f.Client.Put(ctx, req.Key, tc.old)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := run(); err == nil {
+			t.Fatal("accepted incomplete operator configuration")
+		}
+		if doc, rev := value(req.Key); doc != tc.old || rev != edited.Header.Revision {
+			t.Fatal("overwrote operator edit")
+		}
+	}
+
 }
 
 func configFromContainerNetwork(t *testing.T) {
@@ -171,16 +232,24 @@ func configFromContainerNetwork(t *testing.T) {
 		}
 		return string(resp.Kvs[0].Value), resp.Kvs[0].ModRevision
 	}
+	plan := func() stack.Plan {
+		p := stack.Plan{Manifest: m}
+		for alias, binding := range m.Services {
+			p.Services = append(p.Services, stack.ServicePlan{Alias: alias, Name: alias, Binding: binding,
+				Config: []byte("app: {name: " + alias + "}\nhello: {max_name_runes: 32}\n")})
+		}
+		return p
+	}
 	save()
-	cfg := fixturePrivateFile(t, "doc.yaml", []byte("sensitive: foo"))
-	if err := stack.VerifyStackEtcd(ctx, root, m, rt); err == nil || !strings.Contains(err.Error(), "missing external route key") {
-		t.Fatalf("managed gateway admitted without external routes: %v", err)
+	cfg := fixturePrivateFile(t, "doc.yaml", []byte("app: {name: order}\nsensitive: foo"))
+	if err := stack.VerifyStackEtcd(ctx, root, m, rt); err != nil {
+		t.Fatal(err)
 	}
 	routeBinding := stack.EndpointBinding{Root: root, BackendName: "alias", Purpose: "gateway routes", Key: "/config/routes", Backend: b, Runtime: rt}
 	if _, found, err := stack.ReadRouteTargets(ctx, routeBinding); err != nil || found {
 		t.Fatalf("missing external route: %v %v", found, err)
 	}
-	operatorDoc := "routes: [{prefix: /api, service: order, strip_prefix: true}]"
+	operatorDoc := "server: {route_prefix: /v1}\ndiscovery: {type: static}\nroutes: [{prefix: /api, service: order, strip_prefix: true}]"
 	installed, err := f.Client.Put(ctx, "/config/routes", operatorDoc)
 	if err != nil {
 		t.Fatal(err)
@@ -192,13 +261,34 @@ func configFromContainerNetwork(t *testing.T) {
 	if err := stack.VerifyStackEtcd(ctx, root, m, rt); err != nil {
 		t.Fatal(err)
 	}
-	if err := stack.SeedStackDocuments(ctx, root, m, rt, []byte("routes: []")); err != nil {
+	if err := stack.SeedStackDocuments(ctx, root, plan(), rt); err != nil {
 		t.Fatal(err)
 	}
-	entire, err := f.Client.Get(ctx, "", clientv3.WithFromKey())
-	if err != nil || len(entire.Kvs) != 1 || entire.Kvs[0].ModRevision != installed.Header.Revision || string(entire.Kvs[0].Value) != operatorDoc {
-		t.Fatal("external startup wrote to etcd")
+	existing, err := f.Client.Get(ctx, routeBinding.Key)
+	if err != nil || len(existing.Kvs) != 1 || existing.Kvs[0].ModRevision != installed.Header.Revision {
+		t.Fatal("existing external gateway changed")
 	}
+	if doc, rev := snapshot(); rev == 0 || !strings.Contains(doc, "max_name_runes") {
+		t.Fatal("missing external service configuration")
+	}
+	if err := stack.SeedStackDocuments(ctx, root, plan(), rt); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Client.Delete(ctx, routeBinding.Key); err != nil {
+		t.Fatal(err)
+	}
+	if err := stack.SeedStackDocuments(ctx, root, plan(), rt); err != nil {
+		t.Fatal(err)
+	}
+	full, err := f.Client.Get(ctx, routeBinding.Key)
+	if err != nil || len(full.Kvs) != 1 || !strings.Contains(string(full.Kvs[0].Value), "discovery:") {
+		t.Fatal("missing full external gateway configuration")
+	}
+	marks, err := f.Client.Get(ctx, wire.MarkerPrefix, clientv3.WithPrefix())
+	if err != nil || len(marks.Kvs) != 0 {
+		t.Fatal("created ownership markers in external etcd")
+	}
+
 	var rev int64
 	err = stack.PublishStackConfig(ctx, root, "order", cfg, rt, locale.Chinese, func(view string) error {
 		if !strings.Contains(view, "预览修订号") || strings.Contains(view, "sensitive") || strings.Contains(view, "foo") || !strings.Contains(view, f.ClusterID) || !strings.Contains(view, "/config/order") {
@@ -230,7 +320,7 @@ func configFromContainerNetwork(t *testing.T) {
 	if err := stack.PublishStackConfig(ctx, root, "order", cfg, rt, locale.English, func(string) error { return nil }); err != nil {
 		t.Fatal(err)
 	}
-	if v, _ := snapshot(); v != "sensitive: foo" {
+	if v, _ := snapshot(); v != "app: {name: order}\nsensitive: foo" {
 		t.Fatal("publish wrote wrong bytes")
 	}
 
@@ -241,32 +331,32 @@ func configFromContainerNetwork(t *testing.T) {
 	if _, err := f.Client.Delete(ctx, "/config/routes"); err != nil {
 		t.Fatal(err)
 	}
-	routeBytes := []byte("routes: [{prefix: /demo, service: order}]")
-	if err := stack.SeedStackDocuments(ctx, root, m, rt, routeBytes); err != nil {
+	if err := stack.SeedStackDocuments(ctx, root, plan(), rt); err != nil {
 		t.Fatal(err)
 	}
 	routes, err := f.Client.Get(ctx, "/config/routes")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(routes.Kvs) != 1 || string(routes.Kvs[0].Value) != string(routeBytes) {
+	if len(routes.Kvs) != 1 || !strings.Contains(string(routes.Kvs[0].Value), "server:") {
 		t.Fatal("wrong route seed")
+	}
+	m.Services["new"] = stack.Service{ConfigKey: "/config/new"}
+	if err := stack.SeedStackDocuments(ctx, t.TempDir(), plan(), rt); err != nil {
+		t.Fatal(err)
+	}
+	newKey, err := f.Client.Get(ctx, "/config/new")
+	if err != nil || len(newKey.Kvs) != 1 || !strings.Contains(string(newKey.Kvs[0].Value), "max_name_runes") {
+		t.Fatal("wrong service seed")
 	}
 	if _, err := f.Client.Delete(ctx, "/config/order"); err != nil {
 		t.Fatal(err)
 	}
-	m.Services["new"] = stack.Service{Path: "../new", ConfigKey: "/config/new", SeedFile: cfg}
-	if err := stack.SeedStackDocuments(ctx, t.TempDir(), m, rt, routeBytes); err != nil {
-		t.Fatal(err)
+	if err := stack.SeedStackDocuments(ctx, t.TempDir(), plan(), rt); err == nil || !strings.Contains(err.Error(), "was deleted") {
+		t.Fatalf("started without its configuration: %v", err)
 	}
 	if _, rev := snapshot(); rev != 0 {
 		t.Fatal("restored deleted key after local state loss")
 	}
-	newKey, err := f.Client.Get(ctx, "/config/new")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(newKey.Kvs) != 1 || string(newKey.Kvs[0].Value) != "sensitive: foo" {
-		t.Fatal("wrong service seed")
-	}
+
 }

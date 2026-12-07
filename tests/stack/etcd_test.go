@@ -332,9 +332,16 @@ func realEtcdConsumers(t *testing.T) {
 		t.Fatal(err)
 	}
 	rt := stack.EtcdRuntime{Network: f.Network, HelperImage: fixtureHelperImage(t)}
-	if err := stack.VerifyStackEtcd(t.Context(), root, m, rt); err != nil {
+	if err := stack.SeedStackDocuments(t.Context(), root, plan, rt); err != nil {
 		t.Fatal(err)
 	}
+	// Existing keys only require the reader, even if publish credentials are unavailable.
+	writerPass := os.Getenv(f.Roles["publisher"].PasswordEnv)
+	t.Setenv(f.Roles["publisher"].PasswordEnv, "")
+	if err := stack.SeedStackDocuments(t.Context(), root, plan, rt); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(f.Roles["publisher"].PasswordEnv, writerPass)
 	brokerPass := rand.Text()
 	broker := runFixtureContainer(t, "-p", "127.0.0.1::5672", "--network", f.Network, "--network-alias", "fixture-broker", "--env-file", fixtureEnvFile(t, map[string]string{"RABBITMQ_DEFAULT_USER": "fixture", "RABBITMQ_DEFAULT_PASS": brokerPass}), "rabbitmq@sha256:c71e1fed771e837b535e8dc6f54f09b6048190b71e85003d02afc07e6542f0df")
 	ready, cancel := context.WithTimeout(t.Context(), 80*time.Second)
@@ -372,7 +379,11 @@ func realEtcdConsumers(t *testing.T) {
 		}
 		env["MONITOR_ENABLED"] = "false"
 		env["INSTANCE_ID"] = "fixture-" + svc.Alias
-		args := []string{"--network", f.Network, "--network-alias", svc.Alias, "--env-file", fixtureEnvFile(t, env), "-v", linuxFixtureBinary(t, svc.Path, ".") + ":/service:ro", "-v", fixturePrivateFile(t, "config.yaml", svc.Config) + ":/cfg.yaml:ro"}
+		mounted := svc.Config
+		if svc.Bootstrap != nil {
+			mounted = svc.Bootstrap
+		}
+		args := []string{"--network", f.Network, "--network-alias", svc.Alias, "--env-file", fixtureEnvFile(t, env), "-v", linuxFixtureBinary(t, svc.Path, ".") + ":/service:ro", "-v", fixturePrivateFile(t, "config.yaml", mounted) + ":/cfg.yaml:ro"}
 		for _, v := range svc.Volumes {
 			args = append(args, "-v", v)
 		}
@@ -425,12 +436,28 @@ func realEtcdConsumers(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, stack.ManifestFile), manifestData, 0600); err != nil {
 		t.Fatal(err)
 	}
-	docfile := fixturePrivateFile(t, "update.yaml", []byte("hello:\n  max_name_runes: 3\n"))
+	full, err := f.Admin.Get(t.Context(), "/config/order")
+	if err != nil || len(full.Kvs) != 1 {
+		t.Fatal("expected seeded configuration")
+	}
+	withLimit := func(n int) []byte {
+		var doc map[string]any
+		if err := yaml.Unmarshal(full.Kvs[0].Value, &doc); err != nil {
+			t.Fatal(err)
+		}
+		doc["hello"].(map[string]any)["max_name_runes"] = n
+		data, err := yaml.Marshal(doc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return data
+	}
+	docfile := fixturePrivateFile(t, "update.yaml", withLimit(3))
 	if err := stack.PublishStackConfig(t.Context(), root, "order", docfile, rt, locale.English, func(summary string) error { return nil }); err != nil {
 		t.Fatal(err)
 	}
 	wait(func() bool { code, _ := call(); return code == 0 })
-	if _, err := f.Admin.Put(t.Context(), "/config/order", "hello:\n  max_name_runes: 64\n"); err != nil {
+	if _, err := f.Admin.Put(t.Context(), "/config/order", string(withLimit(64))); err != nil {
 		t.Fatal(err)
 	}
 	wait(func() bool { code, user := call(); return code == 200 && user })

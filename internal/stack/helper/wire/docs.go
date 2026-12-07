@@ -34,23 +34,39 @@ func seed(ctx context.Context, c *clientv3.Client, r Request) error {
 	}
 	marker := Marker(r.Owner, r.Key)
 	for {
-		// Read both keys at the same revision without fetching document contents.
-		snapshot, err := c.Txn(ctx).Then(clientv3.OpGet(marker, clientv3.WithKeysOnly()), clientv3.OpGet(r.Key, clientv3.WithKeysOnly())).Commit()
+		snapshot, err := c.Txn(ctx).Then(clientv3.OpGet(marker), clientv3.OpGet(r.Key)).Commit()
 		if err != nil {
 			return fmt.Errorf("read seed state: %s", safeError(err))
 		}
-		if len(snapshot.Responses[0].GetResponseRange().Kvs) > 0 {
-			return nil
+		marks := snapshot.Responses[0].GetResponseRange().Kvs
+		docs := snapshot.Responses[1].GetResponseRange().Kvs
+		var marked, revision int64
+		ops := []clientv3.Op{clientv3.OpPut(marker, "2")}
+		if len(docs) != 0 {
+			revision = docs[0].ModRevision
 		}
-		kvs := snapshot.Responses[1].GetResponseRange().Kvs
-		revision := int64(0)
-		ops := []clientv3.Op{clientv3.OpPut(marker, "1")}
-		if len(kvs) == 0 {
+		if len(marks) != 0 {
+			marked = marks[0].ModRevision
+			if revision == 0 {
+				if r.ConfigKind != "" {
+					return fmt.Errorf("configuration key %q was deleted; restore its complete configuration before startup", r.Key)
+				}
+				return nil
+			}
+			// Only the original seed and its marker share a transaction revision.
+			untouched := marks[0].Version == 1 && docs[0].Version == 1 && marked == revision
+			if string(marks[0].Value) != "1" || !untouched || !legacyDocument(r.ConfigKind, docs[0].Value) {
+				return CheckConfig(r.ConfigKind, r.Key, docs[0].Value)
+			}
+		} else if revision != 0 {
+			if err := CheckConfig(r.ConfigKind, r.Key, docs[0].Value); err != nil {
+				return err
+			}
+		}
+		if revision == 0 || marked != 0 {
 			ops = append(ops, clientv3.OpPut(r.Key, string(r.Document)))
-		} else {
-			revision = kvs[0].ModRevision
 		}
-		resp, err := c.Txn(ctx).If(revisionCheck(marker, 0), revisionCheck(r.Key, revision)).Then(ops...).Commit()
+		resp, err := c.Txn(ctx).If(revisionCheck(marker, marked), revisionCheck(r.Key, revision)).Then(ops...).Commit()
 		if err != nil {
 			return fmt.Errorf("seed transaction: %s", safeError(err))
 		}
@@ -58,6 +74,34 @@ func seed(ctx context.Context, c *clientv3.Client, r Request) error {
 			return nil
 		}
 	}
+}
+
+// v0.6.2 seeded services with the literal "{}" and gateways with a routes-only document.
+func legacyDocument(kind string, data []byte) bool {
+	if kind == "service" {
+		return string(data) == "{}"
+	}
+	var doc map[string]any
+	return kind == "gateway" && yaml.Unmarshal(data, &doc) == nil && len(doc) == 1 && doc["routes"] != nil
+}
+
+// CheckConfig rejects legacy overlays that cannot bootstrap a service by themselves.
+func CheckConfig(kind, key string, data []byte) error {
+	if kind == "" {
+		return nil
+	}
+	var doc map[string]any
+	if yaml.Unmarshal(data, &doc) == nil {
+		if kind == "service" {
+			app, _ := doc["app"].(map[string]any)
+			if name, _ := app["name"].(string); name != "" {
+				return nil
+			}
+		} else if doc["server"] != nil && doc["discovery"] != nil && doc["routes"] != nil {
+			return nil
+		}
+	}
+	return fmt.Errorf("%s key %q needs a complete configuration before startup; merge your existing values and publish the complete YAML", kind, key)
 }
 
 // Summarize top-level changes without printing arbitrary configuration keys or values.

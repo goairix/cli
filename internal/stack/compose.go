@@ -150,7 +150,7 @@ func renderBusiness(root, dir, owner string, lock imageLock, s ServicePlan, serv
 		return nil, err
 	}
 	build["labels"] = map[string]string{ownerLabel: owner}
-	cfg, err := immutableConfig(dir, s.Alias, s.Config)
+	cfg, err := immutableConfig(dir, s.Alias, s.mountedConfig())
 	if err != nil {
 		return nil, err
 	}

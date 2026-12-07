@@ -23,12 +23,12 @@ import (
 
 // Request travels through stdin. It contains secrets and must never be logged.
 type Request struct {
-	Operation, ClusterID, Key, Owner, Protocol string
-	Endpoints                                  []string
-	Username, Password                         string
-	CA, Document                               []byte
-	Prefix, CheckWrite                         bool
-	Revision                                   int64
+	Operation, ClusterID, Key, Owner, Protocol, ConfigKind string
+	Endpoints                                              []string
+	Username, Password                                     string
+	CA, Document                                           []byte
+	Prefix, CheckWrite                                     bool
+	Revision                                               int64
 }
 
 type Endpoint struct {
@@ -53,7 +53,7 @@ func validate(r Request) (uint64, error) {
 		return 0, errors.New("incomplete etcd credentials")
 	}
 	switch r.Operation {
-	case "routes", "instances", "pool", "verify", "preview", "publish", "seed":
+	case "routes", "instances", "pool", "verify", "preview", "publish", "seed", "create", "inspect-config":
 	default:
 		return 0, errors.New("unknown etcd operation")
 	}
@@ -119,7 +119,7 @@ func Execute(ctx context.Context, r Request) (Result, error) {
 		if r.Prefix {
 			opts = append(opts, clientv3.WithPrefix(), clientv3.WithLimit(1))
 		}
-		if r.Operation != "preview" && r.Operation != "routes" {
+		if r.Operation != "preview" && r.Operation != "routes" && r.Operation != "inspect-config" {
 			opts = append(opts, clientv3.WithKeysOnly())
 		}
 		reply, err := c.Get(check, r.Key, opts...)
@@ -189,13 +189,24 @@ func Execute(ctx context.Context, r Request) (Result, error) {
 		}
 	case "preview":
 		result.Diff = redactedDiff(current, r.Document)
-	case "publish":
+	case "inspect-config":
+		if result.Revision != 0 {
+			err = CheckConfig(r.ConfigKind, r.Key, current)
+		}
+	case "create", "publish":
+		if r.Operation == "create" && r.Revision != 0 {
+			return result, errors.New("create requires an absent key")
+		}
 		resp, err := primary.Txn(op).If(revisionCheck(r.Key, r.Revision)).Then(clientv3.OpPut(r.Key, string(r.Document))).Commit()
 		if err != nil {
 			return result, fmt.Errorf("publish: %s", safeError(err))
 		}
 		if !resp.Succeeded {
-			return result, errors.New("document revision changed; preview again")
+			if r.Operation == "publish" {
+				return result, errors.New("document revision changed; preview again")
+			}
+			// The concurrent winner owns the value; the caller checks it with read credentials.
+			return result, nil
 		}
 		result.Revision = resp.Header.Revision
 	case "seed":

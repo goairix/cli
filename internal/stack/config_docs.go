@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"reflect"
 
 	"gopkg.in/yaml.v3"
@@ -29,69 +28,64 @@ func validateConfigDocument(doc []byte) error {
 	return nil
 }
 
-func SeedStackDocuments(ctx context.Context, root string, m Manifest, r EtcdRuntime, routes []byte) error {
-	type seed struct {
-		binding EndpointBinding
-		doc     []byte
+// SeedStackDocuments publishes effective startup configuration before any bound container starts.
+func SeedStackDocuments(ctx context.Context, root string, p Plan, r EtcdRuntime) error {
+	m := p.Manifest
+	if err := VerifyStackEtcd(ctx, root, m, r); err != nil {
+		return err
 	}
-	var jobs []seed
-	add := func(name, purpose, key string, doc []byte) error {
+	seed := func(name, purpose, key string, read, publish Auth, doc []byte, kind string) error {
+		if err := validateConfigDocument(doc); err != nil {
+			return fmt.Errorf("%s: %w", purpose, err)
+		}
 		b, err := r.backend(m, name)
 		if err != nil {
 			return err
 		}
-		if b.Mode != "managed" {
-			return fmt.Errorf("cannot initialize external backend %s", name)
+		binding := EndpointBinding{Root: root, BackendName: name, Purpose: purpose, Key: key, Backend: b, Auth: read, Runtime: r}
+		if b.Mode == "external" {
+			inspect := wire.Request{Operation: "inspect-config", ConfigKind: kind}
+			status, err := binding.execute(ctx, inspect)
+			if err != nil || status.Revision != 0 {
+				return err
+			}
+			writer := binding
+			writer.Auth = publish
+			if _, err := writer.execute(ctx, wire.Request{Operation: "create", Document: doc}); err != nil {
+				return err
+			}
+			status, err = binding.execute(ctx, inspect)
+			if err == nil && status.Revision == 0 {
+				return fmt.Errorf("%s: key %q disappeared during initialization", purpose, key)
+			}
+			return err
 		}
-		if err := validateConfigDocument(doc); err != nil {
-			return fmt.Errorf("%s: %w", purpose, err)
-		}
-		jobs = append(jobs, seed{EndpointBinding{Root: root, BackendName: name, Purpose: purpose, Key: key, Backend: b, Runtime: r}, doc})
-		return nil
+		binding.Auth = publish
+		owner := m.Name + "/" + name + "/" + b.ClusterID
+		_, err = binding.execute(ctx, wire.Request{Operation: "seed", Owner: owner, Document: doc, ConfigKind: kind})
+		return err
 	}
-	if c := m.ConfigCenter; c != nil && m.Backends[c.Backend].Mode == "managed" {
-		for _, alias := range keys(m.Services) {
-			s := m.Services[alias]
-			if s.ConfigKey == "" {
+	if c := m.ConfigCenter; c != nil {
+		for _, s := range p.Services {
+			key := s.Binding.ConfigKey
+			if key == "" {
 				continue
 			}
-			if !inConfigDirectory(c.KeyPrefix, s.ConfigKey) {
-				return fmt.Errorf("%s: cannot initialize key %q outside %q", alias, s.ConfigKey, c.KeyPrefix)
+			if !inConfigDirectory(c.KeyPrefix, key) {
+				return fmt.Errorf("%s: cannot initialize key %q outside %q", s.Alias, key, c.KeyPrefix)
 			}
-			doc := []byte("{}")
-			if s.SeedFile != "" {
-				name := s.SeedFile
-				if !filepath.IsAbs(name) {
-					name = filepath.Join(root, name)
-				}
-				var err error
-				doc, err = os.ReadFile(name)
-				if err != nil {
-					return fmt.Errorf("%s seedFile: %w", alias, err)
-				}
-			}
-			if err := add(c.Backend, alias+" config seed", s.ConfigKey, doc); err != nil {
+			if err := seed(c.Backend, s.Alias+" config seed", key, c.Auth, c.PublishAuth, s.Config, "service"); err != nil {
 				return err
 			}
 		}
 	}
-	if g := m.Gateway; g != nil && g.Mode == "managed" && g.RoutesFrom.Type == "etcd" && m.Backends[g.RoutesFrom.Backend].Mode == "managed" {
-		if err := add(g.RoutesFrom.Backend, "gateway route seed", g.RoutesFrom.Key, routes); err != nil {
+	if g := m.Gateway; g != nil && g.Mode == "managed" && g.RoutesFrom.Type == "etcd" {
+		b := g.RoutesFrom
+		doc, _, err := gatewayBootstrap(root, p)
+		if err != nil {
 			return err
 		}
-	}
-	if len(jobs) == 0 {
-		return nil
-	}
-	if err := VerifyStackEtcd(ctx, root, m, r); err != nil {
-		return err
-	}
-	for _, job := range jobs {
-		// The cluster identity persists across CLI state deletion and stack directory relocation.
-		owner := m.Name + "/" + job.binding.BackendName + "/" + job.binding.Backend.ClusterID
-		if _, err := job.binding.execute(ctx, wire.Request{Operation: "seed", Owner: owner, Document: job.doc}); err != nil {
-			return err
-		}
+		return seed(b.Backend, "gateway config seed", b.Key, b.Auth, b.PublishAuth, doc, "gateway")
 	}
 	return nil
 }
@@ -117,6 +111,9 @@ func PublishStackConfig(ctx context.Context, root, alias, file string, r EtcdRun
 		return err
 	}
 	if err := validateConfigDocument(doc); err != nil {
+		return err
+	}
+	if err := wire.CheckConfig("service", s.ConfigKey, doc); err != nil {
 		return err
 	}
 	if err := VerifyStackEtcd(ctx, root, m, r); err != nil {

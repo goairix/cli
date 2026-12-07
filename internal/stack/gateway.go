@@ -109,18 +109,16 @@ func gatewayBootstrap(root string, p Plan) ([]byte, ServicePlan, error) {
 	if e != nil {
 		return nil, mount, e
 	}
-	if g.RoutesFrom.Type == "file" {
-		d, err := decodeDocument(routes)
-		if err != nil {
-			return nil, mount, err
-		}
-		cfg["routes"] = d["routes"]
-	} else {
+	d, err := decodeDocument(routes)
+	if err != nil {
+		return nil, mount, err
+	}
+	cfg["routes"] = d["routes"]
+	if g.RoutesFrom.Type == "etcd" {
 		b := g.RoutesFrom
 		mount.Environment["CONFIG_CENTER_TYPE"] = "etcd"
 		mount.Environment["CONFIG_CENTER_ETCD_ENDPOINTS"] = strings.Join(backendURLs(m, b.Backend), ",")
 		mount.Environment["CONFIG_CENTER_ETCD_KEY"] = b.Key
-		cfg["config_center"] = map[string]any{"type": "etcd", "etcd": map[string]any{"endpoints": backendURLs(m, b.Backend), "key": b.Key, "username": "", "password": ""}}
 		if err := mount.bindBackend(root, m, b.Backend, b.Auth, "CONFIG_CENTER_ETCD"); err != nil {
 			return nil, mount, err
 		}
@@ -174,8 +172,8 @@ func gatewayBootstrap(root string, p Plan) ([]byte, ServicePlan, error) {
 			}
 		}
 	}
-	out, err := yaml.Marshal(cfg)
-	return out, mount, err
+	err = mount.setConfig(cfg)
+	return mount.Config, mount, err
 }
 
 func (r *runtimeState) renderGateway(p Plan, services map[string]map[string]any, lock imageLock) error {
@@ -183,11 +181,11 @@ func (r *runtimeState) renderGateway(p Plan, services map[string]map[string]any,
 		return errors.New("gateway checkout is missing; run stack up")
 	}
 	root := r.root
-	data, env, err := gatewayBootstrap(root, p)
+	_, env, err := gatewayBootstrap(root, p)
 	if err != nil {
 		return err
 	}
-	file, err := immutableConfig(filepath.Join(root, ".goairix"), "gateway", data)
+	file, err := immutableConfig(filepath.Join(root, ".goairix"), "gateway", env.mountedConfig())
 	if err != nil {
 		return err
 	}
@@ -237,37 +235,26 @@ func etcdRuntime(ctx context.Context, m Manifest, network, builder string, manag
 
 func prepareStackRuntime(ctx context.Context, root string, p Plan, network, builder string, managed map[string]Backend) error {
 	m := p.Manifest
-	var routes []byte
-	if g := m.Gateway; g != nil {
-		var err error
-		routes, err = gatewayRoutes(p)
+	if g := m.Gateway; g != nil && g.Mode == "external" {
+		doc, _, err := gatewayBootstrap(root, p)
 		if err != nil {
 			return err
 		}
-		if g.Mode == "external" {
-			doc, _, err := gatewayBootstrap(root, p)
-			if err != nil {
-				return err
-			}
-			body, err := decodeDocument(doc)
-			if err != nil {
-				return err
-			}
-			delete(body, "server")
-			delete(body, "config_center")
-			// Only the maintainer of an external gateway may install these routes.
-			routeDoc, _ := decodeDocument(routes)
-			body["routes"] = routeDoc["routes"]
-			if g.Discovery == "registry" {
-				delete(body, "discovery")
-			}
-			fragment, err := yaml.Marshal(body)
-			if err != nil {
-				return err
-			}
-			if err = saveFile(filepath.Join(root, ".goairix", "gateway-routes.yaml"), fragment); err != nil {
-				return err
-			}
+		body, err := decodeDocument(doc)
+		if err != nil {
+			return err
+		}
+		delete(body, "server")
+		delete(body, "config_center")
+		if g.Discovery == "registry" {
+			delete(body, "discovery")
+		}
+		fragment, err := yaml.Marshal(body)
+		if err != nil {
+			return err
+		}
+		if err = saveFile(filepath.Join(root, ".goairix", "gateway-routes.yaml"), fragment); err != nil {
+			return err
 		}
 	}
 	if len(m.Backends) == 0 {
@@ -277,13 +264,17 @@ func prepareStackRuntime(ctx context.Context, root string, p Plan, network, buil
 	if err != nil {
 		return err
 	}
-	if err = VerifyStackEtcd(ctx, root, m, r); err != nil {
+	if m.Gateway != nil && m.Gateway.Mode == "external" {
+		// Reject incompatible operator routes before writing any service configuration.
+		if err := checkExternalRoutes(ctx, root, p, r); err != nil {
+			return err
+		}
+		return SeedStackDocuments(ctx, root, p, r)
+	}
+	if err = SeedStackDocuments(ctx, root, p, r); err != nil {
 		return err
 	}
-	if err = checkExternalRoutes(ctx, root, p, r); err != nil {
-		return err
-	}
-	return SeedStackDocuments(ctx, root, m, r, routes)
+	return checkExternalRoutes(ctx, root, p, r)
 }
 
 func Publish(ctx context.Context, root, alias, file string, lang locale.Language, preview func(string) error) error {

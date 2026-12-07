@@ -59,7 +59,7 @@ func readPlanLock(root string, l *imageLock) (bool, error) {
 	if l.Gateway != "" && l.Gateway != gatewayCommit {
 		return false, fmt.Errorf("%s: unsupported gateway commit", name)
 	}
-	if l.Helper != "" && l.Helper != EtcdHelperDigest() {
+	if !compatibleHelper(l.Helper) {
 		return false, fmt.Errorf("%s: etcd helper differs from installed release", name)
 	}
 	for _, ref := range keys(l.Custom) {

@@ -2,11 +2,11 @@ package stack
 
 import (
 	"os"
-
-	"github.com/goairix/cli/internal/scaffold"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/goairix/cli/internal/scaffold"
 )
 
 func TestStackBindings(t *testing.T) {
@@ -71,6 +71,42 @@ func TestStackBindingRoles(t *testing.T) {
 	}
 	if p.Services[0].Environment["GRPC_ETCD_ENABLED"] != "true" || p.Services[0].Environment["GRPC_CLIENT_TARGETS_USER_ADDRESS"] != "user:9000" {
 		t.Fatal(p.String())
+	}
+	// The same project with a config key boots from Compose and publishes the bound document.
+	if s.Bootstrap != nil || !strings.Contains(string(s.mountedConfig()), "max_name_runes") {
+		t.Fatal("static service lost its local configuration")
+	}
+	dev.ConfigCenter = &ConfigCenter{Backend: "data", KeyPrefix: "/config/"}
+	svc.ConfigKey, svc.SeedFile = "/config/order", "order-seed.yaml"
+	dev.Services["order"] = svc
+	writeTestFile(t, filepath.Join(root, svc.SeedFile), "hello: {max_name_runes: 9}\nconfig_center: {etcd: {timeout: 6s, password: obsolete}}\n")
+	p, err = BuildPlan(root, dev)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s = p.Services[0]
+	remote, err := decodeDocument(s.Config)
+	if err != nil || at(remote, "app.name") != "actual-order" || at(remote, "hello.max_name_runes") != 9 ||
+		at(remote, "server.http.host") != "0.0.0.0" || at(remote, "grpc_client.targets.user.address") != "user:9000" || remote["config_center"] != nil {
+		t.Fatal("incomplete effective remote configuration")
+	}
+	body, err := renderBusiness(root, t.TempDir(), strings.Repeat("a", 32), imageLock{}, s, dev.Services)
+	if err != nil {
+		t.Fatal(err)
+	}
+	env := body["environment"].(map[string]string)
+	if env["CONFIG_CENTER_TYPE"] != "etcd" || env["CONFIG_CENTER_ETCD_KEY"] != svc.ConfigKey ||
+		env["CONFIG_CENTER_ETCD_ENDPOINTS"] != "http://etcd-data-1:2379,http://etcd-data-2:2379,http://etcd-data-3:2379" {
+		t.Fatal("missing Compose config center environment")
+	}
+	mount := strings.TrimSuffix(body["volumes"].([]string)[0], ":/run/goairix/config.yaml:ro")
+	bootstrap, err := os.ReadFile(mount)
+	if err != nil || strings.Contains(string(bootstrap), "obsolete") {
+		t.Fatal("invalid local bootstrap")
+	}
+	local, err := decodeDocument(bootstrap)
+	if err != nil || len(local) != 1 || at(local, "config_center.etcd.timeout") != "6s" {
+		t.Fatal("business configuration mounted locally")
 	}
 	svc.EnvFile = "local.env"
 	dev.Services["order"] = svc

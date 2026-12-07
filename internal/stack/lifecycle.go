@@ -38,6 +38,8 @@ func (r resourceRecord) verify(owner, id string, labels map[string]string) error
 }
 
 type runtimeState struct {
+	// The lock can be refreshed before deployment succeeds; dev must use the applied state.
+	RemoteConfigInitialized bool `json:",omitempty"`
 	// PendingDev survives failed and interrupted activations independently for each service.
 	PendingDev                             map[string]bool `json:",omitempty"`
 	Networks                               map[string]string
@@ -415,6 +417,7 @@ func (r *runtimeState) apply(ctx context.Context, bootstrap bool) error {
 		r.Applied = nil
 		r.AppliedResources = nil
 		r.AppliedManifest = Manifest{}
+		r.RemoteConfigInitialized = false
 		r.Services = nil
 		r.Managed = nil
 		clear(r.PendingDev)
@@ -561,6 +564,7 @@ func (r *runtimeState) apply(ctx context.Context, bootstrap bool) error {
 	}
 	r.Applied = keys(wanted)
 	r.AppliedManifest = m
+	r.RemoteConfigInitialized = true
 	r.AppliedResources = map[string]resourceRecord{}
 	for k := range wanted {
 		r.AppliedResources[k] = r.Resources[k][0]
@@ -798,6 +802,7 @@ func Down(ctx context.Context, root string) error {
 		r.Applied = nil
 		r.AppliedResources = nil
 		r.AppliedManifest = Manifest{}
+		r.RemoteConfigInitialized = false
 		r.Services = nil
 		clear(r.PendingDev)
 		return r.save("stopped")

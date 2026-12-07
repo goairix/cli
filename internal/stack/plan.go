@@ -18,7 +18,7 @@ type Plan struct {
 
 type ServicePlan struct {
 	Alias, Path, Name, Module string
-	Config                    []byte
+	Config, Bootstrap         []byte
 	HTTPPort, GRPCPort        int
 	HTTPEnabled, GRPCEnabled  bool
 	PendingClone              bool

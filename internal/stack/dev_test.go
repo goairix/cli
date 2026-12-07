@@ -2,10 +2,13 @@ package stack
 
 import (
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/goairix/cli/internal/locale"
 )
 
 func TestDevComposePreservesOtherServices(t *testing.T) {
@@ -77,5 +80,18 @@ func TestLegacyFailedDevMigratesWithoutBlockingStack(t *testing.T) {
 	}
 	if persisted.Stage != "applied" || !persisted.PendingDev["gateway"] {
 		t.Fatalf("lost pending gateway reload: %+v", persisted)
+	}
+}
+
+func TestRemoteDevRequiresCompletedStackUpgrade(t *testing.T) {
+	root := t.TempDir()
+	writeTestFile(t, filepath.Join(root, ManifestFile), "schemaVersion: 1\nname: demo\nbackends: {shared: {driver: etcd, mode: managed, members: 1}}\nconfigCenter: {backend: shared, keyPrefix: /cfg/}\nservices: {orders: {path: orders, configKey: /cfg/orders}}\n")
+	m, err := Load(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := runtimeState{root: root, Stage: "applied", AppliedManifest: m, Services: []serviceObservation{{Alias: "orders"}}}
+	if err := r.reloadDev(t.Context(), "orders", locale.English, io.Discard); err == nil || !strings.Contains(err.Error(), "stack up to initialize") {
+		t.Fatalf("remote reload attempted before configuration migration: %v", err)
 	}
 }
