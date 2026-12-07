@@ -453,7 +453,7 @@ func realEtcdConsumers(t *testing.T) {
 		return data
 	}
 	docfile := fixturePrivateFile(t, "update.yaml", withLimit(3))
-	if err := stack.PublishStackConfig(t.Context(), root, "order", docfile, rt, locale.English, func(summary string) error { return nil }); err != nil {
+	if err := stack.PublishStackConfig(t.Context(), root, "order", docfile, plan, rt, locale.English, func(summary string) error { return nil }); err != nil {
 		t.Fatal(err)
 	}
 	wait(func() bool { code, _ := call(); return code == 0 })

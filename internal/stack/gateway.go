@@ -269,12 +269,8 @@ func prepareStackRuntime(ctx context.Context, root string, p Plan, network, buil
 		if err := checkExternalRoutes(ctx, root, p, r); err != nil {
 			return err
 		}
-		return SeedStackDocuments(ctx, root, p, r)
 	}
-	if err = SeedStackDocuments(ctx, root, p, r); err != nil {
-		return err
-	}
-	return checkExternalRoutes(ctx, root, p, r)
+	return SeedStackDocuments(ctx, root, p, r)
 }
 
 func Publish(ctx context.Context, root, alias, file string, lang locale.Language, preview func(string) error) error {
@@ -283,7 +279,8 @@ func Publish(ctx context.Context, root, alias, file string, lang locale.Language
 		if err != nil {
 			return err
 		}
-		if _, err = BuildPlan(root, m); err != nil {
+		p, err := BuildPlan(root, m)
+		if err != nil {
 			return err
 		}
 		if m.Services[alias].ConfigKey == "" {
@@ -297,6 +294,6 @@ func Publish(ctx context.Context, root, alias, file string, lang locale.Language
 		if err != nil {
 			return err
 		}
-		return PublishStackConfig(ctx, root, alias, file, runtime, lang, preview)
+		return PublishStackConfig(ctx, root, alias, file, p, runtime, lang, preview)
 	})
 }

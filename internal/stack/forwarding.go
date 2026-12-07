@@ -108,16 +108,13 @@ func reportGatewayProbes(ctx context.Context, m Manifest, lang locale.Language) 
 func checkExternalRoutes(ctx context.Context, root string, p Plan, r EtcdRuntime) error {
 	m := p.Manifest
 	g := m.Gateway
-	if g == nil {
+	if g == nil || g.Mode != "external" {
 		return nil
 	}
 	source := g.RoutesFrom
 	var targets map[string]RouteTarget
 	switch {
 	case source.Type == "etcd":
-		if g.Mode == "managed" && m.Backends[source.Backend].Mode == "managed" {
-			return nil
-		}
 		backend, err := r.backend(m, source.Backend)
 		if err != nil {
 			return err
@@ -126,7 +123,7 @@ func checkExternalRoutes(ctx context.Context, root string, p Plan, r EtcdRuntime
 		if err != nil {
 			return err
 		}
-	case g.Mode == "external" && source.File != "":
+	case source.File != "":
 		dir, err := os.OpenRoot(root)
 		if err != nil {
 			return err
@@ -160,7 +157,7 @@ func checkExternalRoutes(ctx context.Context, root string, p Plan, r EtcdRuntime
 		}
 		t, found := targets[h.Route.Prefix]
 		if !found {
-			if g.Mode == "external" && g.Discovery == "registry" && g.Pools[s.Name] == "join" || g.Mode == "managed" && source.Type == "etcd" && m.Backends[source.Backend].Mode == "external" {
+			if g.Discovery == "registry" && g.Pools[s.Name] == "join" {
 				return fmt.Errorf("cannot verify route %s targets %s; supply the gateway operator's current route document", h.Route.Prefix, s.Name)
 			}
 			continue

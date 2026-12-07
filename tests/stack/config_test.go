@@ -163,8 +163,8 @@ func TestStackConfigTransactions(t *testing.T) {
 	req.Operation = "seed"
 
 	for _, tc := range []struct{ kind, old, full string }{
-		{"service", "{}", "app: {name: order}"},
-		{"gateway", "routes: []", "server: {route_prefix: /v1}\ndiscovery: {type: static}\nroutes: []"},
+		{"service", "{}", "app: {name: order}\nhello: {max_name_runes: 64}"},
+		{"gateway", "routes: []", "server: {route_prefix: /v1}\ndiscovery: {type: static, static: {services: []}}\nroutes: []"},
 	} {
 		req.Key, req.ConfigKind, req.Document = "/legacy/"+tc.kind, tc.kind, []byte(tc.full)
 		mark := wire.Marker(req.Owner, req.Key)
@@ -189,14 +189,18 @@ func TestStackConfigTransactions(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		edited, err := f.Client.Put(ctx, req.Key, tc.old)
+		manual := tc.old
+		if tc.kind == "service" {
+			manual = "app: {name: order}"
+		}
+		edited, err := f.Client.Put(ctx, req.Key, manual)
 		if err != nil {
 			t.Fatal(err)
 		}
 		if _, err := run(); err == nil {
 			t.Fatal("accepted incomplete operator configuration")
 		}
-		if doc, rev := value(req.Key); doc != tc.old || rev != edited.Header.Revision {
+		if doc, rev := value(req.Key); doc != manual || rev != edited.Header.Revision {
 			t.Fatal("overwrote operator edit")
 		}
 	}
@@ -241,7 +245,7 @@ func configFromContainerNetwork(t *testing.T) {
 		return p
 	}
 	save()
-	cfg := fixturePrivateFile(t, "doc.yaml", []byte("app: {name: order}\nsensitive: foo"))
+	cfg := fixturePrivateFile(t, "doc.yaml", []byte("app: {name: order}\nhello: {max_name_runes: 64}\nsensitive: foo"))
 	if err := stack.VerifyStackEtcd(ctx, root, m, rt); err != nil {
 		t.Fatal(err)
 	}
@@ -249,7 +253,7 @@ func configFromContainerNetwork(t *testing.T) {
 	if _, found, err := stack.ReadRouteTargets(ctx, routeBinding); err != nil || found {
 		t.Fatalf("missing external route: %v %v", found, err)
 	}
-	operatorDoc := "server: {route_prefix: /v1}\ndiscovery: {type: static}\nroutes: [{prefix: /api, service: order, strip_prefix: true}]"
+	operatorDoc := "server: {route_prefix: /v1}\ndiscovery: {type: static, static: {services: []}}\nroutes: [{prefix: /api, service: order, strip_prefix: true}]"
 	installed, err := f.Client.Put(ctx, "/config/routes", operatorDoc)
 	if err != nil {
 		t.Fatal(err)
@@ -289,8 +293,35 @@ func configFromContainerNetwork(t *testing.T) {
 		t.Fatal("created ownership markers in external etcd")
 	}
 
+	partial := fixturePrivateFile(t, "partial.yaml", []byte("app: {name: order}"))
+	original, _ := snapshot()
+	const incomplete = "app: {name: order}"
+	edited, err := f.Client.Put(ctx, "/config/order", incomplete)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := stack.SeedStackDocuments(ctx, root, plan(), rt); err == nil || !strings.Contains(err.Error(), "hello") {
+		t.Fatalf("accepted incomplete external document: %v", err)
+	}
+	if got, revision := snapshot(); got != incomplete || revision != edited.Header.Revision {
+		t.Fatal("initialization overwrote incomplete external document")
+	}
+	restored, err := f.Client.Put(ctx, "/config/order", original)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := stack.PublishStackConfig(ctx, root, "order", partial, plan(), rt, locale.English, func(string) error {
+		t.Fatal("partial settings reached preview")
+		return nil
+	}); err == nil || !strings.Contains(err.Error(), "hello") {
+		t.Fatalf("partial configuration was not rejected: %v", err)
+	}
+	if next, rev := snapshot(); next != original || rev != restored.Header.Revision {
+		t.Fatal("partial publication changed etcd")
+	}
+
 	var rev int64
-	err = stack.PublishStackConfig(ctx, root, "order", cfg, rt, locale.Chinese, func(view string) error {
+	err = stack.PublishStackConfig(ctx, root, "order", cfg, plan(), rt, locale.Chinese, func(view string) error {
 		if !strings.Contains(view, "预览修订号") || strings.Contains(view, "sensitive") || strings.Contains(view, "foo") || !strings.Contains(view, f.ClusterID) || !strings.Contains(view, "/config/order") {
 			t.Errorf("unexpected preview: %s", view)
 		}
@@ -308,7 +339,7 @@ func configFromContainerNetwork(t *testing.T) {
 	}
 	m.Gateway.RoutesFrom.Key = "/config/order"
 	save()
-	err = stack.PublishStackConfig(ctx, root, "order", cfg, rt, locale.English, func(string) error { t.Fatal("allowed reserved route preview"); return nil })
+	err = stack.PublishStackConfig(ctx, root, "order", cfg, plan(), rt, locale.English, func(string) error { t.Fatal("allowed reserved route preview"); return nil })
 	if err == nil || !strings.Contains(err.Error(), "routes") {
 		t.Fatal(err)
 	}
@@ -317,10 +348,10 @@ func configFromContainerNetwork(t *testing.T) {
 	}
 	m.Gateway.RoutesFrom.Key = "/config/routes"
 	save()
-	if err := stack.PublishStackConfig(ctx, root, "order", cfg, rt, locale.English, func(string) error { return nil }); err != nil {
+	if err := stack.PublishStackConfig(ctx, root, "order", cfg, plan(), rt, locale.English, func(string) error { return nil }); err != nil {
 		t.Fatal(err)
 	}
-	if v, _ := snapshot(); v != "app: {name: order}\nsensitive: foo" {
+	if v, _ := snapshot(); v != "app: {name: order}\nhello: {max_name_runes: 64}\nsensitive: foo" {
 		t.Fatal("publish wrote wrong bytes")
 	}
 

@@ -7,7 +7,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"reflect"
+	"slices"
+	"strconv"
 	"strings"
 
 	clientv3 "go.etcd.io/etcd/client/v3"
@@ -56,10 +59,10 @@ func seed(ctx context.Context, c *clientv3.Client, r Request) error {
 			// Only the original seed and its marker share a transaction revision.
 			untouched := marks[0].Version == 1 && docs[0].Version == 1 && marked == revision
 			if string(marks[0].Value) != "1" || !untouched || !legacyDocument(r.ConfigKind, docs[0].Value) {
-				return CheckConfig(r.ConfigKind, r.Key, docs[0].Value)
+				return r.CheckConfig(docs[0].Value)
 			}
 		} else if revision != 0 {
-			if err := CheckConfig(r.ConfigKind, r.Key, docs[0].Value); err != nil {
+			if err := r.CheckConfig(docs[0].Value); err != nil {
 				return err
 			}
 		}
@@ -85,23 +88,176 @@ func legacyDocument(kind string, data []byte) bool {
 	return kind == "gateway" && yaml.Unmarshal(data, &doc) == nil && len(doc) == 1 && doc["routes"] != nil
 }
 
-// CheckConfig rejects legacy overlays that cannot bootstrap a service by themselves.
-func CheckConfig(kind, key string, data []byte) error {
-	if kind == "" {
-		return nil
-	}
+// GatewayBinding contains only the route and optional static address owned by the stack.
+type GatewayBinding struct {
+	RouteTarget
+	Host string
+	Port int
+}
+
+// configMapping follows the consumer's case-insensitive YAML keys and rejects ambiguous spellings.
+func configMapping(data []byte) (map[string]any, error) {
 	var doc map[string]any
-	if yaml.Unmarshal(data, &doc) == nil {
-		if kind == "service" {
-			app, _ := doc["app"].(map[string]any)
-			if name, _ := app["name"].(string); name != "" {
-				return nil
+	dec := yaml.NewDecoder(bytes.NewReader(data))
+	if err := dec.Decode(&doc); err != nil || doc == nil || !errors.Is(dec.Decode(new(yaml.Node)), io.EOF) {
+		return nil, errors.New("expected one YAML mapping")
+	}
+	if !normalizeKeys(doc) {
+		return nil, errors.New("ambiguous YAML field names")
+	}
+	return doc, nil
+}
+
+func normalizeKeys(v any) bool {
+	switch value := v.(type) {
+	case map[string]any:
+		for key, field := range value {
+			lower := strings.ToLower(key)
+			if lower != key {
+				if _, ok := value[lower]; ok {
+					return false
+				}
+				delete(value, key)
+				value[lower] = field
 			}
-		} else if doc["server"] != nil && doc["discovery"] != nil && doc["routes"] != nil {
-			return nil
+			if !normalizeKeys(field) {
+				return false
+			}
+		}
+	case []any:
+		for _, item := range value {
+			if !normalizeKeys(item) {
+				return false
+			}
 		}
 	}
-	return fmt.Errorf("%s key %q needs a complete configuration before startup; merge your existing values and publish the complete YAML", kind, key)
+	return true
+}
+
+// CheckConfig validates remote documents without disclosing their contents to the host.
+func (r Request) CheckConfig(data []byte) error {
+	if r.ConfigKind == "" {
+		return nil
+	}
+	doc, err := configMapping(data)
+	incomplete := fmt.Errorf("%s key %q needs a complete configuration", r.ConfigKind, r.Key)
+	if err != nil {
+		return fmt.Errorf("%w: %w", incomplete, err)
+	}
+	if r.ConfigKind == "gateway" {
+		if err := r.checkGateway(doc); err != nil {
+			return fmt.Errorf("%w: %w", incomplete, err)
+		}
+		return nil
+	}
+	expected, err := configMapping(r.Document)
+	if err != nil || len(expected) == 0 {
+		return fmt.Errorf("%w: missing project configuration for comparison", incomplete)
+	}
+	app, _ := doc["app"].(map[string]any)
+	if name, _ := app["name"].(string); name == "" {
+		return fmt.Errorf("%w: missing app.name", incomplete)
+	}
+	if field := incompatibleField(expected, doc, ""); field != "" {
+		return fmt.Errorf("%w: missing or incompatible field %s", incomplete, field)
+	}
+	return nil
+}
+
+func (r Request) checkGateway(doc map[string]any) error {
+	server, _ := doc["server"].(map[string]any)
+	discovery, _ := doc["discovery"].(map[string]any)
+	routes, err := routeTargets(doc["routes"])
+	if server == nil || discovery == nil || err != nil {
+		return errors.New("expected server, discovery and valid routes")
+	}
+	mode, _ := discovery["type"].(string)
+	if mode != r.Discovery && r.Discovery != "" {
+		return fmt.Errorf("expected discovery.type %q", r.Discovery)
+	}
+	var services map[string]any
+	switch mode {
+	case "static":
+		static, _ := discovery["static"].(map[string]any)
+		services, _ = static["services"].(map[string]any)
+		// An empty list survives Viper decoding for a gateway with no upstreams.
+		empty, ok := static["services"].([]any)
+		if len(services) == 0 && (!ok || len(empty) != 0) {
+			return errors.New("expected discovery.static.services")
+		}
+	case "etcd":
+		registry, _ := discovery["etcd"].(map[string]any)
+		endpoints, _ := registry["endpoints"].([]any)
+		prefix, _ := registry["prefix"].(string)
+		if len(endpoints) == 0 || prefix == "" {
+			return errors.New("expected discovery.etcd.endpoints and discovery.etcd.prefix")
+		}
+		if r.RegistryAuth && (registry["username"] == nil || registry["password"] == nil) {
+			return errors.New("expected discovery.etcd.username and discovery.etcd.password for registry authentication")
+		}
+	default:
+		return errors.New("expected static or etcd discovery.type")
+	}
+	for _, want := range r.GatewayBindings {
+		if got, ok := routes[want.Prefix]; !ok || got != want.RouteTarget {
+			return fmt.Errorf("routes must bind %q to %q with strip_prefix=%t", want.Prefix, want.Service, want.StripPrefix)
+		}
+		if want.Host != "" && !matchesUpstream(services[strings.ToLower(want.Service)], want) {
+			return fmt.Errorf("discovery.static.services.%s must route to %s:%d", want.Service, want.Host, want.Port)
+		}
+	}
+	return nil
+}
+
+func matchesUpstream(value any, want GatewayBinding) bool {
+	upstreams, _ := value.([]any)
+	found := false
+	for _, value := range upstreams {
+		upstream, _ := value.(map[string]any)
+		if upstream["host"] == want.Host {
+			port, err := strconv.Atoi(fmt.Sprint(upstream["port"]))
+			if err != nil || port != want.Port {
+				return false
+			}
+			found = true
+		}
+	}
+	return found
+}
+
+// Require project sections. Nested options may be supplied by application defaults or selected per environment.
+func incompatibleField(expected, actual map[string]any, prefix string) string {
+	for _, key := range slices.Sorted(maps.Keys(expected)) {
+		path := prefix + key
+		value, ok := actual[key]
+		if !ok {
+			if prefix == "" {
+				return path
+			}
+			continue
+		}
+		switch sample := expected[key].(type) {
+		case map[string]any:
+			nested, ok := value.(map[string]any)
+			if !ok {
+				return path
+			}
+			if field := incompatibleField(sample, nested, path+"."); field != "" {
+				return field
+			}
+		case []any:
+			if _, ok := value.([]any); !ok {
+				return path
+			}
+		case nil:
+		default:
+			switch value.(type) {
+			case nil, map[string]any, map[any]any, []any:
+				return path
+			}
+		}
+	}
+	return ""
 }
 
 // Summarize top-level changes without printing arbitrary configuration keys or values.
@@ -138,18 +294,31 @@ type RouteTarget struct {
 
 // RouteTargets never returns the full gateway document, which may contain credentials.
 func RouteTargets(doc []byte) (map[string]RouteTarget, error) {
-	var cfg struct {
-		Routes []RouteTarget `yaml:"routes"`
+	cfg, err := configMapping(doc)
+	if err != nil {
+		return nil, err
 	}
-	d := yaml.NewDecoder(bytes.NewReader(doc))
-	if err := d.Decode(&cfg); err != nil || cfg.Routes == nil {
+	return routeTargets(cfg["routes"])
+}
+
+func routeTargets(raw any) (map[string]RouteTarget, error) {
+	routes, ok := raw.([]any)
+	if !ok {
 		return nil, errors.New("invalid gateway routes document")
 	}
-	if err := d.Decode(new(yaml.Node)); !errors.Is(err, io.EOF) {
-		return nil, errors.New("expected exactly one gateway routes document")
-	}
-	byPrefix := make(map[string]RouteTarget, len(cfg.Routes))
-	for _, r := range cfg.Routes {
+	byPrefix := make(map[string]RouteTarget, len(routes))
+	for _, item := range routes {
+		fields, _ := item.(map[string]any)
+		var r RouteTarget
+		r.Prefix, _ = fields["prefix"].(string)
+		r.Service, _ = fields["service"].(string)
+		if strip := fields["strip_prefix"]; strip != nil {
+			var err error
+			r.StripPrefix, err = strconv.ParseBool(fmt.Sprint(strip))
+			if err != nil {
+				return nil, errors.New("invalid route strip_prefix")
+			}
+		}
 		if !strings.HasPrefix(r.Prefix, "/") || r.Service == "" {
 			return nil, errors.New("invalid route prefix or service")
 		}

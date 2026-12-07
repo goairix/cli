@@ -29,6 +29,9 @@ type Request struct {
 	CA, Document                                           []byte
 	Prefix, CheckWrite                                     bool
 	Revision                                               int64
+	GatewayBindings                                        []GatewayBinding
+	Discovery                                              string
+	RegistryAuth                                           bool
 }
 
 type Endpoint struct {
@@ -191,7 +194,7 @@ func Execute(ctx context.Context, r Request) (Result, error) {
 		result.Diff = redactedDiff(current, r.Document)
 	case "inspect-config":
 		if result.Revision != 0 {
-			err = CheckConfig(r.ConfigKind, r.Key, current)
+			err = r.CheckConfig(current)
 		}
 	case "create", "publish":
 		if r.Operation == "create" && r.Revision != 0 {

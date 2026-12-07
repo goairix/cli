@@ -1,31 +1,115 @@
 package stack
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"reflect"
-
-	"gopkg.in/yaml.v3"
+	"slices"
 
 	"github.com/goairix/cli/internal/locale"
 	"github.com/goairix/cli/internal/stack/helper/wire"
 )
 
-func validateConfigDocument(doc []byte) error {
-	dec := yaml.NewDecoder(bytes.NewReader(doc))
-	var fields map[string]any
-	if err := dec.Decode(&fields); err != nil || fields == nil {
-		return errors.New("configuration must contain a YAML mapping")
+// remoteConfig binds validation and initialization to the same document and reader.
+type remoteConfig struct {
+	backend, purpose string
+	read, publish    Auth
+	request          wire.Request
+}
+
+func (s ServicePlan) remoteConfig(c *ConfigCenter) remoteConfig {
+	return remoteConfig{
+		backend: c.Backend,
+		purpose: s.Alias + " config read",
+		read:    c.Auth,
+		publish: c.PublishAuth,
+		request: wire.Request{Key: s.Binding.ConfigKey, Document: s.Config, ConfigKind: "service"},
 	}
-	var extra yaml.Node
-	if !errors.Is(dec.Decode(&extra), io.EOF) {
-		return errors.New("configuration must contain exactly one YAML document")
+}
+
+func (p Plan) remoteGateway() remoteConfig {
+	g := p.Manifest.Gateway
+	b := g.RoutesFrom
+	req := wire.Request{Key: b.Key, ConfigKind: "gateway", Discovery: g.Discovery}
+	if g.Discovery == "registry" {
+		registry := p.Manifest.Registry.HTTP
+		req.Discovery = "etcd"
+		req.RegistryAuth = registry.ReadAuth != (Auth{}) || registry.Auth != (Auth{}) || p.Manifest.Backends[registry.Backend].Auth != (Auth{})
 	}
-	return nil
+	for _, s := range p.Services {
+		h := s.Binding.HTTP
+		if s.PendingClone || h == nil || h.Route == nil {
+			continue
+		}
+		binding := wire.GatewayBinding{RouteTarget: wire.RouteTarget{
+			Prefix:      h.Route.Prefix,
+			Service:     s.Name,
+			StripPrefix: h.Route.StripPrefix,
+		}}
+		if g.Discovery == "static" {
+			binding.Host, binding.Port = s.Alias, s.HTTPPort
+		}
+		req.GatewayBindings = append(req.GatewayBindings, binding)
+	}
+	return remoteConfig{
+		backend: b.Backend,
+		purpose: "gateway route read",
+		read:    b.Auth,
+		publish: b.PublishAuth,
+		request: req,
+	}
+}
+
+func (c remoteConfig) reader(root string, m Manifest, r EtcdRuntime) (EndpointBinding, error) {
+	b, err := r.backend(m, c.backend)
+	return EndpointBinding{
+		Root:        root,
+		BackendName: c.backend,
+		Purpose:     c.purpose,
+		Key:         c.request.Key,
+		Backend:     b,
+		Auth:        c.read,
+		Runtime:     r,
+	}, err
+}
+
+func (c remoteConfig) inspect(ctx context.Context, reader EndpointBinding, required bool) (bool, error) {
+	req := c.request
+	req.Operation = "inspect-config"
+	result, err := reader.execute(ctx, req)
+	if err == nil && required && result.Revision == 0 {
+		err = fmt.Errorf("%s: configuration key %q is missing; restore its complete configuration", reader.Purpose, req.Key)
+	}
+	return result.Revision != 0, err
+}
+
+func (c remoteConfig) seed(ctx context.Context, root string, m Manifest, r EtcdRuntime) error {
+	req := c.request
+	if err := req.CheckConfig(req.Document); err != nil {
+		return err
+	}
+	reader, err := c.reader(root, m, r)
+	if err != nil {
+		return err
+	}
+	writer := reader
+	writer.Auth = c.publish
+	writer.Purpose = c.purpose + " (initialize)"
+	if reader.Backend.Mode == "external" {
+		if found, err := c.inspect(ctx, reader, false); err != nil || found {
+			return err
+		}
+		req.Operation = "create"
+	} else {
+		req.Operation, req.Owner = "seed", m.Name+"/"+c.backend+"/"+reader.Backend.ClusterID
+	}
+	if _, err := writer.execute(ctx, req); err != nil {
+		return err
+	}
+	_, err = c.inspect(ctx, reader, true)
+	return err
 }
 
 // SeedStackDocuments publishes effective startup configuration before any bound container starts.
@@ -34,36 +118,16 @@ func SeedStackDocuments(ctx context.Context, root string, p Plan, r EtcdRuntime)
 	if err := VerifyStackEtcd(ctx, root, m, r); err != nil {
 		return err
 	}
-	seed := func(name, purpose, key string, read, publish Auth, doc []byte, kind string) error {
-		if err := validateConfigDocument(doc); err != nil {
-			return fmt.Errorf("%s: %w", purpose, err)
-		}
-		b, err := r.backend(m, name)
+	if g := m.Gateway; g != nil && g.Mode == "managed" && g.RoutesFrom.Type == "etcd" {
+		c := p.remoteGateway()
+		doc, _, err := gatewayBootstrap(root, p)
 		if err != nil {
 			return err
 		}
-		binding := EndpointBinding{Root: root, BackendName: name, Purpose: purpose, Key: key, Backend: b, Auth: read, Runtime: r}
-		if b.Mode == "external" {
-			inspect := wire.Request{Operation: "inspect-config", ConfigKind: kind}
-			status, err := binding.execute(ctx, inspect)
-			if err != nil || status.Revision != 0 {
-				return err
-			}
-			writer := binding
-			writer.Auth = publish
-			if _, err := writer.execute(ctx, wire.Request{Operation: "create", Document: doc}); err != nil {
-				return err
-			}
-			status, err = binding.execute(ctx, inspect)
-			if err == nil && status.Revision == 0 {
-				return fmt.Errorf("%s: key %q disappeared during initialization", purpose, key)
-			}
+		c.request.Document = doc
+		if err := c.seed(ctx, root, m, r); err != nil {
 			return err
 		}
-		binding.Auth = publish
-		owner := m.Name + "/" + name + "/" + b.ClusterID
-		_, err = binding.execute(ctx, wire.Request{Operation: "seed", Owner: owner, Document: doc, ConfigKind: kind})
-		return err
 	}
 	if c := m.ConfigCenter; c != nil {
 		for _, s := range p.Services {
@@ -74,27 +138,16 @@ func SeedStackDocuments(ctx context.Context, root string, p Plan, r EtcdRuntime)
 			if !inConfigDirectory(c.KeyPrefix, key) {
 				return fmt.Errorf("%s: cannot initialize key %q outside %q", s.Alias, key, c.KeyPrefix)
 			}
-			if err := seed(c.Backend, s.Alias+" config seed", key, c.Auth, c.PublishAuth, s.Config, "service"); err != nil {
+			if err := s.remoteConfig(c).seed(ctx, root, m, r); err != nil {
 				return err
 			}
 		}
 	}
-	if g := m.Gateway; g != nil && g.Mode == "managed" && g.RoutesFrom.Type == "etcd" {
-		b := g.RoutesFrom
-		doc, _, err := gatewayBootstrap(root, p)
-		if err != nil {
-			return err
-		}
-		return seed(b.Backend, "gateway config seed", b.Key, b.Auth, b.PublishAuth, doc, "gateway")
-	}
 	return nil
 }
 
-func PublishStackConfig(ctx context.Context, root, alias, file string, r EtcdRuntime, lang locale.Language, preview func(string) error) error {
-	m, err := Load(root)
-	if err != nil {
-		return err
-	}
+func PublishStackConfig(ctx context.Context, root, alias, file string, p Plan, r EtcdRuntime, lang locale.Language, preview func(string) error) error {
+	m := p.Manifest
 	s, ok := m.Services[alias]
 	c := m.ConfigCenter
 	if !ok || c == nil || s.ConfigKey == "" {
@@ -110,10 +163,11 @@ func PublishStackConfig(ctx context.Context, root, alias, file string, r EtcdRun
 	if err != nil {
 		return err
 	}
-	if err := validateConfigDocument(doc); err != nil {
-		return err
+	index := slices.IndexFunc(p.Services, func(s ServicePlan) bool { return s.Alias == alias })
+	if index < 0 {
+		return fmt.Errorf("missing project configuration for %s", alias)
 	}
-	if err := wire.CheckConfig("service", s.ConfigKey, doc); err != nil {
+	if err := p.Services[index].remoteConfig(c).request.CheckConfig(doc); err != nil {
 		return err
 	}
 	if err := VerifyStackEtcd(ctx, root, m, r); err != nil {
