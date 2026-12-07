@@ -518,12 +518,10 @@ func (r *runtimeState) apply(ctx context.Context, bootstrap bool) error {
 		}
 		return err
 	}
-	// Keep the verified endpoints available to config publish even when startup is refused.
+	// Config repair needs the verified network even when all etcd backends are external.
 	r.Managed = managed
-	if len(managed) > 0 {
-		if err = r.save(r.Stage); err != nil {
-			return err
-		}
+	if err = r.save("checking runtime configuration"); err != nil {
+		return err
 	}
 	for _, alias := range keys(clusters) {
 		c := clusters[alias]

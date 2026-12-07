@@ -473,3 +473,50 @@ func TestManagedGatewayPublication(t *testing.T) {
 		t.Fatalf("wrong service publication: %v", err)
 	}
 }
+
+func TestExternalNetworkConfigRecovery(t *testing.T) {
+	requireEtcdE2E(t)
+	network := privateStackNetwork(t)
+	backend := startEtcdFixture(t, "--network", network, "--network-alias", "config-store")
+	f := newRuntimeFixture(t)
+	cloneFixture(t, f.root, "gateway", "ef15d3bd4c6fa23b1ee951ee1c84e77fd680026d")
+	const key = "/config/gateway"
+	f.edit(func(m *stack.Manifest) {
+		m.Network = &stack.Network{External: f.run("docker", "network", "inspect", "--format", "{{.Name}}", network)}
+		m.Backends = map[string]stack.Backend{"team": {
+			Driver: "etcd", Mode: "external", ClusterID: backend.ClusterID, Endpoints: []string{"http://config-store:2379"},
+		}}
+		m.Gateway = &stack.Gateway{Mode: "managed", Listen: freeAddr(t), Discovery: "static",
+			ConfigFrom: stack.ConfigFrom{Type: "etcd", Backend: "team", Key: key}}
+	})
+	if _, err := backend.Client.Put(t.Context(), key, "operator_note: keep"); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := localRun(f.root, nil, f.cli, "stack", "up"); err == nil || !strings.Contains(out, "config publish gateway") {
+		t.Fatalf("expected configuration recovery instructions: %v %s", err, out)
+	}
+	file := filepath.Join(f.base, "repair.yaml")
+	f.run(f.cli, "stack", "config", "render", "gateway", "--out", file)
+	doc, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, append(doc, []byte("\noperator_note: keep\n")...), 0600); err != nil {
+		t.Fatal(err)
+	}
+	f.run(f.cli, "stack", "config", "publish", "gateway", "--file", file)
+	f.run(f.cli, "stack", "up")
+	if got := f.run("docker", "inspect", "--format", "{{.State.Running}}", f.project+"-gateway"); got != "true" {
+		t.Fatalf("gateway did not resume: %s", got)
+	}
+	// A subsequent failed admission must not leave dev using candidate deployment state.
+	if _, err := backend.Client.Put(t.Context(), key, "incomplete: true"); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := localRun(f.root, nil, f.cli, "stack", "up"); err == nil || !strings.Contains(out, "config publish gateway") {
+		t.Fatalf("expected admission failure: %v %s", err, out)
+	}
+	if out, err := localRun(f.root, nil, f.cli, "stack", "dev", "gateway"); err == nil || !strings.Contains(out, "apply the stack manifest") {
+		t.Fatalf("dev attempted reload on an unconfirmed deployment: %v %s", err, out)
+	}
+}

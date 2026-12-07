@@ -107,6 +107,8 @@ func statusStage(lang locale.Language, stage string) string {
 		return "已部署"
 	case "stopped":
 		return "已停止"
+	case "checking runtime configuration":
+		return "正在校验运行配置"
 	}
 	for _, p := range []struct{ prefix, label string }{
 		{"dev ", "服务重载未完成："}, {"creating network ", "正在创建网络 "}, {"creating ", "正在创建 "}, {"created ", "已创建 "},
