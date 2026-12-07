@@ -20,10 +20,6 @@ func Init(parent string, m Manifest) error {
 	if err := CheckNewDirectory(target); err != nil {
 		return err
 	}
-	manifest, err := yaml.Marshal(m)
-	if err != nil {
-		return err
-	}
 	dir, err := os.OpenRoot(parent)
 	if err != nil {
 		return err
@@ -48,19 +44,17 @@ func Init(parent string, m Manifest) error {
 	}
 	defer func() { _ = stage.Close() }()
 	work := func() error {
-		if err := replaceFile(stage, ManifestFile, nil, manifest, 0644); err != nil {
-			return err
-		}
 		if err := replaceFile(stage, ".gitignore", nil, []byte(".goairix/\nlocal/\n"), 0644); err != nil {
 			return err
 		}
 		if g := m.Gateway; g != nil && g.Mode == "managed" {
-			// Resolve the checkout against the published stack, before writing its ignore rule.
+			// Resolve the checkout against the directory that will contain the published manifest.
 			root, err := canonicalPath(target)
 			if err != nil {
 				return err
 			}
-			checkout, err := canonicalPath(servicePath(root, g.source().Path))
+			source := g.source().Path
+			checkout, err := canonicalPath(servicePath(root, source))
 			if err != nil {
 				return err
 			}
@@ -68,9 +62,21 @@ func Init(parent string, m Manifest) error {
 			if err != nil {
 				return err
 			}
+			if filepath.IsLocal(relative) && !filepath.IsLocal(source) {
+				gateway := *g
+				gateway.Path = relative
+				m.Gateway = &gateway
+			}
 			if err := ignoreNewService(stage, relative, true); err != nil {
 				return err
 			}
+		}
+		manifest, err := yaml.Marshal(m)
+		if err != nil {
+			return err
+		}
+		if err := replaceFile(stage, ManifestFile, nil, manifest, 0644); err != nil {
+			return err
 		}
 		if err := scaffold.InstallSkill(stage); err != nil {
 			return err

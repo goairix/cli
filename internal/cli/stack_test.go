@@ -44,6 +44,46 @@ func TestStackInitPlan(t *testing.T) {
 		t.Fatalf("offline plan wrote files: %v %v", entries, err)
 	}
 }
+
+func TestStackInitPortableGatewayPath(t *testing.T) {
+	parent := t.TempDir()
+	for name, input := range map[string]string{
+		"absolute": filepath.Join(parent, "absolute", "src", "edge"),
+		"reenter":  "../reenter/src/edge",
+	} {
+		t.Run(name, func(t *testing.T) {
+			var out bytes.Buffer
+			answers := "managed\n" + input + "\n\n\n\n\nno\nno\n"
+			if err := Run(t.Context(), parent, []string{"stack", "init", name}, strings.NewReader(answers), &out, true); err != nil {
+				t.Fatal(err)
+			}
+			dir := filepath.Join(parent, name)
+			m, err := stack.Load(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if m.Gateway.Path != "src/edge" {
+				t.Errorf("gateway.path = %q, want src/edge", m.Gateway.Path)
+			}
+			ignore, err := os.ReadFile(filepath.Join(dir, ".gitignore"))
+			if err != nil || !strings.Contains(string(ignore), "\n/src/edge/\n") {
+				t.Fatalf("missing checkout ignore rule: %q, %v", ignore, err)
+			}
+			moved := filepath.Join(parent, name+"-moved")
+			if err := os.Rename(dir, moved); err != nil {
+				t.Fatal(err)
+			}
+			out.Reset()
+			if err := Run(t.Context(), moved, []string{"stack", "plan"}, nil, &out, false); err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(out.String(), filepath.Join(moved, "src", "edge")+" during up") {
+				t.Fatalf("plan did not schedule the relocated gateway checkout: %s", &out)
+			}
+		})
+	}
+}
+
 func TestStackServiceInteractiveDryRun(t *testing.T) {
 	root := t.TempDir()
 	var out bytes.Buffer
