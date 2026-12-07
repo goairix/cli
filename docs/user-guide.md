@@ -29,7 +29,8 @@ goairix help
 | stack 根目录 | `goairix stack plan` | 离线检查清单并查看部署计划 |
 | stack 根目录 | `goairix stack up [--bootstrap]`、`goairix stack status`、`goairix stack down` | 启动、检查和停止部署 |
 | stack 根目录 | `goairix stack dev <alias>` | 按需构建并重载一个已部署的开发服务 |
-| stack 根目录 | `goairix stack config publish <alias> --file <yaml>` | 将业务配置发布到服务绑定的 key |
+| stack 根目录 | `goairix stack config render <目标> --out <新文件>` | 离线导出按当前清单装配的完整配置 |
+| stack 根目录 | `goairix stack config publish <目标> --file <yaml>` | 将完整配置发布到业务服务或托管网关绑定的 etcd key |
 
 交互模式按回车接受方括号中的默认值，可用退格键修改输入，按 Ctrl+C 退出向导。自动化脚本使用完整参数。表中 `[ ]` 表示可选参数，执行时省略方括号。
 
@@ -65,8 +66,8 @@ bind 'set show-all-if-ambiguous on'
 输入完整命令后留一个空格，再按 **Tab**。例如，`goairix stack ` 会列出 `config`、`dev`、`down`、`help`、`init`、`plan`、`service`、`status` 和 `up`，继续输入 `goairix stack service ` 会列出 `add` 和 `new`。只有一个匹配项时，Tab 会直接补齐。
 
 - `goairix new user --go-` 可补全为 `--go-module`。在 `--components http,gr` 后按 Tab，只补全逗号后的组件名。
-- 在 stack 根目录输入 `goairix stack dev `，可补全清单中的服务别名和托管的 `gateway`。`stack config publish` 只列出绑定了 `configKey` 的服务。
-- `stack service add` 和 `--dir` 补全本地目录，`stack config publish <别名> --file` 补全本地文件路径。上述操作均可离线使用。
+- 在 stack 根目录输入 `goairix stack dev `，可补全清单中的服务别名和托管的 `gateway`。`stack config render` 可补全业务服务和托管网关，`stack config publish` 可补全绑定了 etcd 配置键的目标。
+- `stack service add` 和 `--dir` 补全本地目录，`stack config publish <别名> --file` 补全本地文件路径，`stack config render <别名> --out` 补全输出路径。上述操作均可离线使用。
 
 ### 让 AI agent 使用 CLI
 
@@ -175,7 +176,7 @@ goairix module add user
 
 ## 部署多个服务
 
-下面以已有的 `greeter` 和新建的 `catalog` 为例。网关把 HTTP 请求转给两个服务，gRPC 客户端直接连接目标服务。一个三成员 etcd 集群承担远程配置和 gRPC 注册，网关使用文件路由和静态上游。
+下面以已有的 `greeter` 和新建的 `catalog` 为例。网关把 HTTP 请求转给两个服务，gRPC 客户端直接连接目标服务。一个三成员 etcd 集群承担远程配置和 gRPC 注册，网关从文件加载完整配置，使用静态上游。
 
 ### 初始化 stack 和托管后端
 
@@ -206,7 +207,7 @@ registry:
 gateway:
   mode: managed
   listen: "127.0.0.1:18080"
-  routesFrom: {type: file}
+  configFrom: {type: file}
   discovery: static
 ```
 
@@ -221,16 +222,18 @@ gateway:
   repo: git@github.com:your-team/shop-gateway.git
   branch: dev
   listen: "127.0.0.1:18080"
-  routesFrom: {type: file}
+  configFrom: {type: file}
   discovery: static
 ```
 
 `goairix stack plan` 可离线查看源码位置。首次 `stack up` 克隆缺失的仓库，使用工作目录中的 `deploy/docker/gateway.Dockerfile` 构建，向容器的 `8080` 端口转发流量。网关使用独立的 Git 仓库，自动克隆的目录会加入 stack 的 `.gitignore`。已有目录始终使用当前分支及本地修改；需要同步或切换分支时，在网关仓库中执行 Git 命令。
 
+托管和外部网关都用 `gateway.configFrom` 指定**整份 `gateway.yaml` 的来源**。旧清单中的 `routesFrom` 仍可读取，键值和路径沿用原配置。迁移时把字段名换成 `configFrom`，一份清单只能用其中一种拼法。如果外部网关原来提供的文件或 etcd 值只有 `routes`，请让维护者提供当前运行的完整配置。
+
 项目可以在 `cmd/gateway` 中装配自己的中间件，并在仓库根目录的 `gateway.yaml` 中维护鉴权、超时、日志等策略。stack 根据清单注入监听地址、发现后端和服务绑定。同一前缀、上游服务和 `strip_prefix` 匹配时保留项目定义的路由策略；同名或同前缀的路由目标、前缀或剥离规则冲突时，部署会报错。项目路由覆盖某个前缀时，若 stack 要在其下添加更具体的路由，需在 `gateway.yaml` 中显式声明该子路由及其鉴权策略。匹配方式与网关一致，按最长字面前缀匹配。文件模式将装配后的整份配置挂载给网关。要把托管网关的配置交给 etcd，在现有的 `gateway` 段中设置：
 
 ```yaml
-  routesFrom:
+  configFrom:
     type: etcd
     backend: shared
     key: /shop/dev/config/gateway.yaml
@@ -300,6 +303,27 @@ curl -sS 'http://127.0.0.1:18080/api/catalog/v1/hello?name=Goairix'
 goairix stack config publish catalog --file local/catalog.yaml
 ```
 
+### 离线查看配置和修复启动失败
+
+在 stack 根目录运行 `stack plan`，查看清单指定的文件或 etcd key，以及网关发现上游的方式。`stack status` 可核对当前容器启动时实际指定的来源。注册发现使用 etcd 的网关也可以从文件读取配置；看到注册记录不能据此确定网关配置已发布或应用已热加载。
+
+目标可填写业务服务别名，托管网关使用 `gateway`。运行 `render` 可按当前源码和 stack 清单重新装配完整 YAML。先检出相关项目，指定一个父目录已存在的新文件。输出权限为 `0600`，适合放在已被 Git 忽略的 `local/` 目录。
+
+```sh
+mkdir -p local
+goairix stack config render catalog --out local/catalog.base.yaml
+goairix stack config render gateway --out local/gateway.base.yaml
+```
+
+如果启动提示服务配置缺少 `app.name`，或提示网关配置不完整，先运行 `goairix stack status` 找到 etcd-manager 地址。在管理页面查看报错 key 的现有值，把需要保留的远程修改合入刚生成的 YAML，再发布对应目标并重试启动。修复托管网关时可以运行以下两条命令。
+
+```sh
+goairix stack config publish gateway --file local/gateway.base.yaml
+goairix stack up
+```
+
+`render` 读取本地输入。远端的业务值、鉴权策略或凭据可能已经单独更新，发布前请核对合并结果。文件模式可直接渲染，`publish` 需要目标绑定 etcd key。外部网关的配置由维护者发布。
+
 `stack up` 和 `publish` 都会对照该服务本地配置与 `seedFile` 装配出的字段。远程文档可以修改业务值、增添字段或调整列表内容。服务配置需保留项目声明的顶层配置段和 `app.name`。段内可以省略使用应用默认值的选项，已填写的映射和列表需保持对应结构。例如，本地有 `hello.max_name_runes` 时，只提交一份含 `app.name` 的 YAML 会在预览前报错。
 
 `publish` 预览目标集群、key 和修订号，再用整份文件替换当前文档。若期间发生并发修改，先核对最新值，再重新发布。
@@ -335,9 +359,9 @@ cat .goairix/manager-shared/admin-password
 
 首次启动时 CLI 从锁定提交构建上游前后端镜像，并在隔离容器中设置随机管理员密码。只有 Web 页面发布到本机回环地址。重新创建容器后端口可能改变，可用 `stack status` 查询。
 
-管理端按本后端实际绑定的 `configCenter.keyPrefix`、`registry.http.prefix` 和 `registry.grpc.prefix` 创建环境。例如前缀分别为 `/dao/dev/config/`、`/dao/dev/gw-services/` 和 `/dao/dev/grpc-services/` 时，公共根为 `/dao/dev/`。网关路由配置另由 `gateway.routesFrom` 指定。只有集群而没有这些绑定时，直接使用集群状态和 KV 页面。相对路径和绝对路径无法共用一个根时，CLI 分别创建环境。v0.1.0 的 HTTP 服务页面无法表示 `gw-services/` 这样的单段相对前缀，此类键可在 KV 页面查看。
+管理端按本后端实际绑定的 `configCenter.keyPrefix`、`registry.http.prefix` 和 `registry.grpc.prefix` 创建环境。例如前缀分别为 `/dao/dev/config/`、`/dao/dev/gw-services/` 和 `/dao/dev/grpc-services/` 时，公共根为 `/dao/dev/`。网关完整配置的来源由 `gateway.configFrom` 指定。选择 etcd 时可在对应集群的 KV 页面按该配置键查看完整 YAML。只有集群而没有这些绑定时，直接使用集群状态和 KV 页面。相对路径和绝对路径无法共用一个根时，CLI 分别创建环境。v0.1.0 的 HTTP 服务页面无法表示 `gw-services/` 这样的单段相对前缀，此类键可在 KV 页面查看。
 
-`stack up` 会通过 Web 入口检查管理端 API。首次启动在这一步成功前中断，如果重试时修改了前缀，CLI 会按新前缀重新初始化，并将上次尝试的数据库和凭据一起保存在 `.goairix/manager-<后端名>.unconfirmed-*`。
+`stack up` 确认托管集群身份后，先启动管理端并通过 Web 入口检查 API，再校验和初始化网关及服务配置。后续配置校验失败时，管理端仍可用于查看和修复原值。首次启动在这一步成功前中断，如果重试时修改了前缀，CLI 会按新前缀重新初始化，并将上次尝试的数据库和凭据一起保存在 `.goairix/manager-<后端名>.unconfirmed-*`。
 
 首次启动成功后，可在页面修改前缀、环境名称和账号密码。`down` 后再 `up` 会复用管理端的 SQLite 数据库和 JWT 密钥。备份时同时保留 etcd 数据卷和整个 `.goairix/manager-<后端名>/` 私有目录，后者包含账号、审计记录和密钥。
 
@@ -356,8 +380,8 @@ goairix stack dev catalog
 | 业务服务的 Go 代码 | 运行 `goairix stack dev catalog` |
 | 使用本地配置的服务 | 修改 `configs/config.yaml`（或 `configFile` 指定的文件）后，运行 `goairix stack dev catalog` |
 | 使用 etcd 的服务 | 在 `services.catalog.configKey` 对应的完整文档中修改业务字段。可在 etcd-manager 中编辑，或用 `goairix stack config publish catalog --file local/catalog.yaml` 发布整份文档。重载进程仍会读取同一个远程 key |
-| 托管网关的源码或文件配置 | 修改 Go 代码后运行 `goairix stack dev gateway`。使用 `routesFrom.type: file` 时，编辑项目中的 `gateway.yaml` 后也运行该命令 |
-| 使用 etcd 的托管网关 | 首次初始化后，路由、全局前缀和鉴权策略在 `gateway.routesFrom.key` 指向的网关文档中维护。更改 stack 中的路由前缀时，同步该文档的 `routes`。使用静态发现时，更改服务**容器端口**还需同步 `discovery.static.services` 中对应的端口 |
+| 托管网关的源码或文件配置 | 修改 Go 代码后运行 `goairix stack dev gateway`。使用 `configFrom.type: file` 时，编辑项目中的 `gateway.yaml` 后也运行该命令 |
+| 使用 etcd 的托管网关 | 首次初始化后，路由、全局前缀和鉴权策略在 `gateway.configFrom.key` 指向的网关文档中维护。更改 stack 中的路由前缀时，同步该文档的 `routes`。使用静态发现时，更改服务**容器端口**还需同步 `discovery.static.services` 中对应的端口 |
 | 宿主机 HTTP 映射 | 在 `services.catalog.http.publish` 填写或删除宿主机地址，运行 `goairix stack up`。例如从 `127.0.0.1:8081` 改为 `127.0.0.1:8082` 只改变本机直连地址，托管网关仍使用服务的容器端口 |
 
 对使用 etcd 的目标，`stack dev` 在构建成功后、替换容器前，会使用该目标的运行时读取凭据检查其 key。服务按项目配置检查完整性，托管网关按当前已部署服务检查路由和静态上游。key 已删除、凭据无法读取，或配置不符合要求时，命令会保留旧容器；恢复远程配置后再重试。源码构建失败时旧实例也会继续运行。替换实例期间服务可能短暂不可用；若新实例启动失败，可用 `goairix stack status` 查看待恢复的服务，修正配置后重新执行重载命令。
@@ -385,15 +409,15 @@ configCenter:
   publishAuth: {usernameEnv: CONFIG_WRITER, passwordEnv: CONFIG_WRITER_PASSWORD}
 ```
 
-启动时 CLI 先用读取凭据检查服务 key。已有配置保留原值；缺失时，CLI 使用 `configCenter.publishAuth` 在目标 key 上执行事务，仅当 key 仍不存在时写入。首次创建需要该 key 的读写权限。托管网关使用外部 etcd 时，可同样在 `gateway.routesFrom` 下用 `auth` 和 `publishAuth` 分开配置读取和发布账号。省略相应凭据时沿用后端的 `auth`。配置、网关路由、HTTP 注册和 gRPC 注册可以引用同一后端名称，也可以分别引用独立集群。同一集群中应为这些用途分配独立的 key 或前缀。
+启动时 CLI 先用读取凭据检查服务 key。已有配置保留原值；缺失时，CLI 使用 `configCenter.publishAuth` 在目标 key 上执行事务，仅当 key 仍不存在时写入。首次创建需要该 key 的读写权限。托管网关使用外部 etcd 时，可同样在 `gateway.configFrom` 下用 `auth` 和 `publishAuth` 分开配置读取和发布账号。省略相应凭据时沿用后端的 `auth`。业务配置、网关配置、HTTP 注册和 gRPC 注册可以引用同一后端名称，也可以分别引用独立集群。同一集群中应为这些用途分配独立的 key 或前缀。
 
 ### 使用已有 HTTP 网关
 
-在 stack 清单中设置 `gateway.mode: external` 和 `gateway.baseURL`。网关由其维护者运行和更新。根据它获取上游地址的方式选择接入模式。
+在 stack 清单中设置 `gateway.mode: external` 和 `gateway.baseURL`。网关由其维护者运行和更新。旧版生成的 `.goairix/gateway-routes.yaml` 片段已停用。请在维护方的完整配置中管理路由和上游。根据网关获取上游地址的方式选择接入模式。
 
 | 网关如何找到上游 | stack 如何接入 |
 | --- | --- |
-| 静态地址 | 设置 `discovery: static`，为服务填写从网关可达的 `http.publish` 和路由。运行 `up` 后，将 `.goairix/gateway-routes.yaml` 中的路由及上游交给网关维护者部署 |
+| 静态地址 | 设置 `discovery: static`，为服务填写从网关可达的 `http.publish` 和路由。网关维护者在自己的完整配置里设置 `routes`，并把 `discovery.static.services` 的上游指向该发布地址 |
 | etcd 实例发现 | 设置 `discovery: registry`，让 `registry.http` 指向网关订阅的集群和前缀。服务需要 `gateway` 组件和已开启的 HTTP 监听。填写共享的 `network.external` 和真实 `app.name` 对应的 `gateway.pools` 策略 |
 
 静态接入可以直接使用前面生成的 `greeter`。将以下字段合并进 stack 清单，把 `192.0.2.10` 换成部署主机上网关可达的实际 IP。服务在容器内仍监听自己的 HTTP 端口。
@@ -402,7 +426,7 @@ configCenter:
 gateway:
   mode: external
   baseURL: "https://gateway.internal"
-  routesFrom: {type: file}
+  configFrom: {type: file}
   discovery: static
 services:
   greeter:
@@ -412,7 +436,7 @@ services:
       route: {prefix: /api/greeter, stripPrefix: true}
 ```
 
-动态接入的清单片段如下。示例中的 `shared` 指上面声明的已有后端，`shop-edge` 是网关已加入的 Docker 网络。若 etcd 开启鉴权，为路由读取与实例注册配置各自的凭据。
+动态接入的清单片段如下。示例中的 `shared` 指上面声明的已有后端，`shop-edge` 是网关已加入的 Docker 网络。若 etcd 开启鉴权，为读取网关完整配置和注册实例配置各自的凭据。
 
 ```yaml
 network: {external: shop-edge}
@@ -421,12 +445,12 @@ registry:
 gateway:
   mode: external
   baseURL: "https://gateway.internal"
-  routesFrom: {type: etcd, backend: shared, key: /shop/routes}
+  configFrom: {type: etcd, backend: shared, key: /shop/config/gateway.yaml}
   discovery: registry
   pools: {orders: dedicated}
 ```
 
-`orders` 必须与服务的 `app.name` 一致。选择 `dedicated` 时，CLI 会检查池中是否已有其他实例。网关维护者允许共用同一池时可选 `join`。已有路由的目标和前缀剥离设置须与清单匹配。网关使用文件路由时，将当前路由文件放入 stack 目录，并设置 `routesFrom: {type: file, file: local/routes.yaml}`。
+`orders` 必须与服务的 `app.name` 一致。选择 `dedicated` 时，CLI 会检查池中是否已有其他实例。网关维护者允许共用同一池时可选 `join`。已有路由的目标和前缀剥离设置须与清单匹配。使用文件时，将维护者提供的完整配置放入 stack 目录，并设置 `configFrom: {type: file, file: local/gateway.yaml}`。使用 etcd 时，维护者需事先发布完整配置。stack 从该文件或 key 读取配置，校验路由绑定。选择 `join` 时必须能核实现有路由。
 
 可在服务的 `http` 绑定中配置只读探测，例如 `probe: {path: /api/orders/version, contains: "orders-service"}`。使用该服务真实存在且能识别上游的接口，`status` 才能验证实际转发。HTTPS 探测需要令牌时，可用 `bearerEnv` 引用环境变量。
 

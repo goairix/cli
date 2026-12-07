@@ -35,8 +35,10 @@ description: 使用 goairix CLI 创建和扩展 Go 服务、添加 DDD 业务模
 
 在已部署的 stack 中，按变更范围执行相应命令。
 
-- 修改 Go 代码或静态模式下的本地配置后，完成一批编辑再运行一次 `goairix stack dev catalog`。修改托管网关源码或文件路由时使用 `goairix stack dev gateway`。etcd 模式下在 `gateway.routesFrom.key` 对应的完整文档中维护网关路由与静态上游。
+- 修改 Go 代码或静态模式下的本地配置后，完成一批编辑再运行一次 `goairix stack dev catalog`。修改托管网关源码或本地网关配置时使用 `goairix stack dev gateway`。etcd 模式下在 `gateway.configFrom.key` 对应的完整文档中维护网关路由与静态上游。
 - 修改 etcd 中的业务配置时，先用 `goairix stack plan` 核对 `catalog` 的配置 key，例如前缀为 `/shop/config/` 时应显示 `/shop/config/catalog`。将要发布的完整业务配置写入 `local/catalog.yaml`，然后执行 `goairix stack config publish catalog --file local/catalog.yaml`。
+- 启动报配置不完整时，用 `goairix stack status` 查托管 etcd 管理地址和目标来源。运行 `goairix stack config render catalog --out local/catalog.base.yaml` 导出本地装配结果，将远端已有修改合入后再发布，最后运行 `goairix stack up`。输出路径的父目录须存在，文件须是新文件。
+- 网关的 `gateway.configFrom` 始终指向完整配置。托管网关可以 `render gateway`，绑定 etcd 时可用 `goairix stack config publish gateway --file local/gateway.yaml`。外部网关由其维护方发布，stack 只读校验。
 - 修改 stack 清单、服务标识或部署拓扑后，先查看 `goairix stack plan`，再用 `goairix stack up` 应用。重载失败时用 `goairix stack status` 查看待恢复的服务。
 
 已有目录可运行 `goairix skill install` 单独安装本技能。CLI 的完整选项和配置示例见[使用手册](https://github.com/goairix/cli/blob/main/docs/user-guide.md)。
