@@ -16,9 +16,16 @@ import (
 func TestStackDevOnlyAppliesOnCommand(t *testing.T) {
 	f := newRuntimeFixture(t)
 	addr := freeAddr(t)
+	upstream := cloneFixture(t, f.base, "gateway", "ef15d3bd4c6fa23b1ee951ee1c84e77fd680026d")
+	f.run("git", "-C", upstream, "switch", "-c", "custom-edge")
+	if err := os.WriteFile(filepath.Join(upstream, "gateway.yaml"), []byte("server: {shutdown_timeout: 3s}\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	f.run("git", "-C", upstream, "add", "gateway.yaml")
+	f.run("git", "-C", upstream, "-c", "user.name=Test", "-c", "user.email=test@local", "commit", "-qm", "project gateway")
 	f.edit(func(m *stack.Manifest) {
 		m.Backends = map[string]stack.Backend{"shared": {Driver: "etcd", Mode: "managed", Members: 1}}
-		m.Gateway = &stack.Gateway{Mode: "managed", Listen: addr, RoutesFrom: stack.RoutesFrom{Type: "file"}, Discovery: "static"}
+		m.Gateway = &stack.Gateway{Mode: "managed", Path: "edge", Repo: upstream, Branch: "custom-edge", Listen: addr, RoutesFrom: stack.RoutesFrom{Type: "file"}, Discovery: "static"}
 	})
 	for _, name := range []string{"passport", "catalog"} {
 		f.run(f.cli, "stack", "service", "new", name, "--go-module", "example.com/"+name, "--components", "http")
@@ -123,4 +130,37 @@ func TestStackDevOnlyAppliesOnCommand(t *testing.T) {
 			t.Fatalf("%s restarted during dev", name)
 		}
 	}
+	// A project-level transport middleware is picked up from the dirty checkout.
+	const custom = `package main
+import "net/http"
+type projectTransport struct { next http.RoundTripper }
+func (p projectTransport) RoundTrip(r *http.Request)(*http.Response,error) {
+	response,err:=p.next.RoundTrip(r)
+	if err==nil { response.Header.Set("X-Project-Gateway","custom-edge") }
+	return response,err
+}
+func init(){ http.DefaultTransport=projectTransport{next:http.DefaultTransport} }
+`
+	if err := os.WriteFile(filepath.Join(f.root, "edge", "cmd", "gateway", "project_transport.go"), []byte(custom), 0600); err != nil {
+		t.Fatal(err)
+	}
+	before := identity("passport")
+	f.run(f.cli, "stack", "dev", "gateway")
+	res, err := client.Get("http://" + addr + "/api/passport/hello?name=Ada")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = res.Body.Close() }()
+	if res.StatusCode != http.StatusOK || res.Header.Get("X-Project-Gateway") != "custom-edge" {
+		t.Fatalf("project middleware: %s %v", res.Status, res.Header)
+	}
+	if identity("gateway") == others["gateway"] || identity("passport") != before {
+		t.Fatal("unexpected container replacement during gateway rebuild")
+	}
+	for name, id := range others {
+		if name != "gateway" && identity(name) != id {
+			t.Fatalf("gateway reload restarted %s", name)
+		}
+	}
+
 }

@@ -60,17 +60,14 @@ func (r *runtimeState) reloadDev(ctx context.Context, alias string, lang locale.
 	if err != nil {
 		return err
 	}
+	gateway := alias == "gateway" && m.Gateway != nil && m.Gateway.Mode == "managed"
 	binding, ok := m.Services[alias]
-	if !ok {
+	if !gateway && !ok {
 		return locale.Errorf("unknown stack service %q", "stack 中没有服务 %q", alias)
 	}
 	i := slices.IndexFunc(r.Services, func(o serviceObservation) bool { return o.Alias == alias })
-	if i < 0 || (r.Stage != "applied" && r.Stage != "dev "+alias) || !reflect.DeepEqual(m, r.AppliedManifest) {
+	if (!gateway && i < 0) || (r.Stage != "applied" && r.Stage != "dev "+alias) || !reflect.DeepEqual(m, r.AppliedManifest) {
 		return locale.Errorf("apply the stack manifest with stack up before running stack dev %s", "请先用 stack up 部署当前清单，再运行 stack dev %s", alias)
-	}
-	s, err := resolveService(r.root, alias, binding, m)
-	if err != nil {
-		return err
 	}
 	var lock imageLock
 	if exists, err := readPlanLock(r.root, &lock); err != nil {
@@ -82,13 +79,43 @@ func (r *runtimeState) reloadDev(ctx context.Context, alias string, lang locale.
 	if err != nil {
 		return err
 	}
-	if err := checkDevTopology(doc.previous.Services[alias], m, s, r.Services[i]); err != nil {
-		return err
-	}
-	// Build with just this service's Compose inputs, including its own namespace holder when required.
+	// Build only the target; keep every unrelated entry exactly as it was deployed.
 	previous := doc.previous
 	doc.previous = nil
-	if err := r.renderService(doc, m, s, lock); err != nil {
+	p := Plan{Manifest: m}
+	if gateway {
+		p.gateway, err = resolveGateway(r.root, m.Gateway)
+		if err != nil {
+			return err
+		}
+		// Gateway upstreams must describe running instances, even if their working trees have changed.
+		for _, o := range r.Services {
+			var deployed struct{ Environment map[string]string }
+			node := previous.Services[o.Alias]
+			if err := node.Decode(&deployed); err != nil {
+				return err
+			}
+			name := deployed.Environment["APP_NAME"]
+			if name == "" {
+				return fmt.Errorf("missing deployed service identity for %s; run stack up", o.Alias)
+			}
+			p.Services = append(p.Services, ServicePlan{Alias: o.Alias, Name: name, HTTPPort: o.HTTP, Binding: m.Services[o.Alias]})
+		}
+		err = r.renderGateway(p, doc.Services, lock)
+	} else {
+		s, err := resolveService(r.root, alias, binding, m)
+		if err != nil {
+			return err
+		}
+		if err := checkDevTopology(previous.Services[alias], m, s, r.Services[i]); err != nil {
+			return err
+		}
+		p.Services = []ServicePlan{s}
+		if err := r.renderService(doc, m, s, lock); err != nil {
+			return err
+		}
+	}
+	if err != nil {
 		return err
 	}
 	if err := r.checkDevNetworks(ctx, doc); err != nil {
@@ -115,14 +142,18 @@ func (r *runtimeState) reloadDev(ctx context.Context, alias string, lang locale.
 	if _, err := r.compose(ctx, "build", alias); err != nil {
 		return err
 	}
-	p := Plan{Manifest: m, Services: []ServicePlan{s}}
 	// Keep a failed activation retryable, including failures while recording its Compose file.
 	defer func() {
 		if retErr != nil {
 			retErr = errors.Join(retErr, r.save("dev "+alias))
 		}
 	}()
-	if err := r.startBusiness(ctx, doc, p, &s, lock); err != nil {
+	if gateway {
+		err = r.startGateway(ctx, doc, lock.Builder)
+	} else {
+		err = r.startBusiness(ctx, doc, p, &p.Services[0], lock)
+	}
+	if err != nil {
 		return err
 	}
 	r.composeOverride = ""
@@ -136,7 +167,9 @@ func (r *runtimeState) reloadDev(ctx context.Context, alias string, lang locale.
 	if err := r.writeCompose(doc); err != nil {
 		return err
 	}
-	r.Services[i] = observations(Plan{Manifest: m, Services: []ServicePlan{s}})[0]
+	if !gateway {
+		r.Services[i] = observations(p)[0]
+	}
 	return r.save("applied")
 }
 

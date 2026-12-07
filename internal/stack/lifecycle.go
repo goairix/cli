@@ -498,10 +498,7 @@ func (r *runtimeState) apply(ctx context.Context, bootstrap bool) error {
 		return err
 	}
 	if _, ok := doc.Services["gateway"]; ok && m.Gateway != nil && m.Gateway.Mode == "managed" {
-		if _, err = r.start(ctx, doc, "gateway"); err != nil {
-			return err
-		}
-		if err = waitListening(ctx, l.Builder, r.Resources[r.Project+"-gateway"][0].ID, serviceObservation{Alias: "gateway", HTTP: 8080}); err != nil {
+		if err = r.startGateway(ctx, doc, l.Builder); err != nil {
 			return err
 		}
 	}
@@ -566,6 +563,13 @@ func (r *runtimeState) apply(ctx context.Context, bootstrap bool) error {
 }
 
 // startBusiness uses the same listener and registration checks for deployment and local reloads.
+func (r *runtimeState) startGateway(ctx context.Context, doc *composeFile, builder string) error {
+	if _, err := r.start(ctx, doc, "gateway"); err != nil {
+		return err
+	}
+	return waitListening(ctx, builder, r.Resources[r.Project+"-gateway"][0].ID, serviceObservation{Alias: "gateway", HTTP: 8080})
+}
+
 func (r *runtimeState) startBusiness(ctx context.Context, doc *composeFile, p Plan, s *ServicePlan, l imageLock) error {
 	var err error
 	nsID := ""
