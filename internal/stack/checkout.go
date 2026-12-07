@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"maps"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -132,72 +133,124 @@ func prepareServiceSources(ctx context.Context, root string, m Manifest) (Plan, 
 		if err != nil {
 			return Plan{}, err
 		}
-		for _, service := range preview.Services {
-			if service.PendingClone {
-				if err := cloneService(ctx, root, service); err != nil {
-					return Plan{}, locale.Errorf("clone service %s (branch %s): %w", "克隆服务 %s（分支 %s）：%w", service.Alias, service.Binding.Branch, err)
-				}
-			}
+		if err := checkoutMissing(ctx, root, m, preview.Services); err != nil {
+			return Plan{}, err
 		}
 		break
 	}
 	return BuildPlan(root, m)
 }
 
-// Publish a complete checkout without replacing a directory created while Git was running.
-func cloneService(ctx context.Context, root string, service ServicePlan) (err error) {
+// Keep each Git checkout private until the whole deployment plan (including
+// cross-service identities and shared env files) validates against its contents.
+func checkoutMissing(ctx context.Context, root string, m Manifest, services []ServicePlan) (err error) {
 	stack, err := os.OpenRoot(root)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = stack.Close() }()
-	path := filepath.Clean(service.Binding.Path)
-	if err := stack.MkdirAll(filepath.Dir(path), 0755); err != nil {
-		return err
+	type checkout struct {
+		service           ServicePlan
+		parent, candidate *os.Root
+		temp              string
 	}
-	parent, err := stack.OpenRoot(filepath.Dir(path))
-	if err != nil {
-		return err
-	}
-	defer func() { _ = parent.Close() }()
-	temp := ".goairix-clone-" + rand.Text()
-	if err := parent.Mkdir(temp, 0700); err != nil {
-		return err
-	}
-	candidate, err := parent.OpenRoot(temp)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = candidate.Close() }()
-	defer func() {
+	var pending []checkout
+	staged := map[string]string{}
+	for _, s := range services {
+		if !s.PendingClone {
+			continue
+		}
+		parentPath := filepath.Dir(filepath.Clean(s.Binding.Path))
+		if err := stack.MkdirAll(parentPath, 0755); err != nil {
+			return err
+		}
+		var parent *os.Root
+		parent, err = stack.OpenRoot(parentPath)
 		if err != nil {
-			if _, statErr := parent.Lstat(temp); !errors.Is(statErr, os.ErrNotExist) {
+			return err
+		}
+		defer func() { _ = parent.Close() }()
+		temp := ".goairix-clone-" + rand.Text()
+		if err := parent.Mkdir(temp, 0700); err != nil {
+			return err
+		}
+		var candidate *os.Root
+		candidate, err = parent.OpenRoot(temp)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = candidate.Close() }()
+		defer func() {
+			if _, e := parent.Lstat(temp); !errors.Is(e, os.ErrNotExist) {
 				err = errors.Join(err, scaffold.RemoveCandidate(parent, candidate, temp))
 			}
+		}()
+		if err := scaffold.CloneBranch(ctx, candidate, s.Binding.Repo, s.Binding.Branch); err != nil {
+			return locale.Errorf("clone service %s (branch %s): %w", "克隆服务 %s（分支 %s）：%w", s.Alias, s.Binding.Branch, err)
 		}
-	}()
-	if err := scaffold.CloneBranch(ctx, candidate, service.Binding.Repo, service.Binding.Branch); err != nil {
+		staged[s.Path] = filepath.Join(parentPath, temp)
+		pending = append(pending, checkout{s, parent, candidate, temp})
+	}
+
+	// Rebase only paths that point inside an unpublished checkout.
+	rebase := func(path string) (string, error) {
+		if path == "" {
+			return "", nil
+		}
+		abs, err := canonicalPath(servicePath(root, path))
+		if err != nil {
+			return "", err
+		}
+		for target, temp := range staged {
+			if rel, err := filepath.Rel(target, abs); err == nil && filepath.IsLocal(rel) {
+				return filepath.Join(temp, rel), nil
+			}
+		}
+		return path, nil
+	}
+	view := m
+	view.Services = maps.Clone(m.Services)
+	for alias, s := range view.Services {
+		if s.Path, err = rebase(s.Path); err != nil {
+			return err
+		}
+		if s.EnvFile, err = rebase(s.EnvFile); err != nil {
+			return err
+		}
+		view.Services[alias] = s
+	}
+	view.Backends = maps.Clone(m.Backends)
+	for alias, b := range view.Backends {
+		if b.TLS.CAFile, err = rebase(b.TLS.CAFile); err != nil {
+			return err
+		}
+		view.Backends[alias] = b
+	}
+	if _, err := BuildPlan(root, view); err != nil {
 		return err
 	}
-	if _, err := scaffold.ReadProject(candidate); err != nil {
-		return err
+	for _, c := range pending {
+		path := filepath.Clean(c.service.Binding.Path)
+		target, err := cloneDestination(root, path)
+		if err != nil {
+			return err
+		}
+		if target != c.service.Path {
+			return fmt.Errorf("checkout path changed: %s", path)
+		}
+		if err := checkOpenPath(c.parent, filepath.Dir(target)); err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(root, target)
+		if err != nil {
+			return err
+		}
+		if err := ignoreNewService(stack, rel, true); err != nil {
+			return err
+		}
+		if err := scaffold.PublishCandidate(c.parent, c.candidate, c.temp, filepath.Base(target)); err != nil {
+			return err
+		}
 	}
-	target, err := cloneDestination(root, path)
-	if err != nil {
-		return err
-	}
-	if target != service.Path {
-		return fmt.Errorf("checkout path changed: %s", path)
-	}
-	if err := checkOpenPath(parent, filepath.Dir(target)); err != nil {
-		return err
-	}
-	rel, err := filepath.Rel(root, target)
-	if err != nil {
-		return err
-	}
-	if err := ignoreNewService(stack, rel, true); err != nil {
-		return err
-	}
-	return scaffold.PublishCandidate(parent, candidate, temp, filepath.Base(target))
+	return nil
 }

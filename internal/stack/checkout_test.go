@@ -143,3 +143,32 @@ func TestValidateServiceSource(t *testing.T) {
 		}
 	}
 }
+
+func TestRejectInvalidCheckoutBeforePublication(t *testing.T) {
+	root, remote := t.TempDir(), t.TempDir()
+	serviceFixture(t, remote, "hello", "example.com/hello")
+	fixtureGit(t, remote, "init", "-qb", "dev")
+	fixtureGit(t, remote, "add", ".")
+	fixtureGit(t, remote, "-c", "user.name=Test", "-c", "user.email=test@local", "commit", "-qm", "valid")
+	fixtureGit(t, remote, "switch", "-qc", "broken")
+	fixtureGit(t, remote, "rm", "configs/config.yaml")
+	fixtureGit(t, remote, "-c", "user.name=Test", "-c", "user.email=test@local", "commit", "-qm", "missing config")
+	s := Service{Path: "hello", Repo: remote, Branch: "broken"}
+	m := Manifest{Name: "demo", SchemaVersion: 1, Services: map[string]Service{"hello": s}}
+	writeTestFile(t, filepath.Join(root, ".gitignore"), "local/\n")
+	if _, err := prepareServiceSources(t.Context(), root, m); err == nil {
+		t.Fatal("invalid service accepted")
+	}
+	entries, err := os.ReadDir(root)
+	if err != nil || len(entries) != 1 || entries[0].Name() != ".gitignore" {
+		t.Fatalf("published rejected checkout: %v %v", entries, err)
+	}
+	if b, err := os.ReadFile(filepath.Join(root, ".gitignore")); err != nil || string(b) != "local/\n" {
+		t.Fatal("changed ignore rules", err)
+	}
+	s.Branch = "dev"
+	m.Services["hello"] = s
+	if _, err := prepareServiceSources(t.Context(), root, m); err != nil {
+		t.Fatal(err)
+	}
+}
