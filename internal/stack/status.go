@@ -107,6 +107,8 @@ func statusStage(lang locale.Language, stage string) string {
 		return "已部署"
 	case "stopped":
 		return "已停止"
+	case "preparing deployment":
+		return "正在准备部署"
 	case "checking runtime configuration":
 		return "正在校验运行配置"
 	}

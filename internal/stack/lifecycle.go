@@ -398,6 +398,10 @@ func (r *runtimeState) apply(ctx context.Context, bootstrap bool) error {
 	if err != nil {
 		return err
 	}
+	// Mark the deployment pending before replacing the network or Compose inputs used by stack dev.
+	if err = r.save("preparing deployment"); err != nil {
+		return err
+	}
 	external := m.Network != nil && m.Network.External != "" && len(clusters) == 0
 	r.Network = r.Project + "-net"
 	if external {

@@ -538,6 +538,25 @@ func TestExternalNetworkConfigRecovery(t *testing.T) {
 	if got := f.run("docker", "inspect", "--format", "{{.State.Running}}", f.project+"-gateway"); got != "true" {
 		t.Fatalf("gateway did not resume: %s", got)
 	}
+	// A failed candidate build leaves the deployed gateway serving, but cannot authorize a targeted reload.
+	gatewayID := f.run("docker", "inspect", "--format", "{{.Id}}", f.project+"-gateway")
+	broken := filepath.Join(f.root, "gateway", "cmd", "gateway", "fixture_build.go")
+	if err := os.WriteFile(broken, []byte("package main\nvar _ = missingBuildFixture\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := localRun(f.root, nil, f.cli, "stack", "up"); err == nil || !strings.Contains(out, "docker compose") {
+		t.Fatalf("expected the candidate gateway build to fail: %v %s", err, out)
+	}
+	if err := os.Remove(broken); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := localRun(f.root, nil, f.cli, "stack", "dev", "gateway"); err == nil || !strings.Contains(out, "apply the stack manifest") {
+		t.Fatalf("dev used an unconfirmed Compose file after build failure: %v %s", err, out)
+	}
+	if got := f.run("docker", "inspect", "--format", "{{.Id}} {{.State.Running}}", f.project+"-gateway"); got != gatewayID+" true" {
+		t.Fatalf("failed build disturbed the running gateway: %s", got)
+	}
+	f.run(f.cli, "stack", "up")
 	// A subsequent failed admission must not leave dev using candidate deployment state.
 	if _, err := backend.Client.Put(t.Context(), key, "incomplete: true"); err != nil {
 		t.Fatal(err)
