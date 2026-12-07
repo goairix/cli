@@ -6,11 +6,12 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
-	"github.com/goairix/cli/internal/scaffold"
 	"io/fs"
 	"os"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/goairix/cli/internal/scaffold"
 )
 
 func syncDirectory(r *os.Root, path string) error {
