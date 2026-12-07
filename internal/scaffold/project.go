@@ -15,7 +15,7 @@ import (
 )
 
 // Version identifies the CLI that writes a new project record.
-const Version = "v0.5.0"
+const Version = "v0.6.0"
 
 // TemplateLock identifies the exact archive and upstream layout used at creation.
 type TemplateLock struct {
