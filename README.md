@@ -48,6 +48,7 @@ curl -sS 'http://127.0.0.1:8080/v1/hello?name=Goairix'
 
 ## 文档与示例
 
+- [zsh 和 Bash 命令补全](docs/user-guide.md#命令补全) · 启用 Tab 补全，列出子命令、组件和 stack 服务。
 - [CLI 使用手册](docs/user-guide.md) · 组件选择、已有项目扩展、DDD 模块、网关与 etcd 接入、Compose 部署和故障排查。
 - [example-order](https://github.com/goairix/example-order) · 从 HTTP 接收请求，通过 gRPC 调用下游服务。
 - [example-user](https://github.com/goairix/example-user) · 提供 gRPC 服务，演示实例注册和健康检查。

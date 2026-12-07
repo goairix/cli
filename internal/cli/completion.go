@@ -1,0 +1,224 @@
+package cli
+
+import (
+	_ "embed"
+	"errors"
+	"fmt"
+	"io"
+	"maps"
+	"slices"
+	"strings"
+
+	"github.com/goairix/cli/internal/locale"
+	"github.com/goairix/cli/internal/scaffold"
+	"github.com/goairix/cli/internal/stack"
+)
+
+const completionUsage = "goairix completion <zsh|bash>"
+
+//go:embed completion.bash
+var bashCompletion string
+
+//go:embed completion.zsh
+var zshCompletion string
+
+func printCompletionScript(lang locale.Language, args []string, out io.Writer) error {
+	if len(args) != 1 {
+		return errors.New(commandUsage(lang, "completion"))
+	}
+	var script string
+	switch args[0] {
+	case "bash":
+		script = bashCompletion
+	case "zsh":
+		script = zshCompletion
+	default:
+		return errors.New(commandUsage(lang, "completion"))
+	}
+	_, err := io.WriteString(out, script)
+	return err
+}
+
+// Derive each command level from the same paths used for command help.
+func childCommands(path string) []string {
+	var children []string
+	if path == "" || path == "stack" {
+		children = append(children, "help")
+	}
+	prefix := path
+	if path != "" {
+		prefix += " "
+	}
+	for cmd := range syntax {
+		if rest, ok := strings.CutPrefix(cmd, prefix); ok {
+			child, _, _ := strings.Cut(rest, " ")
+			children = append(children, child)
+		}
+	}
+	slices.Sort(children)
+	return slices.Compact(children)
+}
+
+var commandOptions = map[string][]string{
+	"new":                  {"--components", "--go-module", "--dry-run"},
+	"add":                  {"--dry-run"},
+	"module add":           {"--dry-run"},
+	"skill install":        {"--dir"},
+	"stack service add":    {"--as", "--repo", "--branch", "--dry-run"},
+	"stack service new":    {"--go-module", "--components", "--dir", "--repo", "--branch", "--dry-run"},
+	"stack up":             {"--bootstrap"},
+	"stack config publish": {"--file"},
+}
+
+// Flags on these commands follow a required service, module, or project argument.
+func optionsAt(path string, positional []string) []string {
+	switch path {
+	case "new", "module add", "stack service new", "stack service add", "stack config publish":
+		if len(positional) == 0 {
+			return nil
+		}
+	}
+	return commandOptions[path]
+}
+
+type completionContext struct {
+	path       string
+	pending    string
+	positional []string
+	used       []string
+}
+
+func (c *completionContext) consume(word string) bool {
+	if c.pending != "" {
+		c.pending = ""
+		return true
+	}
+	if strings.HasPrefix(word, "-") {
+		key, _, inline := strings.Cut(word, "=")
+		if key != "--lang" {
+			// Go FlagSet also accepts a single dash for its value-taking flags.
+			if takesOptionValue(key) && !strings.HasPrefix(key, "--") {
+				key = "-" + key
+			}
+			if !slices.Contains(optionsAt(c.path, c.positional), key) {
+				return false
+			}
+		}
+		if !inline && (key == "--lang" || takesOptionValue(key)) {
+			c.pending = key
+		}
+		c.used = append(c.used, key)
+		return true
+	}
+	if children := childCommands(c.path); len(children) > 0 {
+		if !slices.Contains(children, word) {
+			return false
+		}
+		c.path = strings.TrimSpace(c.path + " " + word)
+	} else {
+		c.positional = append(c.positional, word)
+	}
+	return true
+}
+
+// Complete only the words up to the cursor. Path markers delegate traversal to the shell.
+func writeCompletions(root string, words []string, out io.Writer) error {
+	if len(words) == 0 {
+		return nil
+	}
+	var c completionContext
+	for _, word := range words[:len(words)-1] {
+		if !c.consume(word) {
+			return nil
+		}
+	}
+	current := words[len(words)-1]
+	options := optionsAt(c.path, c.positional)
+	var prefix string
+	if key, value, inline := strings.Cut(current, "="); c.pending == "" && inline &&
+		(key == "--lang" || slices.Contains(options, key)) {
+		prefix, c.pending, current = key+"=", key, value
+	}
+	var candidates []string
+	switch {
+	case c.pending != "":
+		switch c.pending {
+		case "--lang":
+			candidates = []string{"en", "zh"}
+		case "--dir":
+			candidates = []string{":directories"}
+		case "--file":
+			candidates = []string{":files"}
+		case "--components":
+			parts := strings.Split(current, ",")
+			last := strings.LastIndex(current, ",") + 1
+			prefix += current[:last]
+			current = current[last:]
+			candidates = componentChoices(parts[:len(parts)-1])
+		}
+	case strings.HasPrefix(current, "-"):
+		candidates = append([]string{"--help", "-h", "--lang"}, options...)
+		candidates = slices.DeleteFunc(candidates, func(s string) bool { return slices.Contains(c.used, s) })
+	default:
+		candidates = childCommands(c.path)
+		switch c.path {
+		case "add":
+			candidates = componentChoices(c.positional)
+		case "stack service add":
+			if len(c.positional) == 0 {
+				candidates = []string{":directories"}
+			}
+		case "stack dev", "stack config publish":
+			if len(c.positional) == 0 {
+				candidates = serviceChoices(root, c.path)
+			}
+		}
+		if len(candidates) == 0 && current == "" {
+			for _, option := range options {
+				if !slices.Contains(c.used, option) {
+					candidates = append(candidates, option)
+				}
+			}
+		}
+	}
+
+	slices.Sort(candidates)
+	for _, candidate := range candidates {
+		if strings.HasPrefix(candidate, ":") {
+			_, err := fmt.Fprintln(out, candidate)
+			return err
+		}
+		if strings.HasPrefix(candidate, current) {
+			if _, err := fmt.Fprintln(out, prefix+candidate); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func componentChoices(selected []string) []string {
+	catalog, err := scaffold.EmbeddedCatalog()
+	if err != nil {
+		return nil
+	}
+	names := slices.AppendSeq(slices.Collect(maps.Keys(catalog.Components)), maps.Keys(catalog.Aliases))
+	return slices.DeleteFunc(names, func(s string) bool { return slices.Contains(selected, s) })
+}
+
+func serviceChoices(root, path string) []string {
+	m, err := stack.Load(root)
+	if err != nil {
+		return nil
+	}
+	var names []string
+	for name, service := range m.Services {
+		if path == "stack dev" || service.ConfigKey != "" {
+			names = append(names, name)
+		}
+	}
+	if path == "stack dev" && m.Gateway != nil && m.Gateway.Mode == "managed" {
+		names = append(names, "gateway")
+	}
+	return names
+}

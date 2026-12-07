@@ -25,16 +25,21 @@ const helpZH = `用法：goairix [--lang=zh] <命令>
   module add <名称>  添加 DDD 业务模块
   stack              管理多个服务的部署，运行 goairix --lang=zh stack help 查看子命令
   skill install      在指定目录安装项目级 CLI 使用技能
+  completion <shell>  输出 zsh 或 Bash 补全脚本
   version            查看 CLI 和模板版本`
 
 const skillUsage = "goairix skill install [--dir <path>]"
 
 const moduleUsage = "goairix module add <name> [--dry-run]"
 
-const usage = "goairix new <name> --go-module <path> --components <list> [--dry-run]\ngoairix add <component...> [--dry-run]\n" + moduleUsage + "\n" + stackUsage + "\n" + skillUsage + "\ngoairix version"
+const usage = "goairix new <name> --go-module <path> --components <list> [--dry-run]\ngoairix add <component...> [--dry-run]\n" + moduleUsage + "\n" + stackUsage + "\n" + skillUsage + "\n" + completionUsage + "\ngoairix version"
 
 // Run executes one command in root. Interactive prompts share flag validation.
 func Run(ctx context.Context, root string, args []string, in io.Reader, out io.Writer, tty bool) (result error) {
+	// Completion receives the raw words, including an unfinished --lang value.
+	if len(args) > 0 && args[0] == "__complete" {
+		return writeCompletions(root, args[1:], out)
+	}
 	lang, args, err := splitLanguage(args)
 	if err != nil {
 		return err
@@ -61,6 +66,8 @@ func Run(ctx context.Context, root string, args []string, in io.Reader, out io.W
 			return err
 		}
 		return nil
+	case "completion":
+		return printCompletionScript(lang, args[1:], out)
 	case "stack":
 		return stackCommand(ctx, lang, root, args[1:], in, out, tty)
 	case "skill":

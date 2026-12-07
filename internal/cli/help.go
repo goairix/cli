@@ -13,6 +13,9 @@ import (
 
 // Command syntax is shared by explicit help and invalid invocations.
 var syntax = map[string]locale.Message{
+	"completion":           {En: completionUsage, Zh: "goairix completion <zsh|bash>"},
+	"completion bash":      {En: "goairix completion bash", Zh: "goairix completion bash"},
+	"completion zsh":       {En: "goairix completion zsh", Zh: "goairix completion zsh"},
 	"new":                  {En: "goairix new <name> --go-module <path> --components <list> [--dry-run]", Zh: "goairix new <名称> [--go-module <模块路径>] [--components <组件列表>] [--dry-run]"},
 	"add":                  {En: "goairix add <component...> [--dry-run]", Zh: "goairix add <组件...> [--dry-run]"},
 	"module":               {En: moduleUsage, Zh: "goairix module add <名称> [--dry-run]"},

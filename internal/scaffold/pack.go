@@ -344,3 +344,14 @@ func EmbeddedPack() (*Pack, error) {
 	}
 	return readPack(data.Bytes(), TemplateLock{})
 }
+
+// EmbeddedCatalog reads the component choices without building the template archive.
+func EmbeddedCatalog() (Catalog, error) {
+	data, err := templateFiles.ReadFile("templates/manifest.json")
+	if err != nil {
+		return Catalog{}, err
+	}
+	var header struct{ Catalog Catalog }
+	err = json.Unmarshal(data, &header)
+	return header.Catalog, err
+}

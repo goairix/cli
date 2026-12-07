@@ -2,7 +2,7 @@
 
 从零开始可以先创建一个 HTTP 服务，再为它添加组件和业务模块。需要在本机联调多个服务时，新建一个独立的 stack 目录，集中管理网关、配置、服务发现和 Docker Compose 部署。
 
-[安装与命令速查](#安装与命令速查) · [创建服务](#创建服务) · [选择和追加组件](#选择和追加组件) · [添加业务模块](#添加业务模块) · [部署多个服务](#部署多个服务) · [接入已有基础设施](#接入已有基础设施) · [日常操作与排查](#日常操作与排查)
+[安装与命令速查](#安装与命令速查) · [命令补全](#命令补全) · [创建服务](#创建服务) · [选择和追加组件](#选择和追加组件) · [添加业务模块](#添加业务模块) · [部署多个服务](#部署多个服务) · [接入已有基础设施](#接入已有基础设施) · [日常操作与排查](#日常操作与排查)
 
 ## 安装与命令速查
 
@@ -18,6 +18,7 @@ goairix help
 
 | 工作目录 | 命令 | 作用 |
 | --- | --- | --- |
+| 任意目录 | `goairix completion <zsh\|bash>` | 输出对应 shell 的 Tab 补全脚本 |
 | 任意已有目录 | `goairix skill install [--dir <path>]` | 安装项目级 AI 技能，默认写入当前目录 |
 | 服务的父目录 | `goairix new <name> --go-module <path> --components <list> [--dry-run]` | 创建一个独立服务 |
 | 服务根目录 | `goairix add <component...> [--dry-run]` | 追加一个或多个组件 |
@@ -31,6 +32,28 @@ goairix help
 | stack 根目录 | `goairix stack config publish <alias> --file <yaml>` | 将业务配置发布到服务绑定的 key |
 
 交互模式按回车接受方括号中的默认值，可用退格键修改输入，按 Ctrl+C 退出向导。自动化脚本使用完整参数。表中 `[ ]` 表示可选参数，执行时省略方括号。
+
+### 命令补全
+
+**zsh** 用户在当前终端执行下面两行即可启用。将它们放进 `~/.zshrc` 可在新终端自动启用。使用 Oh My Zsh 等已初始化补全的框架时，把第二行放在框架加载之后即可。
+
+```zsh
+(( $+functions[compdef] )) || { autoload -Uz compinit && compinit; }
+source <(goairix completion zsh)
+```
+
+**Bash** 用户在当前终端执行下面两行，持久启用时放进 `~/.bashrc`。在 macOS 上使用 Bash 登录 shell 时，请确认 `~/.bash_profile` 会加载 `~/.bashrc`。第一行启用 Goairix 补全，第二行让 Readline 在有多个候选时按一次 Tab 就列出全部候选，对当前 Bash 会话中的其它命令也生效。
+
+```bash
+eval "$(goairix completion bash)"
+bind 'set show-all-if-ambiguous on'
+```
+
+输入完整命令后留一个空格，再按 **Tab**。例如，`goairix stack ` 会列出 `config`、`dev`、`down`、`help`、`init`、`plan`、`service`、`status` 和 `up`，继续输入 `goairix stack service ` 会列出 `add` 和 `new`。只有一个匹配项时，Tab 会直接补齐。
+
+- `goairix new user --go-` 可补全为 `--go-module`。在 `--components http,gr` 后按 Tab，只补全逗号后的组件名。
+- 在 stack 根目录输入 `goairix stack dev `，可补全清单中的服务别名和托管的 `gateway`。`stack config publish` 只列出绑定了 `configKey` 的服务。
+- `stack service add` 和 `--dir` 补全本地目录，`stack config publish <别名> --file` 补全本地文件路径。上述操作均可离线使用。
 
 ### 让 AI agent 使用 CLI
 

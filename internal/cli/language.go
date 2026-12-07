@@ -20,12 +20,9 @@ func splitLanguage(args []string) (locale.Language, []string, error) {
 		key, value, inline := strings.Cut(arg, "=")
 		if key != "--lang" {
 			command = append(command, arg)
-			if !inline && i+1 < len(args) {
-				switch key {
-				case "--go-module", "-go-module", "--components", "-components", "--as", "-as", "--dir", "-dir", "--repo", "-repo", "--branch", "-branch", "--file", "-file":
-					i++
-					command = append(command, args[i])
-				}
+			if !inline && i+1 < len(args) && takesOptionValue(key) {
+				i++
+				command = append(command, args[i])
 			}
 			continue
 		}
@@ -41,4 +38,16 @@ func splitLanguage(args []string) (locale.Language, []string, error) {
 		}
 	}
 	return lang, command, nil
+}
+
+func takesOptionValue(key string) bool {
+	name, ok := strings.CutPrefix(key, "-")
+	if !ok {
+		return false
+	}
+	switch strings.TrimPrefix(name, "-") {
+	case "go-module", "components", "as", "dir", "repo", "branch", "file":
+		return true
+	}
+	return false
 }
