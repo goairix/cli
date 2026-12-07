@@ -189,7 +189,7 @@ func withRuntime(ctx context.Context, root string, fn func(*runtimeState) error)
 			if err := r.load(); err != nil {
 				return err
 			}
-			if err := r.checkProject(ctx); err != nil {
+			if err := r.checkProject(ctx, nil); err != nil {
 				return err
 			}
 			return fn(r)
@@ -210,7 +210,8 @@ func (r *runtimeState) owned(ctx context.Context, kind, name string) (actualReso
 	return a, fmt.Errorf("%s %s already exists with conflicting identity or owner", kind, name)
 }
 
-func (r *runtimeState) checkProject(ctx context.Context) error {
+// A status query can reuse the identities verified during this scan.
+func (r *runtimeState) checkProject(ctx context.Context, observed map[[2]string]actualResource) error {
 	for _, item := range []struct {
 		kind string
 		args []string
@@ -224,8 +225,12 @@ func (r *runtimeState) checkProject(ctx context.Context) error {
 			return err
 		}
 		for _, name := range strings.Fields(raw) {
-			if _, err := r.owned(ctx, item.kind, name); err != nil {
+			a, err := r.owned(ctx, item.kind, name)
+			if err != nil {
 				return err
+			}
+			if observed != nil {
+				observed[[2]string{item.kind, name}] = a
 			}
 		}
 	}

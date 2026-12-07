@@ -186,7 +186,8 @@ func Status(ctx context.Context, root string, lang locale.Language) (string, err
 	if err = r.load(); err != nil {
 		return "", err
 	}
-	if err = r.checkProject(ctx); err != nil {
+	observed := make(map[[2]string]actualResource)
+	if err = r.checkProject(ctx, observed); err != nil {
 		return "", err
 	}
 	var out strings.Builder
@@ -201,9 +202,12 @@ func Status(ctx context.Context, root string, lang locale.Language) (string, err
 	}
 	for _, name := range keys(r.Resources) {
 		rec := r.Resources[name][0]
-		a, e := r.owned(ctx, rec.Kind, name)
-		if e != nil {
-			return out.String(), e
+		a, seen := observed[[2]string{rec.Kind, name}]
+		if !seen {
+			a, err = r.owned(ctx, rec.Kind, name)
+			if err != nil {
+				return out.String(), err
+			}
 		}
 		state := a.State
 		if a.ID == "" {

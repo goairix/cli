@@ -22,10 +22,11 @@ func TestStatusUsesOwnedContainerStartupSources(t *testing.T) {
 	script := `#!/bin/sh
 case "$1 $2" in
   "info --format") echo daemon ;;
-  "ps -a"|"network ls") ;;
+  "ps -a") echo goairix-demo-shop ;;
+  "network ls") ;;
   "container inspect")
     case "$5" in
-      goairix-demo-*) printf '"%s" %s "running"\n' "${5#goairix-demo-}" "$LABELS" ;;
+      goairix-demo-*) echo "$5" >> "$INSPECT_LOG"; printf '"%s" %s "running"\n' "${5#goairix-demo-}" "$LABELS" ;;
       gateway) printf '"CONFIG_CENTER_TYPE=etcd"\n"CONFIG_CENTER_ETCD_KEY=/live/edge"\n"GATEWAY_DISCOVERY_TYPE=static"\n"mount=/host/bootstrap.yaml"\n' ;;
       shop) printf '"mount=/host/shop.yaml"\n' ;;
       unavailable) echo 'sensitive diagnostic' >&2; exit 1 ;;
@@ -38,6 +39,8 @@ esac
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", bin)
+	log := filepath.Join(root, "inspect.log")
+	t.Setenv("INSPECT_LOG", log)
 	r, err := readRuntime(t.Context(), root, "goairix-demo")
 	if err != nil {
 		t.Fatal(err)
@@ -81,6 +84,10 @@ esac
 				t.Errorf("misleading or sensitive evidence: %s", got)
 			}
 		}
+	}
+	data, err := os.ReadFile(log)
+	if err != nil || strings.Count(string(data), "goairix-demo-shop\n") != 2 {
+		t.Errorf("expected one ownership inspect per status invocation: %q (%v)", data, err)
 	}
 }
 
