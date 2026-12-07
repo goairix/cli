@@ -15,6 +15,20 @@
 | 开发中按需构建并重载一个业务服务或托管网关 | `goairix stack dev <alias>` |
 | 给已有项目安装供 AI agent 使用的 [CLI 技能](skills/goairix-cli/SKILL.md) | `goairix skill install` |
 
+## 单体服务
+
+![greeter 单进程调用链，从 HTTP 处理器经应用层进入领域层，再通过内存仓储读取问候模板。](docs/assets/monolith.svg)
+
+用 `goairix new` 只选择 `http` 组件即可运行这个示例。启动时，Wire 生成的装配代码把内存仓储注入领域服务。一次请求在同一进程内完成，返回问候语和 `trace_id`。[快速开始](#快速开始)
+
+## 微服务
+
+![Hello 微服务调用链，网关转发给 order，order 通过 gRPC 直连 user，再向 RabbitMQ 发布事件，由一个 user 实例消费。etcd 提供实例地址。](docs/assets/microservices.svg)
+
+图中以一次请求为例。order 通过 gRPC 轮询选中 user-a，随后把事件发布到 RabbitMQ。两个 user 实例共享订阅，这次由 user-b 消费。HTTP 响应中的 `served_by` 记录处理 RPC 的实例，用 `trace_id` 可以找到对应的 RPC 和消费日志。[example-order](https://github.com/goairix/example-order) · [example-user](https://github.com/goairix/example-user)
+
+每个业务服务都保留自己的 DDD 分层，可以独立构建。用 `goairix stack` 部署时，在清单中登记服务，再通过 Docker Compose 启动。网关和 etcd 可以由 Stack 托管或接入已有实例，RabbitMQ 的连接由服务配置指定。[Stack 部署指南](docs/user-guide.md#初始化-stack-和托管后端)
+
 ## 安装
 
 在 macOS 或 Linux 上准备 Git，并将 Go 命令安装目录（`GOBIN` 或 `GOPATH/bin`）加入 `PATH`。源码安装和服务模板所需的最低 Go 版本是 1.26.11。终端默认使用旧版本时，可以只为安装命令指定 `GOTOOLCHAIN=go1.26.11`。
