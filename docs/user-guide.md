@@ -227,11 +227,20 @@ gateway:
 
 `goairix stack plan` 可离线查看源码位置。首次 `stack up` 克隆缺失的仓库，使用工作目录中的 `deploy/docker/gateway.Dockerfile` 构建，向容器的 `8080` 端口转发流量。网关使用独立的 Git 仓库，自动克隆的目录会加入 stack 的 `.gitignore`。已有目录始终使用当前分支及本地修改；需要同步或切换分支时，在网关仓库中执行 Git 命令。
 
-项目可以在 `cmd/gateway` 中装配自己的中间件，并在仓库根目录的 `gateway.yaml` 中维护鉴权、超时、日志等策略。stack 根据清单注入监听地址、发现后端和服务绑定。在文件路由模式下，同一前缀、上游服务和 `strip_prefix` 匹配时保留项目定义的路由策略；同名或同前缀的路由目标、前缀或剥离规则冲突时，部署会报错。项目路由覆盖某个前缀时，若 stack 要在其下添加更具体的路由，需在 `gateway.yaml` 中显式声明该子路由及其鉴权策略。匹配方式与网关一致，按最长字面前缀匹配。etcd 路由模式由清单指定的远端配置键提供路由。
+项目可以在 `cmd/gateway` 中装配自己的中间件，并在仓库根目录的 `gateway.yaml` 中维护鉴权、超时、日志等策略。stack 根据清单注入监听地址、发现后端和服务绑定。同一前缀、上游服务和 `strip_prefix` 匹配时保留项目定义的路由策略；同名或同前缀的路由目标、前缀或剥离规则冲突时，部署会报错。项目路由覆盖某个前缀时，若 stack 要在其下添加更具体的路由，需在 `gateway.yaml` 中显式声明该子路由及其鉴权策略。匹配方式与网关一致，按最长字面前缀匹配。文件模式将装配后的整份配置挂载给网关。要把托管网关的配置交给 etcd，在现有的 `gateway` 段中设置：
+
+```yaml
+  routesFrom:
+    type: etcd
+    backend: shared
+    key: /shop/dev/config/gateway.yaml
+```
+
+`stack up` 首次向该 key 写入完整的网关文档，包含项目设置的 `server.route_prefix`、鉴权、路由及 stack 装配的服务发现配置。网关通过 Compose 环境变量连接该 key。之后可在 etcd 中修改网关配置，重复 `up` 会保留已发布的值。外部网关的配置由其维护者发布。
 
 旧清单首次本地检出沿用原先锁定的官方提交。如果已有业务服务占用 `gateway/`，在清单中设置 `gateway.path: ./edge`（或其它空闲目录），再执行 `goairix stack up`。官方 v0.3.0 示例配置沿用旧 stack 的默认路由，修改注释、键顺序或换行符不会启用示例路由和鉴权方案。项目定制网关时，请在自己的 `gateway.yaml` 中只保留实际使用的路由和鉴权方案。
 
-托管网关通过只读挂载读取 `/etc/gateway/gateway.yaml`。构建上下文排除仓库根目录的 `gateway.yaml`，CLI 会从构建副本中移除官方 Dockerfile 里复制示例配置的指令。自定义 Dockerfile 时，镜像构建步骤应只依赖源码和构建资源。
+托管网关的本地入口为只读挂载的 `/etc/gateway/gateway.yaml`。etcd 模式下，这个文件仅供配置加载器引导连接。构建上下文排除仓库根目录的 `gateway.yaml`，CLI 会从构建副本中移除官方 Dockerfile 里复制示例配置的指令。自定义 Dockerfile 时，镜像构建步骤应只依赖源码和构建资源。
 
 ### 添加已有服务和创建新服务
 
@@ -275,15 +284,19 @@ goairix stack status
 curl -sS 'http://127.0.0.1:18080/api/catalog/v1/hello?name=Goairix'
 ```
 
-首次分配托管 etcd 卷时需要 `--bootstrap`。CLI 会为托管后端中尚未初始化的业务 key 准备配置，缺省内容为 `{}`，可用 `services.catalog.seedFile` 指定初始 YAML。更新运行中的 Hello 业务配置时，从 stack 根目录执行以下命令。
+首次分配托管 etcd 卷时需要 `--bootstrap`。为服务绑定 `configKey` 后，`stack up` 会读取服务的 `configs/config.yaml`（可由 `configFile` 指定），合并可选的 `seedFile` 初始覆盖项，再应用 stack 的监听、注册和发现设置。CLI 在启动服务前把这份完整 YAML 写入缺失的 key。
+
+容器从 Compose 的 `CONFIG_CENTER_TYPE=etcd`、`CONFIG_CENTER_ETCD_ENDPOINTS` 和 `CONFIG_CENTER_ETCD_KEY` 获取连接信息。加载器仍需打开一个本地 YAML，里面只保留可选的 etcd 连接参数。使用静态配置的服务继续从本地挂载加载完整配置。
+
+首次发布后，业务配置以 etcd 中的文档为准。例如要修改 Hello 的 `hello.max_name_runes`，可在 etcd-manager 中编辑该字段，也可以将当前完整文档导出到 `local/catalog.yaml`，修改后执行：
 
 ```sh
-mkdir -p local
-printf 'hello:\n  max_name_runes: 32\n' > local/catalog.yaml
 goairix stack config publish catalog --file local/catalog.yaml
 ```
 
-`publish` 会打印目标集群、key 和修订号，然后提交这份业务文档。目标必须是该服务已绑定且位于 `configCenter.keyPrefix` 下的 key。若期间发生并发修改，先核对当前值，再重新发布。
+`publish` 预览目标集群、key 和修订号，再用整份文件替换当前文档。若期间发生并发修改，先核对最新值，再重新发布。
+
+从 v0.6.2 升级时先运行 `goairix stack up`。托管 etcd 中由旧 CLI 创建且从未修改的 `{}` 和仅含路由的网关初始文档会自动补全。手工修改过的旧配置保留原值；如果它只含局部覆盖项，请将这些修改合入完整文档后发布。曾由 stack 初始化、随后被手动删除的托管 key 需要显式恢复。
 
 ```sh
 goairix stack down
@@ -357,7 +370,7 @@ configCenter:
   publishAuth: {usernameEnv: CONFIG_WRITER, passwordEnv: CONFIG_WRITER_PASSWORD}
 ```
 
-为业务 key 准备好初始配置并开通相应读写权限。CLI 在部署时核对端点的集群身份及用途，在显式执行 `config publish` 时更新绑定的业务 key。配置、网关路由、HTTP 注册和 gRPC 注册可以引用同一后端名称，也可以分别引用独立集群。同一集群中应为这些用途分配独立的 key 或前缀。
+启动时 CLI 先用读取凭据检查服务 key。已有配置保留原值；缺失时，CLI 使用 `configCenter.publishAuth` 在目标 key 上执行事务，仅当 key 仍不存在时写入。首次创建需要该 key 的读写权限。托管网关使用外部 etcd 时，可同样在 `gateway.routesFrom` 下用 `auth` 和 `publishAuth` 分开配置读取和发布账号。省略相应凭据时沿用后端的 `auth`。配置、网关路由、HTTP 注册和 gRPC 注册可以引用同一后端名称，也可以分别引用独立集群。同一集群中应为这些用途分配独立的 key 或前缀。
 
 ### 使用已有 HTTP 网关
 
