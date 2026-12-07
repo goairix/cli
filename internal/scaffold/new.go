@@ -120,6 +120,9 @@ func generate(ctx context.Context, dir *os.Root, pack *Pack, project Project) er
 	if err != nil {
 		return err
 	}
+	if err := InstallSkill(dir); err != nil {
+		return err
+	}
 	if err := pack.prepare(ctx, cwd); err != nil {
 		return err
 	}

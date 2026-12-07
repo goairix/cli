@@ -18,7 +18,7 @@ func TestNewDryRun(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, s := range []string{"http", "gateway", "go.mod", "greeter-api", "corp.example/platform/greeter/v2"} {
+	for _, s := range []string{"http", "gateway", "go.mod", ".agents/skills/goairix-cli/SKILL.md", "greeter-api", "corp.example/platform/greeter/v2"} {
 		if !strings.Contains(out.String(), s) {
 			t.Error(s)
 		}

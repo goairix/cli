@@ -1,6 +1,7 @@
 package stack_test
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -49,6 +50,11 @@ gateway: {mode: managed, listen: '127.0.0.1:8080', discovery: registry, routesFr
 	writeManifest(root)
 	run(root, binary, "stack", "service", "new", "inventory", "--go-module", "example.com/shop/inventory",
 		"--components", "gateway,config-center,grpc-server,registry", "--dir", dest)
+	for _, dir := range []string{root, dest} {
+		if _, err := os.Stat(filepath.Join(dir, scaffold.SkillPath)); err != nil {
+			t.Fatal(err)
+		}
+	}
 	m, err := stack.Load(root)
 	if err != nil {
 		t.Fatal(err)
@@ -63,7 +69,13 @@ gateway: {mode: managed, listen: '127.0.0.1:8080', discovery: registry, routesFr
 		t.Fatal(err)
 	}
 	writeManifest(other)
+	if err := os.Remove(filepath.Join(dest, scaffold.SkillPath)); err != nil {
+		t.Fatal(err)
+	}
 	run(other, binary, "stack", "service", "add", dest)
+	if _, err := os.Stat(filepath.Join(dest, scaffold.SkillPath)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("service add changed an existing checkout: %v", err)
+	}
 	attached, err := stack.Load(other)
 	if err != nil || !reflect.DeepEqual(got, attached.Services["inventory"]) {
 		t.Fatalf("add and new disagree: %+v vs %+v (%v)", got, attached.Services["inventory"], err)

@@ -17,6 +17,8 @@ var syntax = map[string]locale.Message{
 	"add":                  {En: "goairix add <component...> [--dry-run]", Zh: "goairix add <组件...> [--dry-run]"},
 	"module":               {En: moduleUsage, Zh: "goairix module add <名称> [--dry-run]"},
 	"module add":           {En: moduleUsage, Zh: "goairix module add <名称> [--dry-run]"},
+	"skill":                {En: skillUsage, Zh: "goairix skill install [--dir <项目目录>]"},
+	"skill install":        {En: skillUsage, Zh: "goairix skill install [--dir <项目目录>]"},
 	"version":              {En: "goairix version", Zh: "goairix version"},
 	"stack init":           {En: "goairix stack init <name>", Zh: "goairix stack init <名称>"},
 	"stack service":        {En: "goairix stack service add <path> [--as alias] | new <name> --go-module <module> --components <list> [--dir path] [--dry-run]", Zh: "goairix stack service add <路径> 或 goairix stack service new <名称>，使用 --help 查看选项"},

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -23,11 +24,14 @@ const helpZH = `用法：goairix [--lang=zh] <命令>
   add <组件...>      为已有服务追加组件
   module add <名称>  添加 DDD 业务模块
   stack              管理多个服务的部署，运行 goairix --lang=zh stack help 查看子命令
+  skill install      在指定目录安装项目级 CLI 使用技能
   version            查看 CLI 和模板版本`
+
+const skillUsage = "goairix skill install [--dir <path>]"
 
 const moduleUsage = "goairix module add <name> [--dry-run]"
 
-const usage = "goairix new <name> --go-module <path> --components <list> [--dry-run]\ngoairix add <component...> [--dry-run]\n" + moduleUsage + "\n" + stackUsage + "\ngoairix version"
+const usage = "goairix new <name> --go-module <path> --components <list> [--dry-run]\ngoairix add <component...> [--dry-run]\n" + moduleUsage + "\n" + stackUsage + "\n" + skillUsage + "\ngoairix version"
 
 // Run executes one command in root. Interactive prompts share flag validation.
 func Run(ctx context.Context, root string, args []string, in io.Reader, out io.Writer, tty bool) (result error) {
@@ -59,6 +63,8 @@ func Run(ctx context.Context, root string, args []string, in io.Reader, out io.W
 		return nil
 	case "stack":
 		return stackCommand(ctx, lang, root, args[1:], in, out, tty)
+	case "skill":
+		return installSkill(lang, root, args[1:], out)
 	case "version":
 		if len(args) != 1 {
 			return errors.New(lang.Text("usage: goairix version", "用法：goairix version"))
@@ -162,6 +168,7 @@ func create(ctx context.Context, lang locale.Language, root string, args []strin
 		if err != nil {
 			return err
 		}
+		paths = append(paths, scaffold.SkillPath)
 		paths = append(paths, outputs...)
 		slices.Sort(paths)
 		for _, p := range paths {
@@ -262,4 +269,32 @@ func addModule(ctx context.Context, lang locale.Language, root string, args []st
 		return nil
 	}
 	return scaffold.ApplyAdd(ctx, root, changes)
+}
+
+func installSkill(lang locale.Language, root string, args []string, out io.Writer) error {
+	if len(args) == 0 || args[0] != "install" {
+		return errors.New(commandUsage(lang, "skill"))
+	}
+	flags := flag.NewFlagSet("skill install", flag.ContinueOnError)
+	dir := flags.String("dir", ".", lang.Text("existing project directory", "已存在的项目目录"))
+	if err := parseFlags(flags, args[1:], lang, out); err != nil {
+		return err
+	}
+	if flags.NArg() != 0 {
+		return errors.New(commandUsage(lang, "skill install"))
+	}
+	target := *dir
+	if !filepath.IsAbs(target) {
+		target = filepath.Join(root, target)
+	}
+	project, err := os.OpenRoot(target)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = project.Close() }()
+	if err := scaffold.InstallSkill(project); err != nil {
+		return err
+	}
+	_, err = fmt.Fprintln(out, filepath.Join(target, scaffold.SkillPath))
+	return err
 }

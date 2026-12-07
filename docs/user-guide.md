@@ -18,6 +18,7 @@ goairix help
 
 | 工作目录 | 命令 | 作用 |
 | --- | --- | --- |
+| 任意已有目录 | `goairix skill install [--dir <path>]` | 安装项目级 AI 技能，默认写入当前目录 |
 | 服务的父目录 | `goairix new <name> --go-module <path> --components <list> [--dry-run]` | 创建一个独立服务 |
 | 服务根目录 | `goairix add <component...> [--dry-run]` | 追加一个或多个组件 |
 | 服务根目录 | `goairix module add <name> [--dry-run]` | 创建一个业务模块 |
@@ -30,6 +31,19 @@ goairix help
 | stack 根目录 | `goairix stack config publish <alias> --file <yaml>` | 将业务配置发布到服务绑定的 key |
 
 交互模式按回车接受方括号中的默认值，可用退格键修改输入，按 Ctrl+C 退出向导。自动化脚本使用完整参数。表中 `[ ]` 表示可选参数，执行时省略方括号。
+
+### 让 AI agent 使用 CLI
+
+`goairix new`、`goairix stack init` 和 `goairix stack service new` 都会把技能安装到新项目根目录的 `.agents/skills/goairix-cli/SKILL.md`。stack 和其中的服务各有一份，可以分别提交到各自的仓库。[查看技能内容](../skills/goairix-cli/SKILL.md)
+
+在已有目录中可以单独安装，目录中无需有 Goairix 清单，也无需联网。通过 `stack service add` 登记已有服务时，CLI 保留服务仓库原样。要给该服务补装技能，可在 stack 根目录指定服务路径。
+
+```sh
+goairix skill install
+goairix skill install --dir ./catalog
+```
+
+重复执行时，内容相同会直接成功。如果项目已有同名技能且内容不同，CLI 会提示冲突并保留原文件。
 
 ### 中文提示
 

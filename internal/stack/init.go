@@ -6,8 +6,9 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/goairix/cli/internal/scaffold"
 	"gopkg.in/yaml.v3"
+
+	"github.com/goairix/cli/internal/scaffold"
 )
 
 // Init publishes a complete stack directory under the parent checked at entry.
@@ -57,6 +58,9 @@ func Init(parent string, m Manifest) error {
 			if err := ignoreNewService(stage, filepath.Clean(g.source().Path), true); err != nil {
 				return err
 			}
+		}
+		if err := scaffold.InstallSkill(stage); err != nil {
+			return err
 		}
 		if err := stage.Chmod(".", 0755); err != nil {
 			return err

@@ -13,6 +13,7 @@
 | 添加业务模块，生成接口层、应用层、领域层代码和 Wire provider | `goairix module add` |
 | 组织多个服务，接入或启动网关和 etcd，管理部署 | `goairix stack` |
 | 开发中按需构建并重载一个业务服务或托管网关 | `goairix stack dev <alias>` |
+| 给已有项目安装供 AI agent 使用的 [CLI 技能](skills/goairix-cli/SKILL.md) | `goairix skill install` |
 
 ## 安装
 

@@ -82,6 +82,9 @@ func TestNewPublishesOnce(t *testing.T) {
 	if got := runAt(t, target, "git", "config", "--local", "core.hooksPath"); strings.TrimSpace(got) != "scripts/hooks" {
 		t.Fatal(got)
 	}
+	if _, err := os.Stat(filepath.Join(target, ".agents/skills/goairix-cli/SKILL.md")); err != nil {
+		t.Fatal(err)
+	}
 	moved := filepath.Join(parent, "relocated")
 	if err = os.Rename(target, moved); err != nil {
 		t.Fatal(err)

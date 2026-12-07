@@ -20,6 +20,14 @@ func TestStackInitPlan(t *testing.T) {
 	if err := Run(t.Context(), root, []string{"stack", "init", "shop-dev"}, nil, &out, false); err == nil {
 		t.Fatal("existing directory accepted")
 	}
+	skill, err := os.ReadFile(filepath.Join(dir, ".agents/skills/goairix-cli/SKILL.md"))
+	if err != nil || !bytes.Contains(skill, []byte("name: goairix-cli\n")) {
+		t.Fatalf("stack skill: %v", err)
+	}
+	before, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
 	var previous string
 	for i := 0; i < 2; i++ {
 		out.Reset()
@@ -32,7 +40,7 @@ func TestStackInitPlan(t *testing.T) {
 		previous = out.String()
 	}
 	entries, err := os.ReadDir(dir)
-	if err != nil || len(entries) != 2 {
+	if err != nil || len(entries) != len(before) {
 		t.Fatalf("offline plan wrote files: %v %v", entries, err)
 	}
 }
