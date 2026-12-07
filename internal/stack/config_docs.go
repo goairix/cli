@@ -118,6 +118,15 @@ func SeedStackDocuments(ctx context.Context, root string, p Plan, r EtcdRuntime)
 	if err := VerifyStackEtcd(ctx, root, m, r); err != nil {
 		return err
 	}
+	seed := func(target string, c remoteConfig) error {
+		if err := c.seed(ctx, root, m, r); err != nil {
+			return locale.Errorf(
+				"%[1]s configuration at %[2]q: %[3]w\nTo repair this document, run goairix stack config render %[1]s --out <file> with a new file. Merge your existing settings into it, then run goairix stack config publish %[1]s --file <file> and goairix stack up.",
+				"%[1]s 的配置键 %[2]q：%[3]w\n如需修复该配置，请运行 goairix stack config render %[1]s --out <file> 生成新文件，将现有配置的修改合并到该文件，再运行 goairix stack config publish %[1]s --file <file> 和 goairix stack up。",
+				target, c.request.Key, err)
+		}
+		return nil
+	}
 	if g := m.Gateway; g != nil && g.Mode == "managed" && g.ConfigFrom.Type == "etcd" {
 		c := p.remoteGateway()
 		doc, _, err := gatewayBootstrap(root, p)
@@ -125,7 +134,7 @@ func SeedStackDocuments(ctx context.Context, root string, p Plan, r EtcdRuntime)
 			return err
 		}
 		c.request.Document = doc
-		if err := c.seed(ctx, root, m, r); err != nil {
+		if err := seed("gateway", c); err != nil {
 			return err
 		}
 	}
@@ -138,7 +147,7 @@ func SeedStackDocuments(ctx context.Context, root string, p Plan, r EtcdRuntime)
 			if !inConfigDirectory(c.KeyPrefix, key) {
 				return fmt.Errorf("%s: cannot initialize key %q outside %q", s.Alias, key, c.KeyPrefix)
 			}
-			if err := s.remoteConfig(c).seed(ctx, root, m, r); err != nil {
+			if err := seed(s.Alias, s.remoteConfig(c)); err != nil {
 				return err
 			}
 		}

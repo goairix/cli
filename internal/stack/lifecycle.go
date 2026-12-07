@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/goairix/cli/internal/locale"
 	"github.com/goairix/cli/internal/scaffold"
 )
 
@@ -356,7 +357,8 @@ func Up(ctx context.Context, root string, bootstrap bool) error {
 	return withRuntime(ctx, root, func(r *runtimeState) error {
 		err := r.apply(ctx, bootstrap)
 		if err != nil {
-			return fmt.Errorf("stack %s (last completed or pending step %q; inspect stack status): %w", r.Project, r.Stage, err)
+			return locale.Errorf("stack %s (last completed or pending step %q; inspect stack status): %w",
+				"部署环境 %s（最近步骤 %q，可运行 goairix stack status 查看状态）：%w", r.Project, r.Stage, err)
 		}
 		return nil
 	})
@@ -511,27 +513,10 @@ func (r *runtimeState) apply(ctx context.Context, bootstrap bool) error {
 		}
 		return err
 	}
-	if err = prepareStackRuntime(ctx, r.root, p, r.Network, l.Builder, managed); err != nil {
-		return err
-	}
-	if _, ok := doc.Services["gateway"]; ok && m.Gateway != nil && m.Gateway.Mode == "managed" {
-		if err = r.startGateway(ctx, doc, l.Builder); err != nil {
-			return err
-		}
-	}
-	r.Services = observations(p)
+	// Keep the verified endpoints available to config publish even when startup is refused.
 	r.Managed = managed
-	if len(m.Backends) > 0 {
-		rt, e := etcdRuntime(ctx, m, r.Network, l.Builder, managed)
-		if e != nil {
-			return e
-		}
-		r.Observer = rt
-	}
-	r.ObservedManifest = m
-	for i := range p.Services {
-		s := &p.Services[i]
-		if err := r.startBusiness(ctx, doc, p, s, l); err != nil {
+	if len(managed) > 0 {
+		if err = r.save(r.Stage); err != nil {
 			return err
 		}
 	}
@@ -550,6 +535,29 @@ func (r *runtimeState) apply(ctx context.Context, bootstrap bool) error {
 			if err = c.save(r.history); err != nil {
 				return err
 			}
+		}
+	}
+	if err = prepareStackRuntime(ctx, r.root, p, r.Network, l.Builder, managed); err != nil {
+		return err
+	}
+	if _, ok := doc.Services["gateway"]; ok && m.Gateway != nil && m.Gateway.Mode == "managed" {
+		if err = r.startGateway(ctx, doc, l.Builder); err != nil {
+			return err
+		}
+	}
+	r.Services = observations(p)
+	if len(m.Backends) > 0 {
+		rt, e := etcdRuntime(ctx, m, r.Network, l.Builder, managed)
+		if e != nil {
+			return e
+		}
+		r.Observer = rt
+	}
+	r.ObservedManifest = m
+	for i := range p.Services {
+		s := &p.Services[i]
+		if err := r.startBusiness(ctx, doc, p, s, l); err != nil {
+			return err
 		}
 	}
 	wanted := map[string]bool{}
@@ -575,7 +583,6 @@ func (r *runtimeState) apply(ctx context.Context, bootstrap bool) error {
 	if err = r.writeCompose(doc); err != nil {
 		return err
 	}
-	r.Managed = managed
 	r.Services = observations(p)
 	clear(r.PendingDev)
 	return r.save("applied")
