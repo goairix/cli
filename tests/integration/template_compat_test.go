@@ -128,7 +128,7 @@ func makeCompatFixture(t *testing.T) *compatFixture {
 		f.cache = filepath.Join(f.home, "Library", "Caches", "goairix", "templates")
 	}
 	src := filepath.Join(f.root, "src")
-	for _, sub := range []string{"internal", "cmd"} {
+	for _, sub := range []string{"internal", "cmd", "skills"} {
 		if err := os.CopyFS(filepath.Join(src, sub), os.DirFS(filepath.Join(repo, sub))); err != nil {
 			t.Fatal(err)
 		}
