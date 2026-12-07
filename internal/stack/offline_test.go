@@ -15,7 +15,7 @@ func TestPlanOfflineInputs(t *testing.T) {
 	}
 	service := filepath.Join(base, "order")
 	serviceFixture(t, service, "order", "example.com/order")
-	m := Manifest{SchemaVersion: 1, Name: "dev", Services: map[string]Service{"order": {Path: service}}, Backends: map[string]Backend{"dev": {Mode: "managed", Driver: "etcd", Members: 1}}, Gateway: &Gateway{Mode: "managed", Listen: "127.0.0.1:8123", Discovery: "static", RoutesFrom: RoutesFrom{Type: "etcd", Backend: "dev", Key: "/test/gateway"}}}
+	m := Manifest{SchemaVersion: 1, Name: "dev", Services: map[string]Service{"order": {Path: service}}, Backends: map[string]Backend{"dev": {Mode: "managed", Driver: "etcd", Members: 1}}, Gateway: &Gateway{Mode: "managed", Listen: "127.0.0.1:8123", Discovery: "static", ConfigFrom: ConfigFrom{Type: "etcd", Backend: "dev", Key: "/test/gateway"}}}
 	t.Setenv("PATH", t.TempDir())
 	plan, err := BuildPlan(root, m)
 	if err != nil {

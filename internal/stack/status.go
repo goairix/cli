@@ -120,6 +120,54 @@ func statusStage(lang locale.Language, stage string) string {
 	return stage
 }
 
+// Project only the startup settings and bind mount that identify the configuration.
+func reportContainerSources(ctx context.Context, id string, gateway bool, lang locale.Language) string {
+	dest := "/run/goairix/config.yaml"
+	if gateway {
+		dest = "/etc/gateway/gateway.yaml"
+	}
+	format := `{{range .Config.Env}}{{$name := index (split . "=") 0}}{{if eq $name "CONFIG_CENTER_TYPE" "CONFIG_CENTER_ETCD_KEY" "GATEWAY_DISCOVERY_TYPE"}}{{println (json .)}}{{end}}{{end}}` +
+		fmt.Sprintf(`{{range .Mounts}}{{if and (eq .Type "bind") (eq .Destination %q)}}{{println (json (print "mount=" .Source))}}{{end}}{{end}}`, dest)
+	raw, err := docker(ctx, "container", "inspect", "--format", format, id)
+	values := map[string]string{}
+	if err == nil {
+		for line := range strings.Lines(raw) {
+			var entry string
+			if json.Unmarshal([]byte(line), &entry) != nil {
+				clear(values)
+				break
+			}
+			name, value, _ := strings.Cut(entry, "=")
+			values[name] = value
+		}
+	}
+	unavailable := lang.Text("unavailable", "无法确认")
+	source := unavailable
+	mode := values["CONFIG_CENTER_TYPE"]
+	switch {
+	case mode == "static" || (mode == "" && !gateway && values["CONFIG_CENTER_ETCD_KEY"] == ""):
+		if file := values["mount"]; file != "" {
+			source = fmt.Sprintf(lang.Text("mounted file %q -> %s", "挂载文件 %q → %s"), file, dest)
+		}
+	case mode == "etcd":
+		if key := values["CONFIG_CENTER_ETCD_KEY"]; key != "" {
+			source = fmt.Sprintf(lang.Text("etcd key %q (adoption unverified)", "etcd 键 %q（生效情况尚未验证）"), key)
+		}
+	}
+	report := fmt.Sprintf(lang.Text("  startup configuration source: %s\n", "  启动配置来源：%s\n"), source)
+	if gateway {
+		discovery := unavailable
+		switch values["GATEWAY_DISCOVERY_TYPE"] {
+		case "static":
+			discovery = "static"
+		case "etcd":
+			discovery = "registry (etcd)"
+		}
+		report += fmt.Sprintf(lang.Text("  upstream discovery: %s\n", "  上游发现：%s\n"), discovery)
+	}
+	return report
+}
+
 func Status(ctx context.Context, root string, lang locale.Language) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
@@ -151,12 +199,6 @@ func Status(ctx context.Context, root string, lang locale.Language) (string, err
 	if b, e := os.ReadFile(filepath.Join(real, "goairix.stack.lock")); e == nil {
 		_ = yaml.Unmarshal(b, &l)
 	}
-	evidence := func(enabled bool) string {
-		if enabled {
-			return lang.Text("unverified", "尚未验证")
-		}
-		return lang.Text("disabled", "已关闭")
-	}
 	for _, name := range keys(r.Resources) {
 		rec := r.Resources[name][0]
 		a, e := r.owned(ctx, rec.Kind, name)
@@ -182,9 +224,14 @@ func Status(ctx context.Context, root string, lang locale.Language) (string, err
 			}
 			fmt.Fprintf(&out, lang.Text("  etcd-manager %s: http://%s\n", "  etcd 管理端 %s：http://%s\n"), alias, addr)
 		}
+		gateway := rec.Service == "gateway"
 		for _, s := range r.Services {
 			if s.Alias != rec.Service {
 				continue
+			}
+			gateway = false
+			if a.State == "running" {
+				out.WriteString(reportContainerSources(ctx, a.ID, false, lang))
 			}
 			for _, p := range []struct {
 				name, host string
@@ -227,7 +274,10 @@ func Status(ctx context.Context, root string, lang locale.Language) (string, err
 			if s.Outbound {
 				discovery = lang.Text("configured (client connection unverified)", "已配置（尚未验证客户端连接）")
 			}
-			fmt.Fprintf(&out, lang.Text("  HTTP registration: %s\n  gRPC registration: %s\n  outbound gRPC discovery: %s\n  remote config adopted: %s\n  message consumer: unverified\n", "  HTTP 注册：%s\n  gRPC 注册：%s\n  出站 gRPC 服务发现：%s\n  远程配置已生效：%s\n  消息消费者：尚未验证\n"), registered("http", s.HTTPRegistry), registered("grpc", s.GRPCRegistry), discovery, evidence(s.RemoteConfig))
+			fmt.Fprintf(&out, lang.Text("  HTTP registration: %s\n  gRPC registration: %s\n  outbound gRPC discovery: %s\n  message consumer: unverified\n", "  HTTP 注册：%s\n  gRPC 注册：%s\n  出站 gRPC 服务发现：%s\n  消息消费者：尚未验证\n"), registered("http", s.HTTPRegistry), registered("grpc", s.GRPCRegistry), discovery)
+		}
+		if gateway && a.State == "running" {
+			out.WriteString(reportContainerSources(ctx, a.ID, true, lang))
 		}
 	}
 	for _, alias := range keys(r.Managed) {
@@ -434,8 +484,8 @@ func observedEndpointKey(m Manifest, alias string) (EndpointBinding, bool) {
 			}
 		}
 	}
-	if g := m.Gateway; g != nil && g.RoutesFrom.Backend == alias {
-		return EndpointBinding{Key: g.RoutesFrom.Key, Auth: g.RoutesFrom.Auth, Purpose: "gateway route read"}, true
+	if g := m.Gateway; g != nil && g.ConfigFrom.Backend == alias {
+		return EndpointBinding{Key: g.ConfigFrom.Key, Auth: g.ConfigFrom.Auth, Purpose: gatewayConfigRead}, true
 	}
 	if r := m.Registry; r != nil {
 		for _, proto := range []string{"http", "grpc"} {

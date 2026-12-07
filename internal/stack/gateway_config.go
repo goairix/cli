@@ -31,7 +31,7 @@ func mergeGatewayConfig(source []byte, bindings map[string]any, g *Gateway) (map
 		return nil, err
 	}
 	bindings["routes"] = routes
-	if g.RoutesFrom.Type == "file" {
+	if g.ConfigFrom.Type == "file" {
 		delete(base, "config_center")
 	}
 	if err := overlayConfig(base, bindings); err != nil {

@@ -239,7 +239,7 @@ func TestStackGatewayAdmission(t *testing.T) {
 		f.edit(func(m *stack.Manifest) {
 			m.Backends = map[string]stack.Backend{"routes": {Mode: "managed", Driver: "etcd", Members: 1}}
 			m.ConfigCenter = &stack.ConfigCenter{Backend: "routes", KeyPrefix: "/dev/config/"}
-			m.Gateway = &stack.Gateway{Mode: "managed", Listen: addr, Discovery: "static", RoutesFrom: stack.RoutesFrom{Type: "etcd", Backend: "routes", Key: "/dev/routes"}}
+			m.Gateway = &stack.Gateway{Mode: "managed", Listen: addr, Discovery: "static", ConfigFrom: stack.ConfigFrom{Type: "etcd", Backend: "routes", Key: "/dev/routes"}}
 		})
 		f.run(f.cli, "new", "service", "--go-module", "example.com/stack/service", "--components", "http,config-center")
 		f.run(f.cli, "stack", "service", "add", "./service", "--as", "service")
@@ -365,7 +365,7 @@ func TestStackGatewayAdmission(t *testing.T) {
 			m.Network = &stack.Network{External: netName}
 			m.Backends = map[string]stack.Backend{"edge": {Mode: "external", Driver: "etcd", ClusterID: backend.ClusterID, Endpoints: []string{"http://registry:2379"}}, "internal": {Mode: "managed", Driver: "etcd", Members: 1}}
 			m.Registry = &stack.Registry{HTTP: &stack.RegistryBinding{Backend: "edge", Prefix: "/http"}, GRPC: &stack.RegistryBinding{Backend: "internal", Prefix: "/grpc"}}
-			m.Gateway = &stack.Gateway{Mode: "external", BaseURL: "http://" + addr, Discovery: "registry", RoutesFrom: stack.RoutesFrom{Type: "file"}, Pools: map[string]string{"hello": "dedicated"}}
+			m.Gateway = &stack.Gateway{Mode: "external", BaseURL: "http://" + addr, Discovery: "registry", ConfigFrom: stack.ConfigFrom{Type: "file"}, Pools: map[string]string{"hello": "dedicated"}}
 			m.ConfigCenter = &stack.ConfigCenter{Backend: "internal", KeyPrefix: "/dev/config"}
 			s := m.Services["hello"]
 			s.ConfigKey = "/dev/config/hello"
@@ -454,8 +454,8 @@ func TestStackGatewayAdmission(t *testing.T) {
 		gatewayHello(t, addr)
 		f.run(f.cli, "stack", "down")
 		checkHTTPPoolHistory(t, backend.Client, baseline.Header.Revision+1)
-		if _, err = os.Stat(filepath.Join(f.root, ".goairix", "gateway-routes.yaml")); err != nil {
-			t.Fatal(err)
+		if _, err = os.Stat(filepath.Join(f.root, ".goairix", "gateway-routes.yaml")); !os.IsNotExist(err) {
+			t.Fatalf("unexpected standalone gateway routes file: %v", err)
 		}
 	})
 }
@@ -468,7 +468,7 @@ func TestManagedGatewayLegacyLock(t *testing.T) {
 	t.Setenv("GIT_CONFIG_KEY_0", "url.file://"+upstream+".insteadOf")
 	t.Setenv("GIT_CONFIG_VALUE_0", "https://github.com/goairix/gateway.git")
 	f.edit(func(m *stack.Manifest) {
-		m.Gateway = &stack.Gateway{Mode: "managed", Listen: freeAddr(t), Discovery: "static", RoutesFrom: stack.RoutesFrom{Type: "file"}}
+		m.Gateway = &stack.Gateway{Mode: "managed", Listen: freeAddr(t), Discovery: "static", ConfigFrom: stack.ConfigFrom{Type: "file"}}
 	})
 	const rev = "ef15d3bd4c6fa23b1ee951ee1c84e77fd680026d"
 	f.run(f.cli, "stack", "up")

@@ -3,7 +3,6 @@ package stack
 import (
 	"bytes"
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -13,9 +12,8 @@ import (
 	"strings"
 	"time"
 
-	"gopkg.in/yaml.v3"
-
 	"github.com/goairix/cli/internal/locale"
+	"github.com/goairix/cli/internal/stack/helper/wire"
 )
 
 // RouteProbe describes a read-only business endpoint the operator explicitly selected for status.
@@ -111,7 +109,7 @@ func checkExternalRoutes(ctx context.Context, root string, p Plan, r EtcdRuntime
 	if g == nil || g.Mode != "external" {
 		return nil
 	}
-	source := g.RoutesFrom
+	source := g.ConfigFrom
 	var targets map[string]RouteTarget
 	switch {
 	case source.Type == "etcd":
@@ -119,9 +117,13 @@ func checkExternalRoutes(ctx context.Context, root string, p Plan, r EtcdRuntime
 		if err != nil {
 			return err
 		}
-		targets, _, err = ReadRouteTargets(ctx, EndpointBinding{Root: root, BackendName: source.Backend, Purpose: "gateway route read", Key: source.Key, Backend: backend, Auth: source.Auth, Runtime: r})
+		var found bool
+		targets, found, err = ReadRouteTargets(ctx, EndpointBinding{Root: root, BackendName: source.Backend, Purpose: gatewayConfigRead, Key: source.Key, Backend: backend, Auth: source.Auth, Runtime: r})
 		if err != nil {
-			return err
+			return fmt.Errorf("external gateway configuration key %q: %w", source.Key, err)
+		}
+		if !found {
+			return fmt.Errorf("external gateway configuration key %q does not exist", source.Key)
 		}
 	case source.File != "":
 		dir, err := os.OpenRoot(root)
@@ -133,21 +135,9 @@ func checkExternalRoutes(ctx context.Context, root string, p Plan, r EtcdRuntime
 		if err != nil {
 			return err
 		}
-		var input struct {
-			Routes []struct {
-				Prefix, Service string
-				Strip           bool `yaml:"strip_prefix"`
-			}
-		}
-		if err = yaml.Unmarshal(b, &input); err != nil {
-			return errors.New("invalid operator-supplied external gateway route file")
-		}
-		targets = map[string]RouteTarget{}
-		for _, t := range input.Routes {
-			if _, exists := targets[t.Prefix]; exists {
-				return fmt.Errorf("duplicate external route prefix %q", t.Prefix)
-			}
-			targets[t.Prefix] = RouteTarget{Prefix: t.Prefix, Service: t.Service, StripPrefix: t.Strip}
+		targets, err = wire.RouteTargets(b)
+		if err != nil {
+			return fmt.Errorf("external gateway configuration %q: %w", source.File, err)
 		}
 	}
 	for _, s := range p.Services {
@@ -158,7 +148,7 @@ func checkExternalRoutes(ctx context.Context, root string, p Plan, r EtcdRuntime
 		t, found := targets[h.Route.Prefix]
 		if !found {
 			if g.Discovery == "registry" && g.Pools[s.Name] == "join" {
-				return fmt.Errorf("cannot verify route %s targets %s; supply the gateway operator's current route document", h.Route.Prefix, s.Name)
+				return fmt.Errorf("cannot verify route %s targets %s; supply the gateway operator's complete gateway configuration", h.Route.Prefix, s.Name)
 			}
 			continue
 		}

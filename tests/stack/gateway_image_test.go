@@ -13,7 +13,7 @@ func TestGatewayConfigOnlyMountedAtRuntime(t *testing.T) {
 	f := newRuntimeFixture(t)
 	checkout := cloneFixture(t, f.root, "gateway", "ef15d3bd4c6fa23b1ee951ee1c84e77fd680026d")
 	f.edit(func(m *stack.Manifest) {
-		m.Gateway = &stack.Gateway{Mode: "managed", Path: filepath.Base(checkout), Listen: freeAddr(t), Discovery: "static", RoutesFrom: stack.RoutesFrom{Type: "file"}}
+		m.Gateway = &stack.Gateway{Mode: "managed", Path: filepath.Base(checkout), Listen: freeAddr(t), Discovery: "static", ConfigFrom: stack.ConfigFrom{Type: "file"}}
 	})
 	const config = "server: {shutdown_timeout: 13s}\n"
 	if err := os.WriteFile(filepath.Join(checkout, "gateway.yaml"), []byte(config), 0600); err != nil {

@@ -32,7 +32,7 @@ func TestStackEtcdManager(t *testing.T) {
 	t.Cleanup(func() { _ = busy.Close() })
 	f.edit(func(m *stack.Manifest) {
 		m.ConfigCenter.KeyPrefix = "/old/config"
-		m.Gateway = &stack.Gateway{Mode: "managed", Listen: busy.Addr().String(), Discovery: "static", RoutesFrom: stack.RoutesFrom{Type: "file"}}
+		m.Gateway = &stack.Gateway{Mode: "managed", Listen: busy.Addr().String(), Discovery: "static", ConfigFrom: stack.ConfigFrom{Type: "file"}}
 	})
 	if out, err := localRun(f.root, nil, f.cli, "stack", "up", "--bootstrap"); err == nil || !strings.Contains(out, "port") {
 		t.Fatalf("expected port conflict: %s %v", out, err)

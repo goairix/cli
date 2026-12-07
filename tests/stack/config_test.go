@@ -214,7 +214,7 @@ func configFromContainerNetwork(t *testing.T) {
 	root := t.TempDir()
 	rt := stack.EtcdRuntime{Network: netID, HelperImage: fixtureHelperImage(t)}
 	b := stack.Backend{Driver: "etcd", Mode: "external", Endpoints: []string{"http://owned-etcd:2379"}, ClusterID: f.ClusterID}
-	m := stack.Manifest{SchemaVersion: 1, Name: "fixture", Backends: map[string]stack.Backend{"primary": b, "alias": b}, ConfigCenter: &stack.ConfigCenter{Backend: "primary", KeyPrefix: "/config"}, Services: map[string]stack.Service{"order": {Path: "../order", ConfigKey: "/config/order"}}, Gateway: &stack.Gateway{Mode: "managed", Discovery: "static", Listen: "127.0.0.1:8080", RoutesFrom: stack.RoutesFrom{Type: "etcd", Backend: "alias", Key: "/config/routes"}}}
+	m := stack.Manifest{SchemaVersion: 1, Name: "fixture", Backends: map[string]stack.Backend{"primary": b, "alias": b}, ConfigCenter: &stack.ConfigCenter{Backend: "primary", KeyPrefix: "/config"}, Services: map[string]stack.Service{"order": {Path: "../order", ConfigKey: "/config/order"}}, Gateway: &stack.Gateway{Mode: "managed", Discovery: "static", Listen: "127.0.0.1:8080", ConfigFrom: stack.ConfigFrom{Type: "etcd", Backend: "alias", Key: "/config/routes"}}}
 	save := func() {
 		t.Helper()
 		doc, err := yaml.Marshal(m)
@@ -337,16 +337,16 @@ func configFromContainerNetwork(t *testing.T) {
 	if v, r := snapshot(); v != "human: latest" || rev != r {
 		t.Fatal("stale update replaced manual value")
 	}
-	m.Gateway.RoutesFrom.Key = "/config/order"
+	m.Gateway.ConfigFrom.Key = "/config/order"
 	save()
 	err = stack.PublishStackConfig(ctx, root, "order", cfg, plan(), rt, locale.English, func(string) error { t.Fatal("allowed reserved route preview"); return nil })
-	if err == nil || !strings.Contains(err.Error(), "routes") {
+	if err == nil || !strings.Contains(err.Error(), "gateway config") || !strings.Contains(err.Error(), "conflicts") {
 		t.Fatal(err)
 	}
 	if _, r := snapshot(); r != rev {
 		t.Fatal("overwrote reserved route")
 	}
-	m.Gateway.RoutesFrom.Key = "/config/routes"
+	m.Gateway.ConfigFrom.Key = "/config/routes"
 	save()
 	if err := stack.PublishStackConfig(ctx, root, "order", cfg, plan(), rt, locale.English, func(string) error { return nil }); err != nil {
 		t.Fatal(err)
@@ -358,7 +358,7 @@ func configFromContainerNetwork(t *testing.T) {
 	// A fresh runtime can recover exclusively from the owned cluster's durable markers.
 	m.Backends = map[string]stack.Backend{"primary": {Driver: "etcd", Mode: "managed", Members: 1}}
 	rt.Backends = map[string]stack.Backend{"primary": b}
-	m.Gateway.RoutesFrom.Backend = "primary"
+	m.Gateway.ConfigFrom.Backend = "primary"
 	if _, err := f.Client.Delete(ctx, "/config/routes"); err != nil {
 		t.Fatal(err)
 	}

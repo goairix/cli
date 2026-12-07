@@ -1,10 +1,10 @@
 package stack
 
 import (
-	"github.com/goairix/cli/internal/stack/helper/wire"
-
 	"strings"
 	"testing"
+
+	"github.com/goairix/cli/internal/stack/helper/wire"
 )
 
 func TestStackKeyUses(t *testing.T) {
@@ -13,9 +13,9 @@ func TestStackKeyUses(t *testing.T) {
 		kind, key, cluster string
 		conflict           bool
 	}{
-		{"routes", "/config/order", "1a", true}, {"routes", "/config/order", "b", false}, {"routes", "/config//order", "1a", false},
+		{"config", "/config/order", "1a", true}, {"config", "/config/order", "b", false}, {"config", "/config//order", "1a", false},
 		{"http", "/config", "1a", true}, {"grpc", "config", "1a", true}, {"http", "/config-old", "1a", false},
-		{"routes", "/goairix/stack-init/record", "b", true}, {"http", "/goairix", "b", true}, {"grpc", "goairix/stack-init/x", "b", true},
+		{"config", "/goairix/stack-init/record", "b", true}, {"http", "/goairix", "b", true}, {"grpc", "goairix/stack-init/x", "b", true},
 	} {
 		err := ValidateKeyUses([]KeyUse{doc, {ClusterID: tc.cluster, Kind: tc.kind, Key: tc.key, Owner: "gateway"}})
 		if (err != nil) != tc.conflict {

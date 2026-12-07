@@ -31,7 +31,7 @@ func (s ServicePlan) remoteConfig(c *ConfigCenter) remoteConfig {
 
 func (p Plan) remoteGateway() remoteConfig {
 	g := p.Manifest.Gateway
-	b := g.RoutesFrom
+	b := g.ConfigFrom
 	req := wire.Request{Key: b.Key, ConfigKind: "gateway", Discovery: g.Discovery}
 	if g.Discovery == "registry" {
 		registry := p.Manifest.Registry.HTTP
@@ -55,7 +55,7 @@ func (p Plan) remoteGateway() remoteConfig {
 	}
 	return remoteConfig{
 		backend: b.Backend,
-		purpose: "gateway route read",
+		purpose: gatewayConfigRead,
 		read:    b.Auth,
 		publish: b.PublishAuth,
 		request: req,
@@ -118,7 +118,7 @@ func SeedStackDocuments(ctx context.Context, root string, p Plan, r EtcdRuntime)
 	if err := VerifyStackEtcd(ctx, root, m, r); err != nil {
 		return err
 	}
-	if g := m.Gateway; g != nil && g.Mode == "managed" && g.RoutesFrom.Type == "etcd" {
+	if g := m.Gateway; g != nil && g.Mode == "managed" && g.ConfigFrom.Type == "etcd" {
 		c := p.remoteGateway()
 		doc, _, err := gatewayBootstrap(root, p)
 		if err != nil {

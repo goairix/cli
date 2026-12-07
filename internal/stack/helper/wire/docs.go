@@ -145,7 +145,7 @@ func (r Request) CheckConfig(data []byte) error {
 		return fmt.Errorf("%w: %w", incomplete, err)
 	}
 	if r.ConfigKind == "gateway" {
-		if err := r.checkGateway(doc); err != nil {
+		if _, err := r.gatewayRoutes(doc); err != nil {
 			return fmt.Errorf("%w: %w", incomplete, err)
 		}
 		return nil
@@ -164,16 +164,16 @@ func (r Request) CheckConfig(data []byte) error {
 	return nil
 }
 
-func (r Request) checkGateway(doc map[string]any) error {
+func (r Request) gatewayRoutes(doc map[string]any) (map[string]RouteTarget, error) {
 	server, _ := doc["server"].(map[string]any)
 	discovery, _ := doc["discovery"].(map[string]any)
 	routes, err := routeTargets(doc["routes"])
 	if server == nil || discovery == nil || err != nil {
-		return errors.New("expected server, discovery and valid routes")
+		return nil, errors.New("expected server, discovery and valid routes")
 	}
 	mode, _ := discovery["type"].(string)
 	if mode != r.Discovery && r.Discovery != "" {
-		return fmt.Errorf("expected discovery.type %q", r.Discovery)
+		return nil, fmt.Errorf("expected discovery.type %q", r.Discovery)
 	}
 	var services map[string]any
 	switch mode {
@@ -183,30 +183,30 @@ func (r Request) checkGateway(doc map[string]any) error {
 		// An empty list survives Viper decoding for a gateway with no upstreams.
 		empty, ok := static["services"].([]any)
 		if len(services) == 0 && (!ok || len(empty) != 0) {
-			return errors.New("expected discovery.static.services")
+			return nil, errors.New("expected discovery.static.services")
 		}
 	case "etcd":
 		registry, _ := discovery["etcd"].(map[string]any)
 		endpoints, _ := registry["endpoints"].([]any)
 		prefix, _ := registry["prefix"].(string)
 		if len(endpoints) == 0 || prefix == "" {
-			return errors.New("expected discovery.etcd.endpoints and discovery.etcd.prefix")
+			return nil, errors.New("expected discovery.etcd.endpoints and discovery.etcd.prefix")
 		}
 		if r.RegistryAuth && (registry["username"] == nil || registry["password"] == nil) {
-			return errors.New("expected discovery.etcd.username and discovery.etcd.password for registry authentication")
+			return nil, errors.New("expected discovery.etcd.username and discovery.etcd.password for registry authentication")
 		}
 	default:
-		return errors.New("expected static or etcd discovery.type")
+		return nil, errors.New("expected static or etcd discovery.type")
 	}
 	for _, want := range r.GatewayBindings {
 		if got, ok := routes[want.Prefix]; !ok || got != want.RouteTarget {
-			return fmt.Errorf("routes must bind %q to %q with strip_prefix=%t", want.Prefix, want.Service, want.StripPrefix)
+			return nil, fmt.Errorf("routes must bind %q to %q with strip_prefix=%t", want.Prefix, want.Service, want.StripPrefix)
 		}
 		if want.Host != "" && !matchesUpstream(services[strings.ToLower(want.Service)], want) {
-			return fmt.Errorf("discovery.static.services.%s must route to %s:%d", want.Service, want.Host, want.Port)
+			return nil, fmt.Errorf("discovery.static.services.%s must route to %s:%d", want.Service, want.Host, want.Port)
 		}
 	}
-	return nil
+	return routes, nil
 }
 
 func matchesUpstream(value any, want GatewayBinding) bool {
@@ -298,7 +298,7 @@ func RouteTargets(doc []byte) (map[string]RouteTarget, error) {
 	if err != nil {
 		return nil, err
 	}
-	return routeTargets(cfg["routes"])
+	return (Request{}).gatewayRoutes(cfg)
 }
 
 func routeTargets(raw any) (map[string]RouteTarget, error) {

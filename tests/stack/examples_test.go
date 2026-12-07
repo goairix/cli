@@ -134,7 +134,7 @@ func TestStackExamples(t *testing.T) {
 		m.Backends = map[string]stack.Backend{"shared": {Driver: "etcd", Mode: "external", Endpoints: []string{"https://" + etcd.Name + ":2379"}, ClusterID: etcd.ClusterID, TLS: stack.TLS{CAFile: "local/ca.crt"}}}
 		m.ConfigCenter = &stack.ConfigCenter{Backend: "shared", KeyPrefix: "/config", Auth: etcd.Roles["config"], PublishAuth: etcd.Roles["publisher"]}
 		m.Registry = &stack.Registry{HTTP: &stack.RegistryBinding{Backend: "shared", Prefix: "/examples/http", Auth: etcd.Roles["httpwrite"], ReadAuth: etcd.Roles["httpread"]}, GRPC: &stack.RegistryBinding{Backend: "shared", Prefix: "/examples/grpc", Auth: etcd.Roles["grpcwrite"], ReadAuth: etcd.Roles["grpcread"]}}
-		m.Gateway = &stack.Gateway{Mode: "managed", Listen: addr, RoutesFrom: stack.RoutesFrom{Type: "file"}, Discovery: "registry"}
+		m.Gateway = &stack.Gateway{Mode: "managed", Listen: addr, ConfigFrom: stack.ConfigFrom{Type: "file"}, Discovery: "registry"}
 	})
 	cli("service", "add", order, "--as", "order")
 	cli("service", "add", user, "--as", "user")

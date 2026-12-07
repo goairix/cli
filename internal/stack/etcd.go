@@ -21,11 +21,16 @@ import (
 //go:embed helper/main.go helper/probe.go helper/wire/*.go helper/Dockerfile helper/helper.mod helper/helper.sum
 var etcdHelperFiles embed.FS
 
+const gatewayConfigRead = "gateway config read"
+
 // v0.6.2 used this helper to create the seed markers upgraded by stack up.
 const legacySeedHelper = "9ba165aa345947ffd3d5e74e765ef8b5e3ee1a76e89dd7dcdd2ff5fa447f8813"
 
+// v0.6.3 projected routes without validating the complete external gateway document.
+const legacyRouteHelper = "3f1524a84b36eb6bd06406fd43f41714170a5f11f86baec5226189bc05c50081"
+
 func compatibleHelper(locked string) bool {
-	return locked == "" || locked == legacySeedHelper || locked == EtcdHelperDigest()
+	return locked == "" || locked == legacySeedHelper || locked == legacyRouteHelper || locked == EtcdHelperDigest()
 }
 
 // EtcdHelperDigest identifies the complete embedded build context for the stack lock.
@@ -138,6 +143,9 @@ func (b EndpointBinding) execute(ctx context.Context, req wire.Request) (wire.Re
 	net := r.Network
 	if v := r.Networks[b.Purpose]; v != "" {
 		net = v
+	} else if b.Purpose == gatewayConfigRead && r.Networks["gateway route read"] != "" {
+		// The observer in v0.6.3 histories stored the external gateway network under this name.
+		net = r.Networks["gateway route read"]
 	} else if v := r.Networks[b.BackendName]; v != "" {
 		net = v
 	}
@@ -247,9 +255,9 @@ func verifyStackEtcd(ctx context.Context, root string, m Manifest, r EtcdRuntime
 			}
 		}
 	}
-	if g := m.Gateway; g != nil && g.RoutesFrom.Type == "etcd" {
-		route := g.RoutesFrom
-		if err := verify(route.Backend, "gateway route read", route.Key, route.Auth, false, false); err != nil {
+	if g := m.Gateway; g != nil && g.ConfigFrom.Type == "etcd" {
+		source := g.ConfigFrom
+		if err := verify(source.Backend, gatewayConfigRead, source.Key, source.Auth, false, false); err != nil {
 			return err
 		}
 	}

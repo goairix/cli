@@ -233,7 +233,7 @@ func TestGatewayWithMissingBusinessCheckout(t *testing.T) {
 	writeTestFile(t, filepath.Join(root, "edge", "go.mod"), "module example.com/edge\n")
 	writeTestFile(t, filepath.Join(root, "edge", "deploy/docker/gateway.Dockerfile"), "FROM scratch\n")
 	writeTestFile(t, filepath.Join(root, "edge", "gateway.yaml"), "routes:\n- {name: shop, service: shop-service, prefix: /shop}\n")
-	m := Manifest{SchemaVersion: 1, Name: "team", Gateway: &Gateway{Mode: "managed", Listen: "127.0.0.1:8080", Path: "edge", Discovery: "static", RoutesFrom: RoutesFrom{Type: "file"}}, Services: map[string]Service{"shop": {Path: "shop", Repo: remote, Branch: "dev", HTTP: &HTTPBinding{Route: &Route{Prefix: "/shop"}}}}}
+	m := Manifest{SchemaVersion: 1, Name: "team", Gateway: &Gateway{Mode: "managed", Listen: "127.0.0.1:8080", Path: "edge", Discovery: "static", ConfigFrom: ConfigFrom{Type: "file"}}, Services: map[string]Service{"shop": {Path: "shop", Repo: remote, Branch: "dev", HTTP: &HTTPBinding{Route: &Route{Prefix: "/shop"}}}}}
 	if _, err := PreviewPlan(root, m); err != nil {
 		t.Fatal(err)
 	}
@@ -245,7 +245,7 @@ func TestGatewayWithMissingBusinessCheckout(t *testing.T) {
 func TestOldStackGatewayPathCollision(t *testing.T) {
 	root := t.TempDir()
 	m := Manifest{SchemaVersion: 1, Name: "shop",
-		Gateway:  &Gateway{Mode: "managed", Listen: "127.0.0.1:8080", RoutesFrom: RoutesFrom{Type: "file"}, Discovery: "static"},
+		Gateway:  &Gateway{Mode: "managed", Listen: "127.0.0.1:8080", ConfigFrom: ConfigFrom{Type: "file"}, Discovery: "static"},
 		Services: map[string]Service{"catalog": {Path: "gateway", Repo: "https://example.org/catalog.git", Branch: "main"}},
 	}
 	check := func() {

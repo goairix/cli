@@ -95,8 +95,8 @@ func (p *stackPrompts) showBindings(title string, a stack.ServiceAttachment, s s
 	} else {
 		fmt.Fprintf(&out, p.lang.Text("  Gateway: %s, %s route %s -> %s (strip prefix: %t)\n", "  网关：%s，%s 路由 %s -> %s（移除前缀：%t）\n"),
 			g.Mode, g.Discovery, s.HTTP.Route.Prefix, a.Name, s.HTTP.Route.StripPrefix)
-		if g.RoutesFrom.Type == "etcd" {
-			fmt.Fprintf(&out, p.lang.Text("  Route document: %s, key %s\n", "  路由配置：%s，配置键 %s\n"), g.RoutesFrom.Backend, g.RoutesFrom.Key)
+		if g.ConfigFrom.Type == "etcd" {
+			fmt.Fprintf(&out, p.lang.Text("  Gateway configuration: %s, key %s\n", "  网关配置：%s，配置键 %s\n"), g.ConfigFrom.Backend, g.ConfigFrom.Key)
 		}
 		if g.Discovery == "registry" {
 			r := a.Manifest.Registry.HTTP

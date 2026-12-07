@@ -58,7 +58,7 @@ func ValidateKeyUses(uses []KeyUse) error {
 			} else if err := registryetcd.ValidatePrefixes(wire.MarkerPrefix, ns); err != nil {
 				return fmt.Errorf("cluster %s %s %q conflicts with reserved %q: %w", id, u.Owner, ns, wire.MarkerPrefix, err)
 			}
-		case "config", "routes":
+		case "config":
 			if u.Key == "" || strings.HasPrefix(u.Key, wire.MarkerPrefix) {
 				return fmt.Errorf("cluster %s %s %q conflicts with reserved %q", id, u.Owner, u.Key, wire.MarkerPrefix)
 			}
@@ -105,8 +105,8 @@ func keyUses(m Manifest, ids map[string]string) []KeyUse {
 			}
 		}
 	}
-	if g := m.Gateway; g != nil && g.RoutesFrom.Type == "etcd" {
-		add(g.RoutesFrom.Backend, "routes", "gateway", g.RoutesFrom.Key)
+	if g := m.Gateway; g != nil && g.ConfigFrom.Type == "etcd" {
+		add(g.ConfigFrom.Backend, "config", "gateway", g.ConfigFrom.Key)
 	}
 	if reg := m.Registry; reg != nil {
 		if b := reg.HTTP; b != nil {
@@ -138,9 +138,9 @@ func ValidateManifestKeyUses(m Manifest) error {
 			return err
 		}
 	}
-	if routes := m.Gateway; routes != nil && routes.RoutesFrom.Type == "etcd" {
-		b := routes.RoutesFrom
-		if err := check(b.Backend, "gateway route read", b.Auth); err != nil {
+	if routes := m.Gateway; routes != nil && routes.ConfigFrom.Type == "etcd" {
+		b := routes.ConfigFrom
+		if err := check(b.Backend, gatewayConfigRead, b.Auth); err != nil {
 			return err
 		}
 		if err := check(b.Backend, "gateway config publish", b.PublishAuth); err != nil {

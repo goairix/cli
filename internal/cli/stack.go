@@ -284,10 +284,12 @@ func (p *stackPrompts) initStack(m *stack.Manifest) error {
 			}
 			g.Listen = p.ask(p.lang.Text("Gateway listen", "网关监听地址"), "127.0.0.1:8080")
 		}
-		g.RoutesFrom.Type = p.ask(p.lang.Text("Route source (file/etcd)", "路由来源（file 或 etcd）"), "file")
-		if g.RoutesFrom.Type == "etcd" {
-			g.RoutesFrom.Backend = p.backend(m, p.lang.Text("routes", "路由"))
-			g.RoutesFrom.Key = p.ask(p.lang.Text("Route key", "路由配置键"), "/"+m.Name+"/routes")
+		g.ConfigFrom.Type = p.ask(p.lang.Text("Gateway configuration source (file/etcd)", "完整网关配置来源（file 或 etcd）"), "file")
+		if g.ConfigFrom.Type == "etcd" {
+			g.ConfigFrom.Backend = p.backend(m, p.lang.Text("gateway configuration", "完整网关配置"))
+			g.ConfigFrom.Key = p.ask(p.lang.Text("Complete gateway configuration key", "完整网关配置键"), "/"+m.Name+"/config/gateway.yaml")
+		} else if mode == "external" && g.ConfigFrom.Type == "file" {
+			g.ConfigFrom.File = p.ask(p.lang.Text("Operator gateway configuration file (relative to the stack, optional)", "维护方提供的完整网关配置文件（相对于 stack 目录，可选）"), "")
 		}
 		g.Discovery = p.ask(p.lang.Text("Upstreams (static/registry)", "上游服务来源（static 静态地址，registry 服务发现）"), "static")
 		if g.Discovery == "registry" {

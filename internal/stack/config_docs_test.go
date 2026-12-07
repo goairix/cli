@@ -21,7 +21,7 @@ func TestStackSeedBoundaries(t *testing.T) {
 			t.Fatalf("invalid seed %q", doc)
 		}
 	}
-	if !compatibleHelper(legacySeedHelper) || compatibleHelper("unknown") {
+	if !compatibleHelper(legacySeedHelper) || !compatibleHelper(legacyRouteHelper) || compatibleHelper("unknown") {
 		t.Fatal("only a known helper lock may be upgraded")
 	}
 }
@@ -69,12 +69,12 @@ func TestStackExternalEtcdHelperBuild(t *testing.T) {
 }
 
 func TestStackRouteTargets(t *testing.T) {
-	doc := []byte("auth_schemes: {jwt: {secret: private}}\nroutes:\n  - {prefix: /api, service: orders, strip_prefix: true, metadata: {sensitive: private}}")
+	doc := []byte("server: {}\ndiscovery: {type: static, static: {services: []}}\nauth_schemes: {jwt: {secret: private}}\nroutes:\n  - {prefix: /api, service: orders, strip_prefix: true, metadata: {sensitive: private}}")
 	routes, err := wire.RouteTargets(doc)
 	if err != nil || len(routes) != 1 || routes["/api"].Service != "orders" || !routes["/api"].StripPrefix {
 		t.Fatalf("invalid projection: %v %v", routes, err)
 	}
-	for _, invalid := range []string{"", "routes: [secret-value]", "routes: []\n---\n{}", "routes: [{prefix: /api, service: orders}, {prefix: /api, service: other}]"} {
+	for _, invalid := range []string{"", "routes: []", "routes: [secret-value]", "routes: []\n---\n{}", "routes: [{prefix: /api, service: orders}, {prefix: /api, service: other}]"} {
 		if _, err := wire.RouteTargets([]byte(invalid)); err == nil || strings.Contains(err.Error(), "secret-value") {
 			t.Fatal("unredacted or missing route validation error")
 		}

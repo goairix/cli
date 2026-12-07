@@ -325,7 +325,7 @@ func realEtcdConsumers(t *testing.T) {
 	m := stack.Manifest{SchemaVersion: 1, Name: "private-demo", Network: &stack.Network{External: f.Network}, Backends: map[string]stack.Backend{"shared": {Mode: "external", Driver: "etcd", ClusterID: f.ClusterID, Endpoints: eps, TLS: stack.TLS{CAFile: f.CAPath}}},
 		ConfigCenter: &stack.ConfigCenter{Backend: "shared", KeyPrefix: "/config", Auth: f.Roles["config"], PublishAuth: f.Roles["publisher"]},
 		Registry:     &stack.Registry{HTTP: &stack.RegistryBinding{Backend: "shared", Prefix: "/examples/http", Auth: f.Roles["httpwrite"], ReadAuth: f.Roles["httpread"]}, GRPC: &stack.RegistryBinding{Backend: "shared", Prefix: "/examples/grpc", Auth: f.Roles["grpcwrite"], ReadAuth: f.Roles["grpcread"]}},
-		Gateway:      &stack.Gateway{Mode: "external", Discovery: "registry", BaseURL: "http://gateway:8080", RoutesFrom: stack.RoutesFrom{Type: "file"}, Pools: map[string]string{"example-order": "dedicated"}},
+		Gateway:      &stack.Gateway{Mode: "external", Discovery: "registry", BaseURL: "http://gateway:8080", ConfigFrom: stack.ConfigFrom{Type: "file"}, Pools: map[string]string{"example-order": "dedicated"}},
 		Services:     map[string]stack.Service{"user": {Path: user, GRPC: &stack.GRPCBinding{Register: true}}, "order": {Path: order, ConfigKey: "/config/order", HTTP: &stack.HTTPBinding{Route: &stack.Route{Prefix: "/api/order", StripPrefix: true}}, GRPCClients: map[string]stack.GRPCTarget{"user": {Mode: "discovery", ServiceName: "example-user.HelloService"}}}}}
 	plan, err := stack.BuildPlan(root, m)
 	if err != nil {

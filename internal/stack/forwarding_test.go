@@ -13,20 +13,26 @@ import (
 
 func TestExternalGatewayEvidence(t *testing.T) {
 	root := t.TempDir()
-	gateway := &Gateway{Mode: "external", Discovery: "registry", Pools: map[string]string{"upstream": "join"}, RoutesFrom: RoutesFrom{Type: "file"}}
+	gateway := &Gateway{Mode: "external", Discovery: "registry", Pools: map[string]string{"upstream": "join"}, ConfigFrom: ConfigFrom{Type: "file"}}
 	h := &HTTPBinding{Route: &Route{Prefix: "/api", StripPrefix: true}}
 	srv := Service{HTTP: h}
 	p := Plan{Manifest: Manifest{Gateway: gateway, Services: map[string]Service{"alias": srv}}, Services: []ServicePlan{{Alias: "alias", Name: "upstream", Binding: srv}}}
 	if err := checkExternalRoutes(t.Context(), root, p, EtcdRuntime{}); err == nil {
 		t.Fatal("joined unverifiable target")
 	}
-	gateway.RoutesFrom.File = "routes.yaml"
-	file := filepath.Join(root, "routes.yaml")
+	gateway.ConfigFrom.File = "gateway.yaml"
+	file := filepath.Join(root, "gateway.yaml")
+	if err := os.WriteFile(file, []byte("routes: [{prefix: /api, service: upstream, strip_prefix: true}]"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkExternalRoutes(t.Context(), root, p, EtcdRuntime{}); err == nil {
+		t.Fatal("accepted routes without a complete external gateway configuration")
+	}
 	for _, tc := range []struct {
 		target string
 		ok     bool
 	}{{"other", false}, {"upstream", true}} {
-		if err := os.WriteFile(file, []byte("routes: [{prefix: /api, service: "+tc.target+", strip_prefix: true}]"), 0600); err != nil {
+		if err := os.WriteFile(file, []byte("server: {}\ndiscovery: {type: etcd, etcd: {endpoints: [http://etcd:2379], prefix: /http/}}\nroutes: [{prefix: /api, service: "+tc.target+", strip_prefix: true}]"), 0600); err != nil {
 			t.Fatal(err)
 		}
 		if err := checkExternalRoutes(t.Context(), root, p, EtcdRuntime{}); (err == nil) != tc.ok {

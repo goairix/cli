@@ -2,6 +2,7 @@ package stack
 
 import (
 	"fmt"
+	"path/filepath"
 	"strings"
 
 	"github.com/goairix/cli/internal/locale"
@@ -121,7 +122,7 @@ func (p Plan) Description(lang locale.Language) string {
 		out.WriteByte('\n')
 	}
 	if g := p.Manifest.Gateway; g != nil {
-		fmt.Fprintf(&out, lang.Text("Gateway: %s, routes=%s, discovery=%s\n", "网关：%s，路由来源=%s，服务发现=%s\n"), g.Mode, g.RoutesFrom.Type, g.Discovery)
+		fmt.Fprintf(&out, lang.Text("Gateway: %s\n  upstream discovery: %s\n", "网关：%s\n  上游发现：%s\n"), g.Mode, g.Discovery)
 		if p.gateway != nil {
 			if p.gateway.PendingClone {
 				fmt.Fprintf(&out, lang.Text("  clone %s (%s) into %s during up\n", "  启动时将 %s（%s）克隆到 %s\n"), p.gateway.Binding.Repo, p.gateway.Binding.Branch, p.gateway.Path)
@@ -133,10 +134,18 @@ func (p Plan) Description(lang locale.Language) string {
 			fmt.Fprintf(&out, lang.Text("  listen %s\n", "  监听地址 %s\n"), g.Listen)
 		}
 		if g.Mode == "external" {
-			fmt.Fprintf(&out, lang.Text("  entry %s\n", "  入口地址 %s\n"), g.BaseURL)
+			fmt.Fprintf(&out, lang.Text("  entry %s (operator-managed)\n", "  入口地址 %s（由运营方管理）\n"), g.BaseURL)
+		} else {
+			fmt.Fprintf(&out, lang.Text("  project configuration: %s\n", "  项目配置文件：%s\n"), filepath.Join(g.source().Path, "gateway.yaml"))
 		}
-		if g.RoutesFrom.Type == "etcd" {
-			fmt.Fprintf(&out, lang.Text("  route document %s on %s\n", "  路由配置键 %s，后端 %s\n"), g.RoutesFrom.Key, g.RoutesFrom.Backend)
+		if g.ConfigFrom.Type == "etcd" {
+			fmt.Fprintf(&out, lang.Text("  full configuration: etcd key %s on %s\n", "  完整配置：etcd 键 %s，后端 %s\n"), g.ConfigFrom.Key, g.ConfigFrom.Backend)
+		} else if g.Mode == "managed" {
+			fmt.Fprintln(&out, lang.Text("  full configuration: assembled file /etc/gateway/gateway.yaml", "  完整配置：组装后挂载到 /etc/gateway/gateway.yaml"))
+		} else if g.ConfigFrom.File != "" {
+			fmt.Fprintf(&out, lang.Text("  full configuration: operator file %s\n", "  完整配置：运营方提供的文件 %s\n"), g.ConfigFrom.File)
+		} else {
+			fmt.Fprintln(&out, lang.Text("  full configuration: operator file not supplied", "  完整配置：运营方未提供配置文件"))
 		}
 	}
 	if c := p.Manifest.ConfigCenter; c != nil {
@@ -155,14 +164,25 @@ func (p Plan) Description(lang locale.Language) string {
 	for _, s := range p.Services {
 		if s.PendingClone {
 			fmt.Fprintf(&out, lang.Text("Service %s: clone branch %s into %s during up\n", "服务 %s：启动时将分支 %s 克隆到 %s\n"), s.Alias, s.Binding.Branch, s.Path)
-			continue
+		} else {
+			fmt.Fprintf(&out, lang.Text("Service %s: %s (%s)\n", "服务 %s：%s（%s）\n"), s.Alias, s.Name, s.Path)
 		}
-		fmt.Fprintf(&out, lang.Text("Service %s: %s (%s)\n", "服务 %s：%s（%s）\n"), s.Alias, s.Name, s.Path)
 		cfg := s.Binding.ConfigFile
 		if cfg == "" {
 			cfg = "configs/config.yaml"
 		}
-		fmt.Fprintf(&out, lang.Text("  configuration from %s\n", "  配置文件 %s\n"), cfg)
+		fmt.Fprintf(&out, lang.Text("  project configuration: %s\n", "  项目配置文件：%s\n"), cfg)
+		if seed := s.Binding.SeedFile; seed != "" {
+			fmt.Fprintf(&out, lang.Text("  initialization overlay: %s\n", "  初始化时合并配置文件：%s\n"), seed)
+		}
+		if key := s.Binding.ConfigKey; key != "" {
+			fmt.Fprintf(&out, lang.Text("  full configuration: etcd key %s\n", "  完整配置：etcd 键 %s\n"), key)
+		} else {
+			fmt.Fprintln(&out, lang.Text("  full configuration: assembled file /run/goairix/config.yaml", "  完整配置：组装后挂载到 /run/goairix/config.yaml"))
+		}
+		if s.PendingClone {
+			continue
+		}
 		if s.Binding.EnvFile != "" {
 			fmt.Fprintf(&out, lang.Text("  environment from %s\n", "  环境变量文件 %s\n"), s.Binding.EnvFile)
 		}
@@ -190,9 +210,6 @@ func (p Plan) Description(lang locale.Language) string {
 			if h.Route != nil {
 				fmt.Fprintf(&out, lang.Text("  route %s -> %s\n", "  路由 %s -> %s\n"), h.Route.Prefix, s.Name)
 			}
-		}
-		if s.Binding.ConfigKey != "" {
-			fmt.Fprintf(&out, lang.Text("  config %s\n", "  配置键 %s\n"), s.Binding.ConfigKey)
 		}
 	}
 	return out.String()

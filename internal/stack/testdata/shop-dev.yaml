@@ -18,7 +18,7 @@ registry:
 gateway:
   mode: managed
   listen: "127.0.0.1:8080"
-  routesFrom: {type: file}
+  configFrom: {type: file}
   discovery: registry
 
 services:

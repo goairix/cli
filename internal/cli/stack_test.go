@@ -45,6 +45,33 @@ func TestStackInitPlan(t *testing.T) {
 	}
 }
 
+func TestStackInitGatewayConfigurationSource(t *testing.T) {
+	for _, tc := range []struct {
+		mode    string
+		answers []string
+		want    string
+	}{
+		{"managed", []string{"managed", "", "", "", "etcd", "", "", "1", "", "", "no", "no"}, "/shop/config/gateway.yaml"},
+		{"external", []string{"external", "https://edge.example", "file", "local/gateway.yaml", "static", "no", "no"}, "local/gateway.yaml"},
+	} {
+		t.Run(tc.mode, func(t *testing.T) {
+			root := t.TempDir()
+			var out bytes.Buffer
+			args := []string{"--lang=zh", "stack", "init", "shop"}
+			if err := Run(t.Context(), root, args, strings.NewReader(strings.Join(tc.answers, "\n")+"\n"), &out, true); err != nil {
+				t.Fatal(err)
+			}
+			manifest, err := os.ReadFile(filepath.Join(root, "shop", stack.ManifestFile))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(out.String(), "完整网关配置") || !bytes.Contains(manifest, []byte("configFrom:")) || !bytes.Contains(manifest, []byte(tc.want)) {
+				t.Fatalf("%s\n%s", out.String(), manifest)
+			}
+		})
+	}
+}
+
 func TestStackInitPortableGatewayPath(t *testing.T) {
 	parent := t.TempDir()
 	for name, input := range map[string]string{

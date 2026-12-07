@@ -2,6 +2,8 @@ package stack
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -14,5 +16,20 @@ func TestStackExternalEtcd(t *testing.T) {
 		if err == nil || strings.Contains(err.Error(), "secret") {
 			t.Errorf("unsafe error: %v", err)
 		}
+	}
+}
+
+func TestLegacyGatewayConfigReaderNetwork(t *testing.T) {
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "docker"), []byte("#!/bin/sh\nfor arg do [ \"$arg\" = edge-network ] && { echo '{}'; exit 0; }; done\nexit 1\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin)
+	binding := EndpointBinding{
+		Purpose: gatewayConfigRead, Backend: Backend{Endpoints: []string{"http://etcd:2379"}},
+		Runtime: EtcdRuntime{Network: "default", HelperImage: "helper", Networks: map[string]string{"gateway route read": "edge-network"}},
+	}
+	if _, err := VerifyEndpoints(t.Context(), binding); err != nil {
+		t.Fatal(err)
 	}
 }

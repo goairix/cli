@@ -25,7 +25,7 @@ func TestStackDevOnlyAppliesOnCommand(t *testing.T) {
 	f.run("git", "-C", upstream, "-c", "user.name=Test", "-c", "user.email=test@local", "commit", "-qm", "project gateway")
 	f.edit(func(m *stack.Manifest) {
 		m.Backends = map[string]stack.Backend{"shared": {Driver: "etcd", Mode: "managed", Members: 1}}
-		m.Gateway = &stack.Gateway{Mode: "managed", Path: "edge", Repo: upstream, Branch: "custom-edge", Listen: addr, RoutesFrom: stack.RoutesFrom{Type: "file"}, Discovery: "static"}
+		m.Gateway = &stack.Gateway{Mode: "managed", Path: "edge", Repo: upstream, Branch: "custom-edge", Listen: addr, ConfigFrom: stack.ConfigFrom{Type: "file"}, Discovery: "static"}
 	})
 	for _, name := range []string{"passport", "catalog"} {
 		f.run(f.cli, "stack", "service", "new", name, "--go-module", "example.com/"+name, "--components", "http")

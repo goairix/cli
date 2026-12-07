@@ -84,12 +84,37 @@ type Gateway struct {
 	Mode       string            `yaml:"mode"`
 	Listen     string            `yaml:"listen,omitempty"`
 	BaseURL    string            `yaml:"baseURL,omitempty"`
-	RoutesFrom RoutesFrom        `yaml:"routesFrom"`
+	ConfigFrom ConfigFrom        `yaml:"configFrom" json:"RoutesFrom"`
 	Discovery  string            `yaml:"discovery"`
 	Pools      map[string]string `yaml:"pools,omitempty"`
 }
 
-type RoutesFrom struct {
+// UnmarshalYAML accepts the original manifest spelling while preserving strict field checks.
+func (g *Gateway) UnmarshalYAML(decode func(any) error) error {
+	type plain Gateway
+	var input struct {
+		Values plain      `yaml:",inline"`
+		Legacy ConfigFrom `yaml:"routesFrom"`
+	}
+	if err := decode(&input); err != nil {
+		return err
+	}
+	var fields map[string]yaml.Node
+	if err := decode(&fields); err != nil {
+		return err
+	}
+	if _, legacy := fields["routesFrom"]; legacy {
+		if _, current := fields["configFrom"]; current {
+			return locale.Errorf("gateway: specify only configFrom; remove routesFrom", "gateway 中只能指定一个配置来源，请保留 configFrom 并移除 routesFrom")
+		}
+		input.Values.ConfigFrom = input.Legacy
+	}
+	*g = Gateway(input.Values)
+	return nil
+}
+
+// ConfigFrom locates the complete gateway configuration document.
+type ConfigFrom struct {
 	PublishAuth Auth   `yaml:"publishAuth,omitempty"`
 	File        string `yaml:"file,omitempty"`
 	Type        string `yaml:"type"`
@@ -282,7 +307,7 @@ func (m Manifest) Validate() error {
 		default:
 			return locale.Errorf("gateway discovery must be registry or static", "网关服务发现方式应为 registry 或 static")
 		}
-		r := g.RoutesFrom
+		r := g.ConfigFrom
 		if r.PublishAuth != (Auth{}) {
 			if g.Mode != "managed" || r.Type != "etcd" {
 				return fmt.Errorf("gateway publishAuth requires a managed gateway with etcd configuration")
@@ -292,19 +317,19 @@ func (m Manifest) Validate() error {
 			}
 		}
 		if r.File != "" && (r.Type != "file" || g.Mode != "external" || !filepath.IsLocal(r.File)) {
-			return locale.Errorf("routesFrom.file must be a stack-relative external gateway route file", "routesFrom.file 必须是相对于 stack 目录的外部网关路由文件")
+			return locale.Errorf("configFrom.file must name a complete external gateway configuration relative to the stack directory", "configFrom.file 必须是完整外部网关配置文件相对于 stack 目录的路径")
 		}
 		switch r.Type {
 		case "file":
 			if r.Backend != "" || r.Key != "" || r.Auth != (Auth{}) {
-				return locale.Errorf("file routes cannot bind etcd", "文件路由不支持绑定 etcd")
+				return locale.Errorf("file gateway configuration cannot bind etcd", "文件网关配置不支持绑定 etcd")
 			}
 		case "etcd":
 			if err := m.checkBinding(r.Backend, r.Key, r.Auth); err != nil {
-				return locale.Errorf("routesFrom: %w", "routesFrom：%w", err)
+				return locale.Errorf("configFrom: %w", "configFrom：%w", err)
 			}
 		default:
-			return locale.Errorf("routesFrom.type must be file or etcd", "routesFrom.type 应为 file 或 etcd")
+			return locale.Errorf("configFrom.type must be file or etcd", "configFrom.type 应为 file 或 etcd")
 		}
 		for _, pool := range g.Pools {
 			if pool != "dedicated" && pool != "join" {

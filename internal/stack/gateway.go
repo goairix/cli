@@ -7,10 +7,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
-
-	"gopkg.in/yaml.v3"
 
 	"github.com/goairix/cli/internal/locale"
 )
@@ -85,18 +82,6 @@ func resolveGateway(root string, g *Gateway, services []ServicePlan) (*ServicePl
 	return p, nil
 }
 
-func gatewayRoutes(p Plan) ([]byte, error) {
-	routes := []map[string]any{}
-	for _, s := range p.Services {
-		h := s.Binding.HTTP
-		if s.PendingClone || h == nil || h.Route == nil {
-			continue
-		}
-		routes = append(routes, map[string]any{"name": s.Alias, "prefix": h.Route.Prefix, "strip_prefix": h.Route.StripPrefix, "service": s.Name, "middleware": map[string]any{"auth": map[string]string{"mode": "none"}}})
-	}
-	return yaml.Marshal(map[string]any{"routes": routes})
-}
-
 func gatewayBootstrap(root string, p Plan) ([]byte, ServicePlan, error) {
 	m := p.Manifest
 	g := m.Gateway
@@ -104,18 +89,17 @@ func gatewayBootstrap(root string, p Plan) ([]byte, ServicePlan, error) {
 	mount.Environment["GATEWAY_SERVER_LISTEN"] = ":8080"
 	mount.Environment["CONFIG_CENTER_TYPE"] = "static"
 	mount.Environment["GATEWAY_DISCOVERY_TYPE"] = "static"
-	cfg := map[string]any{"server": map[string]any{"listen": ":8080"}}
-	routes, e := gatewayRoutes(p)
-	if e != nil {
-		return nil, mount, e
+	routes := []any{}
+	for _, s := range p.Services {
+		h := s.Binding.HTTP
+		if s.PendingClone || h == nil || h.Route == nil {
+			continue
+		}
+		routes = append(routes, map[string]any{"name": s.Alias, "prefix": h.Route.Prefix, "strip_prefix": h.Route.StripPrefix, "service": s.Name, "middleware": map[string]any{"auth": map[string]any{"mode": "none"}}})
 	}
-	d, err := decodeDocument(routes)
-	if err != nil {
-		return nil, mount, err
-	}
-	cfg["routes"] = d["routes"]
-	if g.RoutesFrom.Type == "etcd" {
-		b := g.RoutesFrom
+	cfg := map[string]any{"server": map[string]any{"listen": ":8080"}, "routes": routes}
+	if g.ConfigFrom.Type == "etcd" {
+		b := g.ConfigFrom
 		mount.Environment["CONFIG_CENTER_TYPE"] = "etcd"
 		mount.Environment["CONFIG_CENTER_ETCD_ENDPOINTS"] = strings.Join(backendURLs(m, b.Backend), ",")
 		mount.Environment["CONFIG_CENTER_ETCD_KEY"] = b.Key
@@ -142,26 +126,15 @@ func gatewayBootstrap(root string, p Plan) ([]byte, ServicePlan, error) {
 			if s.PendingClone || s.Binding.HTTP == nil || s.Binding.HTTP.Route == nil {
 				continue
 			}
-			host, port := s.Alias, s.HTTPPort
-			if g.Mode == "external" {
-				h, n, err := net.SplitHostPort(s.Binding.HTTP.Publish)
-				if err != nil {
-					return nil, mount, err
-				}
-				host = h
-				port, err = strconv.Atoi(n)
-				if err != nil {
-					return nil, mount, err
-				}
-			}
-			services[s.Name] = []any{map[string]any{"host": host, "port": port, "weight": 1}}
+			services[s.Name] = []any{map[string]any{"host": s.Alias, "port": s.HTTPPort, "weight": 1}}
 		}
 		cfg["discovery"] = map[string]any{"type": "static", "static": map[string]any{"services": services}}
 	}
 	if p.gateway != nil {
-		cfg, e = mergeGatewayConfig(p.gateway.Config, cfg, g)
-		if e != nil {
-			return nil, mount, e
+		var err error
+		cfg, err = mergeGatewayConfig(p.gateway.Config, cfg, g)
+		if err != nil {
+			return nil, mount, err
 		}
 	}
 	// The gateway's Viper decoder drops an empty mapping; an empty sequence decodes to a real, empty static service map.
@@ -172,7 +145,7 @@ func gatewayBootstrap(root string, p Plan) ([]byte, ServicePlan, error) {
 			}
 		}
 	}
-	err = mount.setConfig(cfg)
+	err := mount.setConfig(cfg)
 	return mount.Config, mount, err
 }
 
@@ -226,7 +199,7 @@ func etcdRuntime(ctx context.Context, m Manifest, network, builder string, manag
 				}
 			}
 		}
-		r.Networks["gateway route read"] = m.Network.External
+		r.Networks[gatewayConfigRead] = m.Network.External
 	}
 	var err error
 	r.HelperImage, err = BuildEtcdHelper(ctx, builder)
@@ -235,28 +208,6 @@ func etcdRuntime(ctx context.Context, m Manifest, network, builder string, manag
 
 func prepareStackRuntime(ctx context.Context, root string, p Plan, network, builder string, managed map[string]Backend) error {
 	m := p.Manifest
-	if g := m.Gateway; g != nil && g.Mode == "external" {
-		doc, _, err := gatewayBootstrap(root, p)
-		if err != nil {
-			return err
-		}
-		body, err := decodeDocument(doc)
-		if err != nil {
-			return err
-		}
-		delete(body, "server")
-		delete(body, "config_center")
-		if g.Discovery == "registry" {
-			delete(body, "discovery")
-		}
-		fragment, err := yaml.Marshal(body)
-		if err != nil {
-			return err
-		}
-		if err = saveFile(filepath.Join(root, ".goairix", "gateway-routes.yaml"), fragment); err != nil {
-			return err
-		}
-	}
 	if len(m.Backends) == 0 {
 		return checkExternalRoutes(ctx, root, p, EtcdRuntime{})
 	}
