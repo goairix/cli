@@ -169,13 +169,47 @@ func (p Plan) configService(alias string) (ServicePlan, error) {
 	return ServicePlan{}, locale.Errorf("unknown stack service %q", "stack 中没有服务 %q", alias)
 }
 
+// A document needs only its own checkout and, for a gateway, its routed upstreams.
+func configSources(root string, m Manifest, target string) (Manifest, error) {
+	sources := Manifest{Services: map[string]Service{}}
+	var declared Plan
+	if g := m.Gateway; g != nil && g.Mode == "managed" {
+		path, err := canonicalPath(servicePath(root, g.source().Path))
+		if err != nil {
+			return sources, err
+		}
+		declared.Services = append(declared.Services, ServicePlan{Alias: "gateway", Path: path})
+		if target == "gateway" {
+			sources.Gateway = g
+		}
+	}
+	for _, alias := range keys(m.Services) {
+		b := m.Services[alias]
+		path, err := canonicalPath(servicePath(root, b.Path))
+		if err != nil {
+			return sources, err
+		}
+		if err := declared.addService(ServicePlan{Alias: alias, Path: path, Binding: b}); err != nil {
+			return sources, err
+		}
+		if alias == target || sources.Gateway != nil && b.HTTP != nil && b.HTTP.Route != nil {
+			sources.Services[alias] = b
+		}
+	}
+	return sources, nil
+}
+
 // RenderConfig exports the same complete document used for startup, without initializing the stack.
 func RenderConfig(root, alias, file string) error {
 	m, err := Load(root)
 	if err != nil {
 		return err
 	}
-	p, err := BuildPlan(root, m)
+	sources, err := configSources(root, m, alias)
+	if err != nil {
+		return err
+	}
+	p, err := buildPlanForSources(root, m, sources, resolveService)
 	if err != nil {
 		return err
 	}

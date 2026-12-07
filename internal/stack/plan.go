@@ -35,7 +35,14 @@ func BuildPlan(root string, m Manifest) (Plan, error) {
 	return buildPlan(root, m, resolveService)
 }
 
-func buildPlan(root string, m Manifest, resolve func(string, string, Service, Manifest) (ServicePlan, error)) (Plan, error) {
+type serviceResolver func(string, string, Service, Manifest) (ServicePlan, error)
+
+func buildPlan(root string, m Manifest, resolve serviceResolver) (Plan, error) {
+	return buildPlanForSources(root, m, m, resolve)
+}
+
+// sources selects checkouts to resolve. Validate bindings against the full manifest.
+func buildPlanForSources(root string, m, sources Manifest, resolve serviceResolver) (Plan, error) {
 	plan := Plan{Manifest: m}
 	if err := m.Validate(); err != nil {
 		return plan, err
@@ -58,22 +65,16 @@ func buildPlan(root string, m Manifest, resolve func(string, string, Service, Ma
 	if err := checkPlanPorts(m); err != nil {
 		return plan, err
 	}
-	for _, alias := range keys(m.Services) {
-		svc, err := resolve(root, alias, m.Services[alias], m)
+	for _, alias := range keys(sources.Services) {
+		svc, err := resolve(root, alias, sources.Services[alias], m)
 		if err != nil {
 			return plan, locale.Errorf("services.%s: %w", "services.%s：%w", alias, err)
 		}
-		for _, existing := range plan.Services {
-			if overlaps(existing.Path, svc.Path) || existing.Module != "" && existing.Module == svc.Module || existing.Name != "" && existing.Name == svc.Name {
-				return plan, locale.Errorf("service identity conflict between %s and %s", "服务 %s 与 %s 的标识冲突", existing.Alias, alias)
-			}
-			if existing.Binding.HTTP != nil && svc.Binding.HTTP != nil && existing.Binding.HTTP.Route != nil && svc.Binding.HTTP.Route != nil && existing.Binding.HTTP.Route.Prefix == svc.Binding.HTTP.Route.Prefix {
-				return plan, locale.Errorf("HTTP route conflict between %s and %s", "服务 %s 与 %s 的 HTTP 路由冲突", existing.Alias, alias)
-			}
+		if err := plan.addService(svc); err != nil {
+			return plan, err
 		}
-		plan.Services = append(plan.Services, svc)
 	}
-	if g := m.Gateway; g != nil && g.Mode == "managed" {
+	if g := sources.Gateway; g != nil && g.Mode == "managed" {
 		plan.gateway, err = resolveGateway(root, g, plan.Services)
 		if err != nil {
 			return plan, fmt.Errorf("gateway: %w", err)
@@ -85,6 +86,20 @@ func buildPlan(root string, m Manifest, resolve func(string, string, Service, Ma
 		}
 	}
 	return plan, nil
+}
+
+func (p *Plan) addService(s ServicePlan) error {
+	for _, other := range p.Services {
+		if overlaps(other.Path, s.Path) || other.Module != "" && other.Module == s.Module || other.Name != "" && other.Name == s.Name {
+			return locale.Errorf("service identity conflict between %s and %s", "服务 %s 与 %s 的标识冲突", other.Alias, s.Alias)
+		}
+		a, b := other.Binding.HTTP, s.Binding.HTTP
+		if a != nil && b != nil && a.Route != nil && b.Route != nil && a.Route.Prefix == b.Route.Prefix {
+			return locale.Errorf("HTTP route conflict between %s and %s", "服务 %s 与 %s 的 HTTP 路由冲突", other.Alias, s.Alias)
+		}
+	}
+	p.Services = append(p.Services, s)
+	return nil
 }
 
 func (p Plan) String() string {

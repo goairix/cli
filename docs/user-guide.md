@@ -309,7 +309,7 @@ goairix stack config publish catalog --file local/catalog.yaml
 
 在终端运行 `goairix stack status` 后，会先显示查询提示，再按固定顺序逐段输出项目、容器、监听端口和注册情况。独立的探测最多同时执行四项。外部 etcd 或网关响应较慢时，可以先查看已经输出的结果，按 Ctrl+C 可取消剩余检查。输出重定向到文件或管道时只包含状态报告。
 
-目标可填写业务服务别名，托管网关使用 `gateway`。运行 `render` 可按当前源码和 stack 清单重新装配完整 YAML。先检出相关项目，指定一个父目录已存在的新文件。输出权限为 `0600`，适合放在已被 Git 忽略的 `local/` 目录。
+目标可填写业务服务别名，托管网关使用 `gateway`。`render` 会校验完整 stack 清单，再按目标装配 YAML。渲染业务服务只需检出该服务。渲染托管网关需要检出网关及所有配置了 `http.route` 的服务，以确定上游服务名和监听端口。请指定一个父目录已存在的新文件。输出权限为 `0600`，适合放在已被 Git 忽略的 `local/` 目录。
 
 ```sh
 mkdir -p local

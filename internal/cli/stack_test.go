@@ -455,6 +455,53 @@ services:
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Run("unrelated checkouts", func(t *testing.T) {
+		write(manifestPath, string(before)+"  missing: {path: missing}\n  broken: {path: broken}\n")
+		write(filepath.Join(root, "broken", "go.mod"), "invalid module\n")
+		for _, alias := range []string{"gateway", "order"} {
+			dest := filepath.Join(root, "scoped-"+alias+".yaml")
+			if err := render(alias, dest); err != nil {
+				t.Error(err)
+				continue
+			}
+			got, err := os.ReadFile(dest)
+			reference, refErr := os.ReadFile(filepath.Join(root, alias+".yaml"))
+			if err != nil || refErr != nil || !bytes.Equal(got, reference) {
+				t.Fatalf("%s output changed with unrelated services: %v, %v", alias, err, refErr)
+			}
+		}
+	})
+	t.Run("unrelated gateway policy", func(t *testing.T) {
+		write(manifestPath, string(before))
+		write(filepath.Join(edge, "gateway.yaml"), "routes: invalid\n")
+		defer write(filepath.Join(edge, "gateway.yaml"), "server: {read_timeout: 37s}\n")
+		if err := render("order", filepath.Join(root, "only-order.yaml")); err != nil {
+			t.Fatal(err)
+		}
+	})
+	t.Run("conflicting manifest route", func(t *testing.T) {
+		write(manifestPath, string(before)+"  other: {path: missing, http: {route: {prefix: /orders}}}\n")
+		dest := filepath.Join(root, "conflict.yaml")
+		if err := render("order", dest); err == nil || !strings.Contains(err.Error(), "route conflict") {
+			t.Fatalf("expected conflict between declared routes, got %v", err)
+		}
+		if _, err := os.Stat(dest); !os.IsNotExist(err) {
+			t.Fatalf("unexpected output: %v", err)
+		}
+	})
+	t.Run("unrelated symlink overlaps a required checkout", func(t *testing.T) {
+		for _, checkout := range []string{service, edge} {
+			link := filepath.Join(t.TempDir(), "another-service")
+			if err := os.Symlink(checkout, link); err != nil {
+				t.Fatal(err)
+			}
+			write(manifestPath, string(before)+"  other: {path: "+link+"}\n")
+			out := filepath.Join(t.TempDir(), "order.yaml")
+			if err := render("order", out); err == nil || !strings.Contains(err.Error(), "identity conflict") {
+				t.Fatalf("render accepted overlapping checkout %s: %v", checkout, err)
+			}
+		}
+	})
 	// Both commands must reject an absent routed checkout, even when its clone URL is known.
 	write(manifestPath, strings.Replace(string(before), "path: "+service, "path: missing-order\n    repo: https://example.invalid/orders.git\n    branch: main", 1))
 	out := filepath.Join(root, "partial.yaml")
