@@ -144,6 +144,9 @@ func Status(ctx context.Context, root string, lang locale.Language) (string, err
 	var out strings.Builder
 	stage := statusStage(lang, r.Stage)
 	fmt.Fprintf(&out, lang.Text("Project %s: %s\n", "项目 %s：%s\n"), r.Project, stage)
+	for _, alias := range keys(r.PendingDev) {
+		fmt.Fprintf(&out, lang.Text("  Pending reload: goairix stack dev %s\n", "  重载待完成：goairix stack dev %s\n"), alias)
+	}
 	var l imageLock
 	if b, e := os.ReadFile(filepath.Join(real, "goairix.stack.lock")); e == nil {
 		_ = yaml.Unmarshal(b, &l)

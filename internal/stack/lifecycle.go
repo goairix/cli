@@ -38,6 +38,8 @@ func (r resourceRecord) verify(owner, id string, labels map[string]string) error
 }
 
 type runtimeState struct {
+	// PendingDev survives failed and interrupted activations independently for each service.
+	PendingDev                             map[string]bool `json:",omitempty"`
 	Networks                               map[string]string
 	AppliedResources                       map[string]resourceRecord
 	AppliedManifest                        Manifest
@@ -87,7 +89,10 @@ func inspectResource(ctx context.Context, kind, name string) (actualResource, er
 	return a, err
 }
 func (r *runtimeState) save(stage string) error {
-	r.Stage = stage
+	// Intermediate resource writes during a targeted reload do not change the stack deployment stage.
+	if r.composeOverride == "" {
+		r.Stage = stage
+	}
 	b, err := json.MarshalIndent(r, "", "  ")
 	if err != nil {
 		return err
@@ -136,6 +141,14 @@ func (r *runtimeState) load() error {
 	}
 	if owner != r.Owner || daemon != r.Daemon || project != r.Project {
 		return fmt.Errorf("existing Docker project %s belongs to a different stack or daemon", project)
+	}
+	if r.PendingDev == nil {
+		r.PendingDev = make(map[string]bool)
+	}
+	if alias, ok := strings.CutPrefix(r.Stage, "dev "); ok && validName(alias) {
+		// Older CLI versions recorded a single failed reload in the global stage.
+		r.PendingDev[alias] = true
+		r.Stage = "applied"
 	}
 	return nil
 }
@@ -404,6 +417,7 @@ func (r *runtimeState) apply(ctx context.Context, bootstrap bool) error {
 		r.AppliedManifest = Manifest{}
 		r.Services = nil
 		r.Managed = nil
+		clear(r.PendingDev)
 		return r.save("applied")
 	}
 	for _, svc := range keys(doc.Services) {
@@ -559,6 +573,7 @@ func (r *runtimeState) apply(ctx context.Context, bootstrap bool) error {
 	}
 	r.Managed = managed
 	r.Services = observations(p)
+	clear(r.PendingDev)
 	return r.save("applied")
 }
 
@@ -784,6 +799,7 @@ func Down(ctx context.Context, root string) error {
 		r.AppliedResources = nil
 		r.AppliedManifest = Manifest{}
 		r.Services = nil
+		clear(r.PendingDev)
 		return r.save("stopped")
 	})
 }

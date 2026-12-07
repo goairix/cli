@@ -2,7 +2,6 @@ package stack
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -55,7 +54,7 @@ func Dev(ctx context.Context, root, alias string, lang locale.Language, out io.W
 	return err
 }
 
-func (r *runtimeState) reloadDev(ctx context.Context, alias string, lang locale.Language, out io.Writer) (retErr error) {
+func (r *runtimeState) reloadDev(ctx context.Context, alias string, lang locale.Language, out io.Writer) error {
 	m, err := Load(r.root)
 	if err != nil {
 		return err
@@ -66,7 +65,7 @@ func (r *runtimeState) reloadDev(ctx context.Context, alias string, lang locale.
 		return locale.Errorf("unknown stack service %q", "stack 中没有服务 %q", alias)
 	}
 	i := slices.IndexFunc(r.Services, func(o serviceObservation) bool { return o.Alias == alias })
-	if (!gateway && i < 0) || (r.Stage != "applied" && r.Stage != "dev "+alias) || !reflect.DeepEqual(m, r.AppliedManifest) {
+	if (!gateway && i < 0) || r.Stage != "applied" || !reflect.DeepEqual(m, r.AppliedManifest) {
 		return locale.Errorf("apply the stack manifest with stack up before running stack dev %s", "请先用 stack up 部署当前清单，再运行 stack dev %s", alias)
 	}
 	var lock imageLock
@@ -142,12 +141,11 @@ func (r *runtimeState) reloadDev(ctx context.Context, alias string, lang locale.
 	if _, err := r.compose(ctx, "build", alias); err != nil {
 		return err
 	}
-	// Keep a failed activation retryable, including failures while recording its Compose file.
-	defer func() {
-		if retErr != nil {
-			retErr = errors.Join(retErr, r.save("dev "+alias))
-		}
-	}()
+	// Persist before replacing any container. Only a successful activation clears this alias.
+	r.PendingDev[alias] = true
+	if err := r.save("applied"); err != nil {
+		return err
+	}
 	if gateway {
 		err = r.startGateway(ctx, doc, lock.Builder)
 	} else {
@@ -170,6 +168,7 @@ func (r *runtimeState) reloadDev(ctx context.Context, alias string, lang locale.
 	if !gateway {
 		r.Services[i] = observations(p)[0]
 	}
+	delete(r.PendingDev, alias)
 	return r.save("applied")
 }
 

@@ -1,6 +1,7 @@
 package stack
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -45,5 +46,36 @@ func TestDevRejectsReplacedNetwork(t *testing.T) {
 	r.Networks["edge"] = "actual"
 	if err := r.checkDevNetworks(t.Context(), &doc); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestLegacyFailedDevMigratesWithoutBlockingStack(t *testing.T) {
+	history := t.TempDir()
+	writeTestFile(t, filepath.Join(history, "runtime.json"), `{"Stage":"dev gateway","Owner":"owner","Daemon":"daemon","Project":"shop"}`)
+	r := runtimeState{history: history, Owner: "owner", Daemon: "daemon", Project: "shop"}
+	if err := r.load(); err != nil {
+		t.Fatal(err)
+	}
+	if r.Stage != "applied" {
+		t.Fatalf("legacy stage still blocks other services: %s", r.Stage)
+	}
+	// Recording an intermediate Docker mutation must survive an interrupted CLI.
+	r.composeOverride = "compose-dev-temporary.yaml"
+	if err := r.save("creating passport"); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(history, "runtime.json"))
+	var persisted struct {
+		Stage      string
+		PendingDev map[string]bool
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(data, &persisted); err != nil {
+		t.Fatal(err)
+	}
+	if persisted.Stage != "applied" || !persisted.PendingDev["gateway"] {
+		t.Fatalf("lost pending gateway reload: %+v", persisted)
 	}
 }

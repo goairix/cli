@@ -163,4 +163,28 @@ func init(){ http.DefaultTransport=projectTransport{next:http.DefaultTransport} 
 		}
 	}
 
+	// A gateway that fails after compilation must not prevent unrelated reloads.
+	broken := filepath.Join(f.root, "edge", "cmd", "gateway", "fixture_exit.go")
+	if err := os.WriteFile(broken, []byte("package main\nimport \"os\"\nfunc init() { os.Exit(17) }\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := localRun(f.root, nil, f.cli, "stack", "dev", "gateway"); err == nil {
+		t.Fatal("expected gateway activation to fail")
+	}
+	edit(source, "Welcome, {name}!", "Back, {name}!")
+	dev(true)
+	if identity("passport") == before {
+		t.Fatal("passport did not reload")
+	}
+	if out := f.run(f.cli, "stack", "status"); !strings.Contains(out, "dev gateway") {
+		t.Fatal("lost pending gateway reload", out)
+	}
+	if err := os.Remove(broken); err != nil {
+		t.Fatal(err)
+	}
+	f.run(f.cli, "stack", "dev", "gateway")
+	hello("passport", "Ada", "Back, Ada!")
+	if out := f.run(f.cli, "stack", "status"); strings.Contains(out, "dev gateway") {
+		t.Fatal("gateway reload still marked pending", out)
+	}
 }
