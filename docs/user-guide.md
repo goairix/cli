@@ -177,9 +177,11 @@ gateway:
 
 `goairix stack plan` 可离线查看源码位置。首次 `stack up` 克隆缺失的仓库，使用工作目录中的 `deploy/docker/gateway.Dockerfile` 构建，向容器的 `8080` 端口转发流量。网关使用独立的 Git 仓库，自动克隆的目录会加入 stack 的 `.gitignore`。已有目录始终使用当前分支及本地修改；需要同步或切换分支时，在网关仓库中执行 Git 命令。
 
-项目可以在 `cmd/gateway` 中装配自己的中间件，并在仓库根目录的 `gateway.yaml` 中维护鉴权、超时、日志等策略。stack 根据清单注入监听地址、发现后端和服务绑定。在文件路由模式下，同一前缀、上游服务和 `strip_prefix` 匹配时保留项目定义的路由策略；同名或同前缀的路由目标、前缀或剥离规则冲突时，部署会报错。etcd 路由模式由清单指定的远端配置键提供路由。
+项目可以在 `cmd/gateway` 中装配自己的中间件，并在仓库根目录的 `gateway.yaml` 中维护鉴权、超时、日志等策略。stack 根据清单注入监听地址、发现后端和服务绑定。在文件路由模式下，同一前缀、上游服务和 `strip_prefix` 匹配时保留项目定义的路由策略；同名或同前缀的路由目标、前缀或剥离规则冲突时，部署会报错。项目路由覆盖某个前缀时，若 stack 要在其下添加更具体的路由，需在 `gateway.yaml` 中显式声明该子路由及其鉴权策略。匹配方式与网关一致，按最长字面前缀匹配。etcd 路由模式由清单指定的远端配置键提供路由。
 
-旧清单可直接使用，首次本地检出沿用原先锁定的官方提交。官方 v0.3.0 随附的原始示例配置继续采用旧 stack 的路由和配置默认值。项目定制网关时，请在自己的 `gateway.yaml` 中只保留实际使用的路由和鉴权方案。
+旧清单首次本地检出沿用原先锁定的官方提交。如果已有业务服务占用 `gateway/`，在清单中设置 `gateway.path: ./edge`（或其它空闲目录），再执行 `goairix stack up`。官方 v0.3.0 示例配置沿用旧 stack 的默认路由，修改注释、键顺序或换行符不会启用示例路由和鉴权方案。项目定制网关时，请在自己的 `gateway.yaml` 中只保留实际使用的路由和鉴权方案。
+
+托管网关通过只读挂载读取 `/etc/gateway/gateway.yaml`。构建上下文排除仓库根目录的 `gateway.yaml`，CLI 会从构建副本中移除官方 Dockerfile 里复制示例配置的指令。自定义 Dockerfile 时，镜像构建步骤应只依赖源码和构建资源。
 
 ### 添加已有服务和创建新服务
 
@@ -278,7 +280,7 @@ goairix stack dev catalog
 
 CLI 使用该服务当前工作区的源码（含未提交的改动）、本地 `configs/config.yaml`（可由 `configFile` 指定）和绑定的 `envFile`，按原有 Compose 网络、端口和注册方式应用变更，通过就绪检查后退出。网关、etcd 和其他业务容器继续运行。输入相同时会复用运行中的容器。
 
-修改托管网关源码或 `gateway.yaml` 后，运行 `goairix stack dev gateway`。CLI 从网关当前工作目录重建镜像，并使用已经部署的上游服务地址重载网关。etcd 和业务服务继续运行。
+修改托管网关源码或 `gateway.yaml` 后，运行 `goairix stack dev gateway`。CLI 从网关当前工作目录重建镜像，并使用已经部署的上游服务地址重载网关。etcd 和业务服务继续运行。若新网关启动失败，其他服务仍可单独执行 `goairix stack dev <服务名>`。用 `goairix stack status` 查看待重载服务。修复后重新执行 `goairix stack dev gateway` 恢复网关入口。
 
 配置文件解析或镜像构建失败时，旧实例继续运行。替换目标实例期间，该服务可能短暂不可用。如果新进程启动失败，修好后再次执行同一命令即可。需要修改 stack 清单、服务标识或静态网关上游时，使用 `goairix stack up` 应用整套部署。需要更新 etcd 中的业务配置时，使用 `goairix stack config publish`。
 
