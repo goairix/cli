@@ -90,6 +90,14 @@ func (p Plan) String() string {
 	return p.Description(locale.English)
 }
 
+// PortDescription shows the HTTP listener and its optional host mapping for an enabled service.
+func (h *HTTPBinding) PortDescription(port int, lang locale.Language) string {
+	if h != nil && h.Publish != "" {
+		return fmt.Sprintf(lang.Text("HTTP: host %s -> container port %d", "HTTP：宿主机 %s → 容器端口 %d"), h.Publish, port)
+	}
+	return fmt.Sprintf(lang.Text("HTTP: container port %d (no host port published)", "HTTP：容器端口 %d（未发布到宿主机）"), port)
+}
+
 // Description renders the offline plan in the requested language.
 func (p Plan) Description(lang locale.Language) string {
 	var out strings.Builder
@@ -173,7 +181,7 @@ func (p Plan) Description(lang locale.Language) string {
 			fmt.Fprintf(&out, lang.Text("  gRPC registration: %t\n", "  gRPC 注册：%t\n"), s.Binding.GRPC != nil && s.Binding.GRPC.Register)
 		}
 		if s.HTTPEnabled {
-			fmt.Fprintf(&out, lang.Text("  HTTP port %d\n", "  HTTP 端口 %d\n"), s.HTTPPort)
+			fmt.Fprintf(&out, "  %s\n", s.Binding.HTTP.PortDescription(s.HTTPPort, lang))
 		}
 		if s.GRPCEnabled {
 			fmt.Fprintf(&out, lang.Text("  gRPC port %d\n", "  gRPC 端口 %d\n"), s.GRPCPort)
@@ -181,9 +189,6 @@ func (p Plan) Description(lang locale.Language) string {
 		if h := s.Binding.HTTP; h != nil {
 			if h.Route != nil {
 				fmt.Fprintf(&out, lang.Text("  route %s -> %s\n", "  路由 %s -> %s\n"), h.Route.Prefix, s.Name)
-			}
-			if h.Publish != "" {
-				fmt.Fprintf(&out, lang.Text("  publish %s\n", "  对外地址 %s\n"), h.Publish)
 			}
 		}
 		if s.Binding.ConfigKey != "" {

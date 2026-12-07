@@ -96,6 +96,9 @@ func TestStackServiceInteractiveDryRun(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if !strings.Contains(out.String(), "HTTP: host 127.0.0.1:8081 -> container port") {
+		t.Fatalf("preview omitted the explicit host mapping: %s", &out)
+	}
 	if !strings.Contains(out.String(), filepath.Join(dir, "greeting")) {
 		t.Fatalf("preview omitted the stack-local destination: %s", out.String())
 	}
@@ -151,6 +154,9 @@ func TestStackServiceNewBindingPreview(t *testing.T) {
 			}
 			if !strings.Contains(out.String(), tc.want) {
 				t.Fatalf("missing %q in %s", tc.want, out.String())
+			}
+			if !strings.Contains(out.String(), "no host port published") {
+				t.Fatalf("default host port visibility missing: %s", &out)
 			}
 			if tc.name == "script" && (!strings.Contains(out.String(), "/team/config/orders") || !strings.Contains(out.String(), "/team/gateway/routes")) {
 				t.Fatal(out.String())
@@ -243,7 +249,7 @@ func TestStackServiceAddInheritsExistingStack(t *testing.T) {
 				if s.ConfigKey != "" || s.HTTP != nil || s.GRPC != nil && s.GRPC.Register {
 					t.Fatalf("explicit opt-out lost: %+v", s)
 				}
-			} else if s.ConfigKey != wantKey || s.HTTP == nil || s.HTTP.Route == nil ||
+			} else if s.ConfigKey != wantKey || s.HTTP == nil || s.HTTP.Publish != "" || s.HTTP.Route == nil ||
 				s.HTTP.Route.Prefix != wantRoute || s.HTTP.Route.StripPrefix != (tc.route == "") || s.GRPC == nil || !s.GRPC.Register {
 				t.Fatalf("missing inherited bindings: %+v", s)
 			}

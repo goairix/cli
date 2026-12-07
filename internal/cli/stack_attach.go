@@ -46,7 +46,7 @@ func (p *stackPrompts) attachBindings(a stack.ServiceAttachment, tty bool) (stac
 		}
 	}
 	if a.HTTPEnabled {
-		publish := p.ask(p.lang.Text("HTTP host:port to publish (empty to skip)", "对外发布的 HTTP 地址（主机:端口，留空跳过）"), "")
+		publish := p.ask(p.lang.Text("HTTP host address to publish (e.g. 127.0.0.1:8081, leave empty for container networking only)", "HTTP 宿主机发布地址（如 127.0.0.1:8081，留空仅通过容器网络访问）"), "")
 		var route *stack.Route
 		g := a.Manifest.Gateway
 		externalStatic := g != nil && g.Mode == "external" && g.Discovery == "static"
@@ -103,8 +103,8 @@ func (p *stackPrompts) showBindings(title string, a stack.ServiceAttachment, s s
 			fmt.Fprintf(&out, p.lang.Text("  HTTP registry: %s, prefix %s\n", "  HTTP 注册中心：%s，前缀 %s\n"), r.Backend, r.Prefix)
 		}
 	}
-	if s.HTTP != nil && s.HTTP.Publish != "" {
-		fmt.Fprintf(&out, p.lang.Text("  HTTP publish: %s\n", "  HTTP 对外地址：%s\n"), s.HTTP.Publish)
+	if a.HTTPEnabled {
+		fmt.Fprintf(&out, "  %s\n", s.HTTP.PortDescription(a.HTTPPort, p.lang))
 	}
 	if s.GRPC != nil && s.GRPC.Register {
 		r := a.Manifest.Registry.GRPC

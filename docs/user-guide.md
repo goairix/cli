@@ -260,6 +260,10 @@ goairix stack plan
 - 本例中两个服务的 HTTP 路由分别为 `/api/greeter` 和 `/api/catalog`，默认转发时剥离前缀。只有 `catalog` 选择了 `config-center` 和 gRPC 注册所需组件，因此它会绑定 `/shop/config/catalog`，并向 `/shop/grpc` 前缀注册实例。
 - 已登记服务再次 `add` 会沿用保存的绑定。修改其配置 key、对外端口或路由前缀时，编辑 stack 清单中的 `services.<别名>`，再运行 `goairix stack plan`。
 
+**业务 HTTP 默认只在容器网络内监听。** 托管网关通过容器网络访问上游，服务可以只配置 `http.route`。网关的宿主机入口由 `gateway.listen` 单独指定。
+
+本机调试需要直连服务时，在 `services.<别名>.http` 下添加 `publish: "127.0.0.1:8081"`，再运行 `goairix stack up`。宿主机的 `8081` 会转发到服务配置中的 HTTP 端口。删除 `publish` 并再次运行 `up` 即可收回直连入口，已有网关路由继续工作。用 `goairix stack plan` 可以核对容器端口和宿主机映射。
+
 ### 从独立仓库克隆缺失的开发服务
 
 团队可以只检出部署仓库，在 stack 根目录执行 `goairix stack up`。为需要自动克隆的服务同时填写仓库地址和分支。例如，在 `dao/goairix.stack.yaml` 中这样登记 `passport`，首次启动时会将远端 `dev` 分支检出到 `dao/passport/`。

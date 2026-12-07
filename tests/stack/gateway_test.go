@@ -253,16 +253,37 @@ func TestStackGatewayAdmission(t *testing.T) {
 			t.Fatal("missing effective service configuration")
 		}
 		client := http.Client{Timeout: 5 * time.Second}
-		res, err := client.Get("http://" + addr + "/v1/api/service/hello?name=Goairix")
-		if err != nil {
-			t.Fatal(err)
+		greet := func(url string) {
+			t.Helper()
+			res, err := client.Get(url + "?name=Goairix")
+			if err != nil {
+				t.Fatal(err)
+			}
+			body, err := io.ReadAll(res.Body)
+			if closeErr := res.Body.Close(); closeErr != nil {
+				t.Fatal(closeErr)
+			}
+			if err != nil || res.StatusCode != http.StatusOK || !strings.Contains(string(body), "Hello, Goairix!") {
+				t.Fatalf("GET %s: %d %s (%v)", url, res.StatusCode, body, err)
+			}
 		}
-		body, err := io.ReadAll(res.Body)
-		if closeErr := res.Body.Close(); closeErr != nil {
-			t.Fatal(closeErr)
-		}
-		if err != nil || res.StatusCode != http.StatusOK || !strings.Contains(string(body), "Hello, Goairix!") {
-			t.Fatalf("remote gateway and service: %d %s (%v)", res.StatusCode, body, err)
+		host := freeAddr(t)
+		for step, publish := range []string{"", host, ""} {
+			if step > 0 {
+				f.edit(func(m *stack.Manifest) { m.Services["service"].HTTP.Publish = publish })
+				f.run(f.cli, "stack", "up")
+			}
+			mapping := f.run("docker", "port", f.project+"-service")
+			if publish == "" && mapping != "" {
+				t.Fatalf("unexpected host mapping: %s", mapping)
+			}
+			if publish != "" {
+				if !strings.HasSuffix(mapping, " -> "+host) {
+					t.Fatalf("wrong host mapping: %s", mapping)
+				}
+				greet("http://" + host + "/hello")
+			}
+			greet("http://" + addr + "/v1/api/service/hello")
 		}
 	})
 	t.Run("RepeatUpAndPoolConflict", func(t *testing.T) {
