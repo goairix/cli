@@ -171,6 +171,9 @@ func seedManager(ctx context.Context, builder, db, password string, environments
 func initializeManager(ctx context.Context, dir, builder string, m Manifest, cluster *clusterRecord) error {
 	alias := cluster.Alias
 	path := filepath.Join(dir, "manager-"+alias)
+	environments := managerEnvironments(m, alias)
+	input := objectDigest(environments)
+	var previous string
 	if info, err := os.Lstat(path); err == nil {
 		if !info.IsDir() || info.Mode().Perm()&0077 != 0 {
 			return fmt.Errorf("expected private manager directory %s", path)
@@ -191,7 +194,19 @@ func initializeManager(ctx context.Context, dir, builder string, m Manifest, clu
 				return fmt.Errorf("invalid existing manager file %s", name)
 			}
 		}
-		return nil
+		if cluster.ManagerInitialized {
+			return nil
+		}
+		recorded, err := os.ReadFile(filepath.Join(path, "seed-input"))
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		if string(recorded) == input {
+			return nil
+		}
+		// An interrupted deployment can predate seed-input. Keep its private
+		// database and credentials together when preparing a different seed.
+		previous = path + ".unconfirmed-" + rand.Text()
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
@@ -214,8 +229,20 @@ func initializeManager(ctx context.Context, dir, builder string, m Manifest, clu
 	if err = saveFile(filepath.Join(tmp, "jwt.env"), []byte("JWT_SECRET="+rand.Text()+"\n")); err != nil {
 		return err
 	}
-	if err = seedManager(ctx, builder, db, pw, managerEnvironments(m, alias)); err != nil {
+	if err = saveFile(filepath.Join(tmp, "seed-input"), []byte(input)); err != nil {
 		return err
+	}
+	if err = seedManager(ctx, builder, db, pw, environments); err != nil {
+		return err
+	}
+	if previous != "" {
+		if err = os.Rename(path, previous); err != nil {
+			return err
+		}
+		if err = os.Rename(tmp, path); err != nil {
+			return errors.Join(err, os.Rename(previous, path))
+		}
+		return nil
 	}
 	return os.Rename(tmp, path)
 }
@@ -252,4 +279,36 @@ func (r *runtimeState) addManager(doc *composeFile, m Manifest, alias string) er
 		"volumes": []string{file + ":/etc/nginx/conf.d/default.conf:ro"},
 	}
 	return nil
+}
+
+// Probe the protected API through the same nginx listener the browser uses.
+// The expected anonymous response is independent of the user's current password.
+func waitManagerReady(ctx context.Context, builder, api, web string) error {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	var last error
+	for {
+		for _, id := range []string{api, web} {
+			container, err := inspectResource(ctx, "container", id)
+			if err != nil {
+				return err
+			}
+			if container.State != "running" {
+				return fmt.Errorf("manager container %s is %q", id, container.State)
+			}
+		}
+		raw, err := docker(ctx, "run", "--rm", "--network", "container:"+web, builder,
+			"curl", "--silent", "--show-error", "--max-time", "3", "--write-out", "\n%{http_code}", "http://127.0.0.1/api/v1/auth/profile")
+		body, unauthorized := strings.CutSuffix(raw, "\n401")
+		var response struct{ Code int }
+		if err == nil && unauthorized && json.Unmarshal([]byte(body), &response) == nil && response.Code == 10002 {
+			return nil
+		}
+		last = err
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("manager web proxy did not return the API authentication response: %w", errors.Join(ctx.Err(), last))
+		case <-time.After(250 * time.Millisecond):
+		}
+	}
 }

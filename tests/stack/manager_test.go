@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -22,6 +23,21 @@ func TestStackEtcdManager(t *testing.T) {
 		m.ConfigCenter = &stack.ConfigCenter{Backend: "shared", KeyPrefix: "/dao/dev/config"}
 		m.Registry = &stack.Registry{HTTP: &stack.RegistryBinding{Backend: "shared", Prefix: "/dao/dev/http"}, GRPC: &stack.RegistryBinding{Backend: "separate", Prefix: "/other/grpc"}}
 	})
+	// A port conflict occurs after the seed is prepared but before any manager
+	// is handed to the user. The successful retry must use the corrected prefix.
+	busy, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = busy.Close() })
+	f.edit(func(m *stack.Manifest) {
+		m.ConfigCenter.KeyPrefix = "/old/config"
+		m.Gateway = &stack.Gateway{Mode: "managed", Listen: busy.Addr().String(), Discovery: "static", RoutesFrom: stack.RoutesFrom{Type: "file"}}
+	})
+	if out, err := localRun(f.root, nil, f.cli, "stack", "up", "--bootstrap"); err == nil || !strings.Contains(out, "port") {
+		t.Fatalf("expected port conflict: %s %v", out, err)
+	}
+	f.edit(func(m *stack.Manifest) { m.ConfigCenter.KeyPrefix = "/dao/dev/config"; m.Gateway = nil })
 	f.run(f.cli, "stack", "up", "--bootstrap")
 	status := f.run(f.cli, "stack", "status")
 	address := func(alias string) string {
@@ -146,5 +162,21 @@ func TestStackEtcdManager(t *testing.T) {
 	base = address("shared")
 	if api("GET", "environments", token, nil, &envs) != 0 || len(envs) != 1 || envs[0]["name"] != "my-edited-env" {
 		t.Fatal("restart lost the session or reseeded the environment")
+	}
+}
+
+func TestStackUpRejectsExitedManager(t *testing.T) {
+	f := newRuntimeFixture(t)
+	f.edit(func(m *stack.Manifest) {
+		m.Backends = map[string]stack.Backend{"shared": {Mode: "managed", Driver: "etcd", Members: 1}}
+	})
+	f.run(f.cli, "stack", "up", "--bootstrap")
+	f.run(f.cli, "stack", "down")
+	db := filepath.Join(f.root, ".goairix", "manager-shared", "db", "data.db")
+	if err := os.WriteFile(db, []byte("invalid database fixture"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := localRun(f.root, nil, f.cli, "stack", "up"); err == nil || !strings.Contains(out, "etcd-manager shared") {
+		t.Fatalf("expected manager readiness error: %v %s", err, out)
 	}
 }

@@ -523,14 +523,17 @@ func (r *runtimeState) apply(ctx context.Context, bootstrap bool) error {
 	}
 	for _, alias := range keys(clusters) {
 		c := clusters[alias]
-		if !c.ManagerInitialized {
-			c.ManagerInitialized = true
-			if err = c.save(r.history); err != nil {
+		for _, role := range []string{"api", "web"} {
+			if _, err = r.start(ctx, doc, "manager-"+alias+"-"+role); err != nil {
 				return err
 			}
 		}
-		for _, role := range []string{"api", "web"} {
-			if _, err = r.start(ctx, doc, "manager-"+alias+"-"+role); err != nil {
+		if err = waitManagerReady(ctx, l.Builder, r.Resources[r.Project+"-manager-"+alias+"-api"][0].ID, r.Resources[r.Project+"-manager-"+alias+"-web"][0].ID); err != nil {
+			return fmt.Errorf("etcd-manager %s: %w", alias, err)
+		}
+		if !c.ManagerInitialized {
+			c.ManagerInitialized = true
+			if err = c.save(r.history); err != nil {
 				return err
 			}
 		}

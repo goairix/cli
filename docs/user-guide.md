@@ -243,7 +243,9 @@ cat .goairix/manager-shared/admin-password
 
 管理端按本后端实际绑定的 `configCenter.keyPrefix`、`registry.http.prefix` 和 `registry.grpc.prefix` 创建环境。例如前缀分别为 `/dao/dev/config/`、`/dao/dev/gw-services/` 和 `/dao/dev/grpc-services/` 时，公共根为 `/dao/dev/`。网关路由配置另由 `gateway.routesFrom` 指定。只有集群而没有这些绑定时，直接使用集群状态和 KV 页面。相对路径和绝对路径无法共用一个根时，CLI 分别创建环境。v0.1.0 的 HTTP 服务页面无法表示 `gw-services/` 这样的单段相对前缀，此类键可在 KV 页面查看。
 
-环境只在首次创建。之后可在页面修改前缀、环境名称和账号密码。`down` 后再 `up` 会复用管理端的 SQLite 数据库和 JWT 密钥。备份时同时保留 etcd 数据卷和整个 `.goairix/manager-<后端名>/` 私有目录，后者包含账号、审计记录和密钥。
+`stack up` 会通过 Web 入口检查管理端 API。首次启动在这一步成功前中断，如果重试时修改了前缀，CLI 会按新前缀重新初始化，并将上次尝试的数据库和凭据一起保存在 `.goairix/manager-<后端名>.unconfirmed-*`。
+
+首次启动成功后，可在页面修改前缀、环境名称和账号密码。`down` 后再 `up` 会复用管理端的 SQLite 数据库和 JWT 密钥。备份时同时保留 etcd 数据卷和整个 `.goairix/manager-<后端名>/` 私有目录，后者包含账号、审计记录和密钥。
 
 ### 按需构建和重载一个服务
 
