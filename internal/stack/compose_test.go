@@ -119,3 +119,23 @@ func TestRuntimeEnvFilesExcludedFromBuildContexts(t *testing.T) {
 		}
 	}
 }
+
+func TestBuildSkipsMissingUnrelatedEnv(t *testing.T) {
+	root := t.TempDir()
+	service := filepath.Join(root, "orders")
+	if err := os.Mkdir(service, 0700); err != nil {
+		t.Fatal(err)
+	}
+	services := map[string]Service{"users": {Path: "users", EnvFile: "local/users.env"}}
+	rules, err := buildEnvRules(root, service, services)
+	if err != nil || len(rules) != 0 {
+		t.Fatalf("unrelated missing directory: %v %v", rules, err)
+	}
+	if err := os.Symlink(service, filepath.Join(root, "linked")); err != nil {
+		t.Fatal(err)
+	}
+	services["users"] = Service{EnvFile: "linked/configs/private"}
+	if _, err := buildEnvRules(root, service, services); err == nil {
+		t.Fatal("accepted unresolved in-context binding")
+	}
+}

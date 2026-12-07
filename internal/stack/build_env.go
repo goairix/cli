@@ -1,6 +1,7 @@
 package stack
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -23,7 +24,7 @@ func buildEnvRules(root, contextDir string, services map[string]Service) ([]stri
 		if !filepath.IsLocal(name) {
 			return nil, fmt.Errorf("services.%s.envFile must be in the stack directory", alias)
 		}
-		path, err := filepath.EvalSymlinks(filepath.Join(root, name))
+		path, err := canonicalPath(filepath.Join(root, name))
 		if err != nil {
 			return nil, err
 		}
@@ -42,10 +43,12 @@ func envRuleForContext(contextInfo os.FileInfo, path string) (string, error) {
 	// Compare directory identities so case aliases and symlinks cannot hide an in-context file.
 	for dir := filepath.Dir(path); ; dir = filepath.Dir(dir) {
 		info, err := os.Stat(dir)
-		if err != nil {
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
 			return "", err
 		}
-		if os.SameFile(info, contextInfo) {
+		// Walk to an existing ancestor before deciding whether a missing
+		// binding belongs to this build context.
+		if info != nil && os.SameFile(info, contextInfo) {
 			rel, err := filepath.Rel(dir, path)
 			if err != nil {
 				return "", err
