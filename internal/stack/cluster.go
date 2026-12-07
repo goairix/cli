@@ -188,12 +188,16 @@ type etcdHeader struct {
 	Member  uint64 `json:"member_id"`
 }
 
-func (c *clusterRecord) verifyMembers(ctx context.Context) (bool, error) {
+func (c *clusterRecord) verifyMembers(ctx context.Context, containers map[string]string) (bool, error) {
 	online := map[string]string{}
 	cluster := c.ClusterID
 	var last error
 	for _, member := range keys(c.Volumes) {
-		args := []string{"exec", c.Project + "-" + member, "etcdctl", "--endpoints=http://127.0.0.1:2379", "--dial-timeout=1s", "--command-timeout=2s", "-w", "json"}
+		containerID := containers[member]
+		if containerID == "" {
+			continue
+		}
+		args := []string{"exec", containerID, "etcdctl", "--endpoints=http://127.0.0.1:2379", "--dial-timeout=1s", "--command-timeout=2s", "-w", "json"}
 		raw, err := docker(ctx, append(args, "endpoint", "status")...)
 		if err != nil {
 			last = err
@@ -260,7 +264,8 @@ func (c *clusterRecord) verifyMembers(ctx context.Context) (bool, error) {
 		need = need/2 + 1
 	}
 	if len(online) < need {
-		return false, fmt.Errorf("cluster %s waiting for %d members with leader, observed %d: %v", c.Alias, need, len(online), last)
+		waiting := fmt.Errorf("cluster %s waiting for %d members with leader, observed %d", c.Alias, need, len(online))
+		return false, errors.Join(waiting, last)
 	}
 	c.online = keys(online)
 	if c.Phase != "established" {
@@ -275,9 +280,14 @@ func (r *runtimeState) verifyClusters(ctx context.Context, m Manifest, clusters 
 	out := map[string]Backend{}
 	for _, alias := range keys(clusters) {
 		c := clusters[alias]
+		// start captured each member's verified container ID before cluster admission.
+		containers := make(map[string]string, len(c.Volumes))
+		for member := range c.Volumes {
+			containers[member] = r.Resources[r.Project+"-"+member][0].ID
+		}
 		stage, cancel := context.WithTimeout(ctx, time.Minute)
 		for {
-			ready, err := c.verifyMembers(stage)
+			ready, err := c.verifyMembers(stage, containers)
 			if ready {
 				break
 			}

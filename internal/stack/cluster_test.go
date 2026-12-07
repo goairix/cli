@@ -18,7 +18,7 @@ printf '%s\n' '[{"Status":{"header":{"cluster_id":17,"member_id":2},"leader":1}}
 		}
 		t.Setenv("PATH", bin)
 		c := clusterRecord{Phase: "established", ClusterID: "11", Members: map[string]string{"etcd-shared-1": "1"}, Volumes: map[string]string{"etcd-shared-1": "vol"}}
-		ready, err := c.verifyMembers(t.Context())
+		ready, err := c.verifyMembers(t.Context(), map[string]string{"etcd-shared-1": "container-id"})
 		if err == nil || ready || !strings.Contains(err.Error(), "identity mismatch") || c.Members["etcd-shared-1"] != "1" {
 			t.Fatalf("unexpected acceptance or record change: %v %v %+v", ready, err, c)
 		}

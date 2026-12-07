@@ -277,6 +277,7 @@ func Status(ctx context.Context, root string, lang locale.Language, out io.Write
 	for _, service := range r.Services {
 		services[service.Alias] = service
 	}
+	runningMembers := make(map[string]string)
 	for _, name := range keys(r.Resources) {
 		rec := r.Resources[name][0]
 		a, seen := observed[[2]string{rec.Kind, name}]
@@ -295,6 +296,9 @@ func Status(ctx context.Context, root string, lang locale.Language, out io.Write
 		fmt.Fprintf(&report.pending, "%s %s: %s (%s)\n", rec.Kind, name, state, a.ID)
 		if rec.Kind != "container" {
 			continue
+		}
+		if a.State == "running" && strings.HasPrefix(rec.Service, "etcd-") {
+			runningMembers[rec.Service] = a.ID
 		}
 		alias, manager := strings.CutPrefix(rec.Service, "manager-")
 		alias, web := strings.CutSuffix(alias, "-web")
@@ -315,7 +319,7 @@ func Status(ctx context.Context, root string, lang locale.Language, out io.Write
 	}
 	for _, alias := range keys(r.Managed) {
 		report.probe(func(ctx context.Context) (string, error) {
-			return r.clusterStatus(ctx, alias, lang)
+			return r.clusterStatus(ctx, alias, runningMembers, lang)
 		})
 	}
 	if r.Observer.HelperImage != "" {
@@ -413,7 +417,10 @@ func (r *runtimeState) registrationStatus(ctx context.Context, s serviceObservat
 	return lang.Text("registered (", "已注册 (") + strings.Join(parts, ", ") + ")"
 }
 
-func (r *runtimeState) clusterStatus(ctx context.Context, alias string, lang locale.Language) (string, error) {
+func (r *runtimeState) clusterStatus(ctx context.Context, alias string, runningMembers map[string]string, lang locale.Language) (string, error) {
+	if r.Stage == "stopped" {
+		return fmt.Sprintf(lang.Text("etcd %s: stopped\n", "etcd %s：已停止\n"), alias), nil
+	}
 	var out strings.Builder
 	b, err := os.ReadFile(filepath.Join(r.history, "cluster-"+alias+".json"))
 	if err != nil {
@@ -426,7 +433,7 @@ func (r *runtimeState) clusterStatus(ctx context.Context, alias string, lang loc
 	if c.Phase != "established" {
 		return "", nil
 	}
-	ready, err := c.verifyMembers(ctx)
+	ready, err := c.verifyMembers(ctx, runningMembers)
 	if ready {
 		fmt.Fprintf(&out, lang.Text("etcd %s: quorum and leader verified (cluster %s, %d/%d endpoints", "etcd %s：已验证多数派和主节点（集群 %s，%d/%d 个端点"), alias, c.ClusterID, len(c.online), len(c.Volumes))
 		if len(c.online) < len(c.Volumes) {

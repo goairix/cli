@@ -208,7 +208,7 @@ func TestStackManagerAvailableAfterConfigFailure(t *testing.T) {
 	const intercept = `#!/bin/sh
 "$REAL_DOCKER" "$@" || exit $?
 case "$*" in
-    "exec $MEMBER etcdctl "*" member list") "$REAL_DOCKER" exec "$MEMBER" etcdctl put /config/orders "$OPERATOR_DOC" >/dev/null ;;
+    "exec "*" etcdctl "*" member list") "$REAL_DOCKER" exec "$2" etcdctl put /config/orders "$OPERATOR_DOC" >/dev/null ;;
 esac
 `
 	if err := os.WriteFile(filepath.Join(bin, "docker"), []byte(intercept), 0700); err != nil {
@@ -216,7 +216,7 @@ esac
 	}
 	member := f.project + "-etcd-shared-1"
 	const operatorDoc = "operator_note: keep-this-edit"
-	env := []string{"REAL_DOCKER=" + realDocker, "MEMBER=" + member, "OPERATOR_DOC=" + operatorDoc, "PATH=" + bin + string(os.PathListSeparator) + os.Getenv("PATH")}
+	env := []string{"REAL_DOCKER=" + realDocker, "OPERATOR_DOC=" + operatorDoc, "PATH=" + bin + string(os.PathListSeparator) + os.Getenv("PATH")}
 	out, err := localRun(f.root, env, f.cli, "--lang=zh", "stack", "up", "--bootstrap")
 	if err == nil || !strings.Contains(out, "/config/orders") {
 		t.Fatalf("expected admission to reject the remote document: %v %s", err, out)
