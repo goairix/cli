@@ -44,6 +44,19 @@ func TestSkillInstallInExistingDirectory(t *testing.T) {
 	}
 }
 
+func TestSkillInstallRejectsEmptyDirectory(t *testing.T) {
+	root := t.TempDir()
+	for _, args := range [][]string{{"skill", "install", "--dir="}, {"--lang=zh", "skill", "install", "--dir", ""}} {
+		err := Run(t.Context(), root, args, nil, &bytes.Buffer{}, false)
+		if err == nil || !strings.Contains(err.Error(), "--dir") {
+			t.Errorf("expected an error identifying --dir, got %v", err)
+		}
+	}
+	if entries, err := os.ReadDir(root); err != nil || len(entries) != 0 {
+		t.Fatalf("empty --dir changed the working directory: %v (%v)", entries, err)
+	}
+}
+
 func TestSkillConcurrentInstall(t *testing.T) {
 	root := t.TempDir()
 	results := make(chan error, 4)

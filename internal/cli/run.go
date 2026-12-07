@@ -283,6 +283,9 @@ func installSkill(lang locale.Language, root string, args []string, out io.Write
 	if flags.NArg() != 0 {
 		return errors.New(commandUsage(lang, "skill install"))
 	}
+	if *dir == "" {
+		return errors.New(lang.Text("--dir cannot be empty", "--dir 不能为空"))
+	}
 	target := *dir
 	if !filepath.IsAbs(target) {
 		target = filepath.Join(root, target)
