@@ -145,6 +145,23 @@ func (r *runtimeState) reloadDev(ctx context.Context, alias string, lang locale.
 	if _, err := r.compose(ctx, "build", alias); err != nil {
 		return err
 	}
+	// Recheck only this reader after the build, while the previous instance can still serve.
+	var remote remoteConfig
+	switch {
+	case gateway && m.Gateway.RoutesFrom.Type == "etcd":
+		remote = p.remoteGateway()
+	case !gateway && binding.ConfigKey != "":
+		remote = p.Services[0].remoteConfig(m.ConfigCenter)
+	}
+	if remote.request.Key != "" {
+		reader, err := remote.reader(r.root, m, r.Observer)
+		if err != nil {
+			return err
+		}
+		if _, err := remote.inspect(ctx, reader, true); err != nil {
+			return err
+		}
+	}
 	// Persist before replacing any container. Only a successful activation clears this alias.
 	r.PendingDev[alias] = true
 	if err := r.save("applied"); err != nil {

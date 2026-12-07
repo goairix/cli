@@ -285,6 +285,69 @@ func TestStackGatewayAdmission(t *testing.T) {
 			}
 			greet("http://" + addr + "/v1/api/service/hello")
 		}
+		etcd := func(args ...string) string {
+			return f.run("docker", append([]string{"exec", f.project + "-etcd-routes-1", "etcdctl"}, args...)...)
+		}
+		container := func(alias string) string {
+			return f.run("docker", "inspect", "--format", "{{.Id}} {{.State.StartedAt}}", f.project+"-"+alias)
+		}
+		beforeService, beforeGateway := container("service"), container("gateway")
+		reject := func(reason string, args ...string) {
+			t.Helper()
+			out, err := localRun(f.root, nil, f.cli, append([]string{"stack"}, args...)...)
+			if err == nil || !strings.Contains(out, reason) {
+				t.Fatalf("stack %v: expected %q, got %s (%v)", args, reason, out, err)
+			}
+			if container("service") != beforeService || container("gateway") != beforeGateway {
+				t.Fatal("rejected deployment replaced a running container")
+			}
+		}
+		if err := os.WriteFile(filepath.Join(f.root, "service", "dev_revision.go"), []byte("package main\nfunc init() { println(\"new revision\") }\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		for _, item := range []struct{ alias, key, value, incomplete string }{
+			{"service", "/dev/config/service", service, "app: {name: service}"},
+			{"gateway", "/dev/routes", doc, "server: {}\ndiscovery: {type: static}\nroutes: []"},
+		} {
+			etcd("del", item.key)
+			reject(item.key, "dev", item.alias)
+			if etcd("get", item.key, "--print-value-only") != "" {
+				t.Fatal("dev recreated deleted key")
+			}
+			etcd("put", item.key, item.incomplete)
+			reject(item.key, "dev", item.alias)
+			if got := etcd("get", item.key, "--print-value-only"); got != item.incomplete {
+				t.Fatal("dev changed remote configuration")
+			}
+			etcd("put", item.key, item.value)
+		}
+		f.edit(func(m *stack.Manifest) { m.Services["service"].HTTP.Route.Prefix = "/api/renamed" })
+		reject("/api/renamed", "up")
+		f.edit(func(m *stack.Manifest) { m.Services["service"].HTTP.Route.Prefix = "/api/service" })
+		file := filepath.Join(f.root, "service", "configs", "config.yaml")
+		raw, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var config map[string]any
+		if err := yaml.Unmarshal(raw, &config); err != nil {
+			t.Fatal(err)
+		}
+		h := config["server"].(map[string]any)["http"].(map[string]any)
+		h["port"] = h["port"].(int) + 1
+		raw, err = yaml.Marshal(config)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(file, raw, 0600); err != nil {
+			t.Fatal(err)
+		}
+		reject("discovery.static.services.service", "up")
+		if got := etcd("get", "/dev/routes", "--print-value-only"); got != doc {
+			t.Fatal("up overwrote gateway document")
+		}
+		greet("http://" + addr + "/v1/api/service/hello")
+
 	})
 	t.Run("RepeatUpAndPoolConflict", func(t *testing.T) {
 		f := newRuntimeFixture(t)
