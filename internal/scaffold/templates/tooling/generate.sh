@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 tools=$(CDPATH= cd -- "$(dirname "$0")" && pwd)
-export GOWORK=off GOTOOLCHAIN=go1.26.11
+export GOWORK=off GOTOOLCHAIN="${GOTOOLCHAIN:-auto}"
 case "${1:-all}" in
 all|proto)
  if [ -f api/buf.gen.yaml ]; then

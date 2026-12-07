@@ -44,7 +44,7 @@ func Init(parent string, m Manifest) error {
 	}
 	defer func() { _ = stage.Close() }()
 	work := func() error {
-		if err := replaceFile(stage, ".gitignore", nil, []byte(".goairix/\nlocal/\n"), 0644); err != nil {
+		if err := replaceFile(stage, ".gitignore", nil, []byte(".goairix/\nlocal/\n/.go/\n"), 0644); err != nil {
 			return err
 		}
 		if g := m.Gateway; g != nil && g.Mode == "managed" {

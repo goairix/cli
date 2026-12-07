@@ -57,7 +57,7 @@ func Create(ctx context.Context, parent string, project Project) error {
 	}
 	defer func() { _ = dir.Close() }()
 	work := func() error {
-		if err := generate(ctx, dir, pack, project); err != nil {
+		if err := generate(ctx, dir, pack, project, ""); err != nil {
 			return err
 		}
 		info, err := r.Stat(".")
@@ -80,15 +80,15 @@ func Create(ctx context.Context, parent string, project Project) error {
 }
 
 // GenerateCandidate runs the normal generation pipeline in an empty, open directory.
-func GenerateCandidate(ctx context.Context, dir *os.Root, project Project) error {
+func GenerateCandidate(ctx context.Context, dir *os.Root, project Project, goRoot string) error {
 	pack, err := EmbeddedPack()
 	if err != nil {
 		return err
 	}
-	return generate(ctx, dir, pack, project)
+	return generate(ctx, dir, pack, project, goSDK(goRoot))
 }
 
-func generate(ctx context.Context, dir *os.Root, pack *Pack, project Project) error {
+func generate(ctx context.Context, dir *os.Root, pack *Pack, project Project, sdk goSDK) error {
 	list, err := fs.ReadDir(dir.FS(), ".")
 	if err != nil {
 		return err
@@ -123,21 +123,21 @@ func generate(ctx context.Context, dir *os.Root, pack *Pack, project Project) er
 	if err := InstallSkill(dir); err != nil {
 		return err
 	}
-	if err := pack.prepare(ctx, cwd); err != nil {
+	if err := pack.prepare(ctx, cwd, sdk); err != nil {
 		return err
 	}
 	if _, ok := files["api/go.mod"]; ok {
-		if err := runChild(ctx, filepath.Join(cwd, "api"), "go", "build", "-mod=readonly", "./..."); err != nil {
+		if err := sdk.run(ctx, filepath.Join(cwd, "api"), "go", "build", "-mod=readonly", "./..."); err != nil {
 			return err
 		}
 	}
-	if err := runChild(ctx, cwd, "go", "build", "./..."); err != nil {
+	if err := sdk.run(ctx, cwd, "go", "build", "./..."); err != nil {
 		return err
 	}
-	if err := runChild(ctx, cwd, "git", "init", "-b", "main"); err != nil {
+	if err := sdk.run(ctx, cwd, "git", "init", "-b", "main"); err != nil {
 		return err
 	}
-	if err := runChild(ctx, cwd, "./scripts/install-hooks.sh"); err != nil {
+	if err := sdk.run(ctx, cwd, "./scripts/install-hooks.sh"); err != nil {
 		return err
 	}
 	return f.Chmod(0755)
@@ -212,9 +212,9 @@ func writePackFile(dir, path string, file File) error {
 }
 
 // prepare runs the generator from the project's verified pack, in the candidate's working directory.
-func (p *Pack) prepare(ctx context.Context, dir string) error {
+func (p *Pack) prepare(ctx context.Context, dir string, sdk goSDK) error {
 	if p.Format < 3 {
-		return runChild(ctx, dir, "./scripts/tools/generate.sh")
+		return sdk.run(ctx, dir, "./scripts/tools/generate.sh")
 	}
 	toolDir, err := os.MkdirTemp("", "goairix-tools-")
 	if err != nil {
@@ -237,10 +237,21 @@ func (p *Pack) prepare(ctx context.Context, dir string) error {
 			return err
 		}
 	}
-	return runChild(ctx, dir, filepath.Join(toolDir, "generate.sh"))
+	return sdk.run(ctx, dir, filepath.Join(toolDir, "generate.sh"))
 }
 
 func runChild(ctx context.Context, dir, name string, args ...string) error {
+	return goSDK("").run(ctx, dir, name, args...)
+}
+
+// goSDK scopes the selected toolchain and its nested tools to generator subprocesses.
+type goSDK string
+
+func (sdk goSDK) run(ctx context.Context, dir, name string, args ...string) error {
+	if sdk != "" && name == "go" {
+		// os/exec resolves the executable before applying cmd.Env.
+		name = filepath.Join(string(sdk), "bin", "go")
+	}
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.Dir = dir
 	// Let the child derive PWD from its actual working directory (volfs paths are not shell paths).
@@ -250,7 +261,13 @@ func runChild(ctx context.Context, dir, name string, args ...string) error {
 		prefix := key + "="
 		cmd.Env = slices.DeleteFunc(cmd.Env, func(env string) bool { return strings.HasPrefix(env, prefix) })
 	}
-	cmd.Env = append(cmd.Env, "GOWORK=off", "GOTOOLCHAIN=auto")
+	cmd.Env = append(cmd.Env, "GOWORK=off")
+	if sdk == "" {
+		cmd.Env = append(cmd.Env, "GOTOOLCHAIN=auto")
+	} else {
+		cmd.Env = append(cmd.Env, "GOROOT="+string(sdk), "GOTOOLCHAIN=local",
+			"PATH="+filepath.Join(string(sdk), "bin")+string(os.PathListSeparator)+os.Getenv("PATH"))
+	}
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("%s %v: %w\n%s", name, args, err, out)
 	}

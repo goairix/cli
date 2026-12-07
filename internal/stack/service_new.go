@@ -43,12 +43,19 @@ func (c serviceCreator) point(stage string) error {
 
 // NewService publishes a verified candidate and resumes only its recorded directory identity.
 func NewService(ctx context.Context, root, name, module, dir string, components []string, dry bool) error {
-	return ApplyNewService(ctx, root, name, module, dir, components, nil, dry)
+	return ApplyNewService(ctx, root, name, module, dir, components, nil, nil, dry)
 }
 
 // ApplyNewService journals the requested bindings together with the generated project identity.
-func ApplyNewService(ctx context.Context, root, name, module, dir string, components []string, choose BindingSelector, dry bool) error {
-	return (serviceCreator{choose: choose, generate: scaffold.GenerateCandidate}).run(ctx, root, name, module, dir, components, dry)
+func ApplyNewService(ctx context.Context, root, name, module, dir string, components []string, choose BindingSelector, chooseGo LocalGoChoice, dry bool) error {
+	generate := func(ctx context.Context, dir *os.Root, project scaffold.Project) error {
+		sdk, err := stackGo(ctx, root, chooseGo)
+		if err != nil {
+			return err
+		}
+		return scaffold.GenerateCandidate(ctx, dir, project, sdk)
+	}
+	return (serviceCreator{choose: choose, generate: generate}).run(ctx, root, name, module, dir, components, dry)
 }
 
 // PreviewNewService validates the same operation and describes any pending recovery.

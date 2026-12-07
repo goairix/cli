@@ -1,6 +1,6 @@
 SHELL := /bin/bash
 export GOWORK := off
-export GOTOOLCHAIN := go1.26.11
+export GOTOOLCHAIN := auto
 
 .PHONY: run test lint wire wire-show gen-di init install-hooks clean-ide clean
 run: wire .env

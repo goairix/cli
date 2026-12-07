@@ -1,0 +1,143 @@
+package stack
+
+import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"golang.org/x/mod/modfile"
+	"golang.org/x/mod/sumdb/dirhash"
+
+	"github.com/goairix/cli/internal/scaffold"
+)
+
+func TestStackGoMinimumMatchesGeneratedModule(t *testing.T) {
+	pack, err := scaffold.EmbeddedPack()
+	if err != nil {
+		t.Fatal(err)
+	}
+	project, err := scaffold.NewProject(pack, "sample", "example.com/sample", []string{"http"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	files, err := pack.Render(project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := modfile.Parse("go.mod", files["go.mod"].Data, nil)
+	if err != nil || m.Go == nil || "go"+m.Go.Version != minimumGo {
+		t.Fatalf("stack SDK %s disagrees with generated go.mod: %s (%v)", minimumGo, files["go.mod"].Data, err)
+	}
+}
+
+func TestLocalGoSelectionIsOfflineAndRespectsMinimum(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", home)
+	t.Setenv("GOROOT", "")
+	t.Setenv("GOMODCACHE", "")
+	t.Setenv("GOTOOLCHAIN", "go1.25.6")
+	fake := func(root, version string) string {
+		t.Helper()
+		file := filepath.Join(root, "bin", "go")
+		env, _ := json.Marshal(map[string]string{"GOVERSION": version, "GOROOT": root})
+		writeTestFile(t, file, "#!/bin/sh\n[ \"$GOTOOLCHAIN\" = local ] && [ \"$GOWORK\" = off ] || exit 1\necho '"+string(env)+"'\n")
+		if err := os.Chmod(file, 0700); err != nil {
+			t.Fatal(err)
+		}
+		return filepath.Dir(file)
+	}
+	old := fake(filepath.Join(home, "old"), "go1.26.9")
+	exact := fake(filepath.Join(home, "sdk", minimumGo), minimumGo)
+	newer := fake(filepath.Join(home, "go", "go1.27.4"), "go1.27.4")
+	inside := fake(filepath.Join(root, "untrusted"), "go1.99.1")
+	t.Setenv("PATH", strings.Join([]string{old, inside, exact}, string(os.PathListSeparator)))
+	got := localGo(t.Context(), root)
+	if len(got) != 2 || !slices.Contains(got, LocalSDK{"go1.27.4", filepath.Dir(newer)}) ||
+		!slices.Contains(got, LocalSDK{minimumGo, filepath.Dir(exact)}) {
+		t.Fatalf("discovered %+v", got)
+	}
+	sdk, err := stackGo(t.Context(), root, func([]LocalSDK) (string, error) { return filepath.Dir(newer), nil })
+	if err != nil || sdk != filepath.Dir(newer) || os.Getenv("GOTOOLCHAIN") != "go1.25.6" {
+		t.Fatalf("selection = %s, %v", sdk, err)
+	}
+	if _, err := os.Lstat(filepath.Join(root, ".go")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("local selection touched .go: %v", err)
+	}
+}
+
+func TestStackSDKDownloadAndOfflineReuse(t *testing.T) {
+	cache := t.TempDir()
+	data := "fixture go"
+	var buf bytes.Buffer
+	gz := gzip.NewWriter(&buf)
+	w := tar.NewWriter(gz)
+	if err := w.WriteHeader(&tar.Header{Name: "go/bin/go", Mode: 0755, Size: int64(len(data))}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.WriteString(w, data); err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(w.Close(), gz.Close()); err != nil {
+		t.Fatal(err)
+	}
+	tree, err := dirhash.Hash1([]string{"go/bin/go"}, func(string) (io.ReadCloser, error) { return io.NopCloser(strings.NewReader(data)), nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	release := goRelease{fmt.Sprintf("%x", sha256.Sum256(buf.Bytes())), tree}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(buf.Bytes()) }))
+	defer srv.Close()
+	bad := goRelease{"invalid", tree}
+	if _, err := bad.install(t.Context(), cache, "test", srv.URL); err == nil {
+		t.Fatal("accepted corrupt download")
+	}
+	entries, err := os.ReadDir(cache)
+	if err != nil || len(entries) != 0 {
+		t.Fatalf("partial installation: %v, %v", entries, err)
+	}
+	sdk, err := release.install(t.Context(), cache, "test", srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv.Close()
+	if reused, err := release.install(t.Context(), cache, "test", srv.URL); err != nil || reused != sdk {
+		t.Fatalf("offline reuse: %s, %v", reused, err)
+	}
+	writeTestFile(t, filepath.Join(sdk, "bin", "go"), "changed")
+	if _, err := release.install(t.Context(), cache, "test", srv.URL); err == nil {
+		t.Fatal("accepted altered cached SDK")
+	}
+}
+
+func TestStackGoRejectsLinkedCache(t *testing.T) {
+	root, external := t.TempDir(), t.TempDir()
+	if err := os.Symlink(external, filepath.Join(root, ".go")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := stackGo(t.Context(), root, nil); err == nil {
+		t.Fatal("accepted symlink for .go")
+	}
+	entries, err := os.ReadDir(external)
+	if err != nil || len(entries) != 0 {
+		t.Fatalf("external directory touched: %v %v", entries, err)
+	}
+}

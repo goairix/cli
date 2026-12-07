@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-export GOWORK=off GOTOOLCHAIN=go1.26.11
+export GOWORK=off GOTOOLCHAIN=auto
 root=$(git rev-parse --show-toplevel)
 cd "$root"
 go_changed=false

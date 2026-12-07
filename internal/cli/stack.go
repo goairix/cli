@@ -120,7 +120,11 @@ func stackCommand(ctx context.Context, lang locale.Language, root string, args [
 				_, err = fmt.Fprintln(out, message.In(lang))
 				return err
 			}
-			if err := stack.ApplyNewService(ctx, root, args[2], *module, *dir, choices, choose, false); err != nil {
+			var chooseGo stack.LocalGoChoice
+			if tty {
+				chooseGo = prompts.selectGo
+			}
+			if err := stack.ApplyNewService(ctx, root, args[2], *module, *dir, choices, choose, chooseGo, false); err != nil {
 				return err
 			}
 		default:
@@ -328,4 +332,34 @@ func (p *stackPrompts) initStack(m *stack.Manifest) error {
 	}
 	_, err := fmt.Fprint(p.output, (stack.Plan{Manifest: *m}).Description(p.lang))
 	return err
+}
+
+// selectGo offers each compatible SDK once; unattended generation uses the stack's private copy.
+func (p *stackPrompts) selectGo(installed []stack.LocalSDK) (string, error) {
+	if len(installed) > 0 {
+		for i, sdk := range installed {
+			if _, err := fmt.Fprintf(p.output, "%d) %s — %s\n", i+1, sdk.Version, sdk.Root); err != nil {
+				return "", err
+			}
+		}
+		label := p.lang.Text("Choose an installed Go SDK (0 = use stack .go/)", "选择本机 Go 工具链（0 表示使用 stack 的 .go/）")
+		for {
+			answer := p.ask(label, "0")
+			if p.err != nil {
+				return "", p.err
+			}
+			n, err := strconv.Atoi(answer)
+			if err == nil && n >= 0 && n <= len(installed) {
+				if n == 0 {
+					break
+				}
+				return installed[n-1].Root, nil
+			}
+			if _, err := fmt.Fprintf(p.output, p.lang.Text("Enter a number from 0 to %d.\n", "请输入 0 到 %d 的编号。\n"), len(installed)); err != nil {
+				return "", err
+			}
+		}
+	}
+	_, err := fmt.Fprintln(p.output, p.lang.Text("Using the stack SDK in .go/ (download on first use).", "使用 stack 的 .go/ 工具链，首次使用时下载。"))
+	return "", err
 }

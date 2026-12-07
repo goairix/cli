@@ -320,3 +320,15 @@ func TestStackDevUsage(t *testing.T) {
 		t.Fatalf("%s: %v", out.String(), err)
 	}
 }
+
+func TestSelectStackGo(t *testing.T) {
+	installed := []stack.LocalSDK{{Version: "go1.26.11", Root: "/first"}, {Version: "go1.27.4", Root: "/newer"}}
+	for _, tc := range []struct{ input, want string }{{"\n", ""}, {"1\n", "/first"}, {"9\n2\n", "/newer"}, {"0\n", ""}} {
+		var out bytes.Buffer
+		p := &stackPrompts{lang: "zh", read: newPromptReader(t.Context(), "zh", strings.NewReader(tc.input), &out), output: &out}
+		got, err := p.selectGo(installed)
+		if err != nil || got != tc.want || !strings.Contains(out.String(), "go1.27.4") || !strings.Contains(out.String(), ".go/") {
+			t.Fatalf("input %q: got %q, %v; output %s", tc.input, got, err, out.String())
+		}
+	}
+}

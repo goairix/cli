@@ -83,7 +83,7 @@ func TestStackServiceNewProtectsStackDirectories(t *testing.T) {
 	for _, dir := range []string{".goairix", ".git", ".agents/skills", "local"} {
 		writeTestFile(t, filepath.Join(root, dir, "notes"), "keep")
 	}
-	for _, target := range []string{".", "..", ".goairix/service", ".git/service", ".agents/skills/greeter", "local/service", "existing/service", "goairix.stack.lock"} {
+	for _, target := range []string{".", "..", ".goairix/service", ".go/service", ".git/service", ".agents/skills/greeter", "local/service", "existing/service", "goairix.stack.lock"} {
 		if err := NewService(t.Context(), root, "passport", "example.com/passport", target, []string{"http"}, true); err == nil {
 			t.Errorf("accepted %q", target)
 		}
@@ -383,7 +383,7 @@ func TestScaffoldCandidatePinned(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-	if err := scaffold.GenerateCandidate(t.Context(), candidate, p); err == nil {
+	if err := scaffold.GenerateCandidate(t.Context(), candidate, p, ""); err == nil {
 		t.Fatal("expected build failure")
 	}
 	if !maps.Equal(before, snapshotService(t, old)) {
