@@ -160,6 +160,27 @@ gateway:
   discovery: static
 ```
 
+### 从项目仓库运行托管网关
+
+选择 `managed` 后，`stack init` 会询问网关源码目录和 Git 仓库。默认在 `goairix.stack.yaml` 同级的 `gateway/` 中检出官方 v0.3.0。团队维护独立网关时，填写项目仓库和开发分支，例如：
+
+```yaml
+gateway:
+  mode: managed
+  path: ./gateway
+  repo: git@github.com:your-team/shop-gateway.git
+  branch: dev
+  listen: "127.0.0.1:18080"
+  routesFrom: {type: file}
+  discovery: static
+```
+
+`goairix stack plan` 可离线查看源码位置。首次 `stack up` 克隆缺失的仓库，使用工作目录中的 `deploy/docker/gateway.Dockerfile` 构建，向容器的 `8080` 端口转发流量。网关使用独立的 Git 仓库，自动克隆的目录会加入 stack 的 `.gitignore`。已有目录始终使用当前分支及本地修改；需要同步或切换分支时，在网关仓库中执行 Git 命令。
+
+项目可以在 `cmd/gateway` 中装配自己的中间件，并在仓库根目录的 `gateway.yaml` 中维护鉴权、超时、日志等策略。stack 根据清单注入监听地址、发现后端和服务绑定。在文件路由模式下，同一前缀、上游服务和 `strip_prefix` 匹配时保留项目定义的路由策略；同名或同前缀的路由目标、前缀或剥离规则冲突时，部署会报错。etcd 路由模式由清单指定的远端配置键提供路由。
+
+旧清单可直接使用，首次本地检出沿用原先锁定的官方提交。官方 v0.3.0 随附的原始示例配置继续采用旧 stack 的路由和配置默认值。项目定制网关时，请在自己的 `gateway.yaml` 中只保留实际使用的路由和鉴权方案。
+
 ### 添加已有服务和创建新服务
 
 在 `shop-dev/` 运行下面的命令。终端会显示建议的绑定，此例在 `Customize these bindings?` 处按回车。自动化脚本从非交互输入运行时会采用相同的默认值。
@@ -256,6 +277,8 @@ goairix stack dev catalog
 ```
 
 CLI 使用该服务当前工作区的源码（含未提交的改动）、本地 `configs/config.yaml`（可由 `configFile` 指定）和绑定的 `envFile`，按原有 Compose 网络、端口和注册方式应用变更，通过就绪检查后退出。网关、etcd 和其他业务容器继续运行。输入相同时会复用运行中的容器。
+
+修改托管网关源码或 `gateway.yaml` 后，运行 `goairix stack dev gateway`。CLI 从网关当前工作目录重建镜像，并使用已经部署的上游服务地址重载网关。etcd 和业务服务继续运行。
 
 配置文件解析或镜像构建失败时，旧实例继续运行。替换目标实例期间，该服务可能短暂不可用。如果新进程启动失败，修好后再次执行同一命令即可。需要修改 stack 清单、服务标识或静态网关上游时，使用 `goairix stack up` 应用整套部署。需要更新 etcd 中的业务配置时，使用 `goairix stack config publish`。
 
