@@ -21,7 +21,7 @@ const gatewayCommit = "ef15d3bd4c6fa23b1ee951ee1c84e77fd680026d"
 const gatewayRepo = "https://github.com/goairix/gateway.git"
 
 // The official v0.3.0 file contains example credentials and routes that old stacks never enabled.
-const gatewayExampleDigest = "1214bbd2b15db3f2256143cb6f5378562b91bac21b481ab47c43ecc8ec94a6aa"
+const gatewayExampleDigest = "1f802dff3923dae090c8ec5d986fedaa2cbf90dd13db7c8ada6d10a0629307cc"
 
 func (g *Gateway) source() Service {
 	s := Service{Path: g.Path, Repo: g.Repo, Branch: g.Branch, Build: &Build{Dockerfile: "deploy/docker/gateway.Dockerfile"}}

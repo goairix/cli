@@ -67,3 +67,28 @@ func TestGatewayKeepsCaseInsensitiveRoutePolicy(t *testing.T) {
 		t.Fatalf("%s %v", data, err)
 	}
 }
+
+func TestProjectMustDeclareShadowingChildRoute(t *testing.T) {
+	const parent = "- {name: team, prefix: /team, service: team, middleware: {auth: {mode: required}}}\n"
+	const child = "- {name: reports, prefix: /team/reports, service: reports, middleware: {auth: {mode: required}}}\n"
+	plan := Plan{
+		Manifest: Manifest{Gateway: &Gateway{Mode: "managed", Discovery: "static", RoutesFrom: RoutesFrom{Type: "file"}}},
+		gateway:  &ServicePlan{},
+		Services: []ServicePlan{{Alias: "reports", Name: "reports", Binding: Service{HTTP: &HTTPBinding{Route: &Route{Prefix: "/team/reports"}}}}},
+	}
+	for _, tc := range []struct {
+		routes string
+		accept bool
+	}{
+		{parent, false}, {parent + child, true}, {child + parent, true},
+	} {
+		plan.gateway.Config = []byte("routes:\n" + tc.routes)
+		data, _, err := gatewayBootstrap(t.TempDir(), plan)
+		if tc.accept && (err != nil || strings.Contains(string(data), "mode: none")) {
+			t.Fatalf("explicit child policy lost: %v", err)
+		}
+		if !tc.accept && (err == nil || !strings.Contains(err.Error(), "/team/reports")) {
+			t.Fatalf("expected actionable overlap error, got %v", err)
+		}
+	}
+}

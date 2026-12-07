@@ -3,16 +3,25 @@ package stack
 import (
 	"fmt"
 	"strings"
+
+	"gopkg.in/yaml.v3"
 )
 
 // Keep the project's gateway policy and apply the network bindings owned by this stack.
 func mergeGatewayConfig(source []byte, bindings map[string]any, g *Gateway) (map[string]any, error) {
-	if g.Repo == "" && digest(source) == gatewayExampleDigest {
-		return bindings, nil
-	}
 	base, err := decodeDocument(source)
 	if err != nil {
 		return nil, fmt.Errorf("gateway.yaml: %w", err)
+	}
+	if g.Repo == "" {
+		// Identify the pinned example by its YAML values, including after formatting-only edits.
+		canonical, err := yaml.Marshal(base)
+		if err != nil {
+			return nil, err
+		}
+		if digest(canonical) == gatewayExampleDigest {
+			return bindings, nil
+		}
 	}
 	if err := normalizeGatewayKeys(base, "routes", "config_center"); err != nil {
 		return nil, err
@@ -92,6 +101,7 @@ func mergeGatewayRoutes(value any, generated []any) ([]any, error) {
 			return nil, err
 		}
 	}
+	projectRoutes := routes
 	for _, raw := range generated {
 		expected := raw.(map[string]any)
 		found := false
@@ -110,6 +120,14 @@ func mergeGatewayRoutes(value any, generated []any) ([]any, error) {
 			found = true
 		}
 		if !found {
+			// The gateway matches the longest literal prefix. Only an explicit child may replace project policy.
+			prefix := expected["prefix"].(string)
+			for _, raw := range projectRoutes {
+				parent, _ := raw.(map[string]any)["prefix"].(string)
+				if parent != "" && strings.HasPrefix(prefix, parent) {
+					return nil, fmt.Errorf("gateway.yaml: declare the route %q explicitly to preserve the policy under %q", prefix, parent)
+				}
+			}
 			routes = append(routes, expected)
 		}
 	}

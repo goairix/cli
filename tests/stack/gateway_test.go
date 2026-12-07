@@ -365,4 +365,23 @@ func TestManagedGatewayLegacyLock(t *testing.T) {
 	if got := f.run("git", "-C", checkout, "rev-parse", "HEAD"); got != rev {
 		t.Fatal(got)
 	}
+
+	// Comments and line endings cannot opt an old stack into the official demo policy.
+	configMount := func() string {
+		return f.run("docker", "inspect", "--format", `{{range .Mounts}}{{if eq .Destination "/etc/gateway/gateway.yaml"}}{{.Source}}{{end}}{{end}}`, f.project+"-gateway")
+	}
+	before := configMount()
+	source := filepath.Join(checkout, "gateway.yaml")
+	b, err := os.ReadFile(source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	formatted := "# team checkout\r\n" + strings.ReplaceAll(string(b), "\n", "\r\n")
+	if err := os.WriteFile(source, []byte(formatted), 0600); err != nil {
+		t.Fatal(err)
+	}
+	f.run(f.cli, "stack", "dev", "gateway")
+	if before == "" || configMount() != before {
+		t.Fatal("formatting changed the effective gateway policy")
+	}
 }
