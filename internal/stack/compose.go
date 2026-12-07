@@ -8,6 +8,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -66,7 +67,10 @@ const buildExclusions = `
 **/configs
 `
 
-func writeRecipe(dir string, s ServicePlan, lock imageLock, envRules []string) (map[string]any, error) {
+// The pinned Dockerfile ships a sample config. Compose mounts the real file at this path.
+var gatewaySampleCopy = regexp.MustCompile(`(?im)^[\t ]*COPY[\t ]+(?:\./)?gateway\.yaml[\t ]+/etc/gateway/gateway\.yaml[\t ]*\r?$`)
+
+func writeRecipe(dir string, s ServicePlan, lock imageLock, envRules []string, managedGateway bool) (map[string]any, error) {
 	if err := checkLocalModules(s.Path); err != nil {
 		return nil, err
 	}
@@ -104,6 +108,11 @@ func writeRecipe(dir string, s ServicePlan, lock imageLock, envRules []string) (
 		return nil, err
 	}
 	ignores = append(ignores, buildExclusions...)
+	if managedGateway {
+		recipe = gatewaySampleCopy.ReplaceAll(recipe, nil)
+		// Docker matches archive names case-sensitively, even on a case-insensitive checkout.
+		ignores = append(ignores, "[gG][aA][tT][eE][wW][aA][yY].[yY][aA][mM][lL]\n"...)
+	}
 	if b := s.Binding.ConfigFile; b != "" {
 		if strings.ContainsAny(b, "\r\n!*?[]") {
 			return nil, errors.New("unsupported config filename in build exclusion")
@@ -136,7 +145,7 @@ func renderBusiness(root, dir, owner string, lock imageLock, s ServicePlan, serv
 	if err != nil {
 		return nil, err
 	}
-	build, err := writeRecipe(dir, s, lock, envRules)
+	build, err := writeRecipe(dir, s, lock, envRules, false)
 	if err != nil {
 		return nil, err
 	}

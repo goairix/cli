@@ -192,7 +192,7 @@ func (r *runtimeState) renderGateway(p Plan, services map[string]map[string]any,
 	if err != nil {
 		return err
 	}
-	build, err := writeRecipe(r.dir, *p.gateway, lock, rules)
+	build, err := writeRecipe(r.dir, *p.gateway, lock, rules, true)
 	if err != nil {
 		return err
 	}
