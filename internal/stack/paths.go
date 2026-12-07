@@ -127,7 +127,7 @@ func serviceRelativePath(root, target string) (string, error) {
 	if filepath.IsLocal(rel) {
 		first, _, _ := strings.Cut(filepath.ToSlash(rel), "/")
 		switch strings.ToLower(first) {
-		case ".git", ".gitignore", ".goairix", ".goairix.yaml", "go.mod", ManifestFile, "goairix.stack.lock", "local":
+		case ".agents", ".git", ".gitignore", ".goairix", ".goairix.yaml", "go.mod", ManifestFile, "goairix.stack.lock", "local":
 			return "", locale.Errorf("reserved stack path: %s", "stack 保留路径：%s", target)
 		}
 		if err := rejectProjectAncestors(filepath.Dir(target), root); err != nil {

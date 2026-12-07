@@ -55,7 +55,20 @@ func Init(parent string, m Manifest) error {
 			return err
 		}
 		if g := m.Gateway; g != nil && g.Mode == "managed" {
-			if err := ignoreNewService(stage, filepath.Clean(g.source().Path), true); err != nil {
+			// Resolve the checkout against the published stack, before writing its ignore rule.
+			root, err := canonicalPath(target)
+			if err != nil {
+				return err
+			}
+			checkout, err := canonicalPath(servicePath(root, g.source().Path))
+			if err != nil {
+				return err
+			}
+			relative, err := serviceRelativePath(root, checkout)
+			if err != nil {
+				return err
+			}
+			if err := ignoreNewService(stage, relative, true); err != nil {
 				return err
 			}
 		}

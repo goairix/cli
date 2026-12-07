@@ -80,7 +80,7 @@ func TestMissingCheckoutBoundariesAndRetry(t *testing.T) {
 	fixtureGit(t, remote, "-c", "user.name=Test", "-c", "user.email=test@local", "commit", "--allow-empty", "-qm", "unrelated repository")
 	fixtureGit(t, remote, "tag", "tag-only")
 	base := Service{Path: "passport", Repo: "file://" + filepath.ToSlash(remote), Branch: "dev"}
-	for _, bad := range []string{"../outside", ".git/project", "local/passport", ".goairix/passport"} {
+	for _, bad := range []string{"../outside", ".git/project", ".agents/skills/passport", "local/passport", ".goairix/passport"} {
 		s := base
 		s.Path = bad
 		m.Services["passport"] = s

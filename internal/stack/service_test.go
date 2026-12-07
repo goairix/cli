@@ -266,10 +266,16 @@ func TestAddServiceFromAnotherStack(t *testing.T) {
 	writeTestFile(t, filepath.Join(consumer, ManifestFile), "schemaVersion: 1\nname: ci\n")
 	serviceFixture(t, filepath.Join(owner, "passport"), "passport", "example.com/passport")
 	serviceFixture(t, filepath.Join(owner, "local", "private"), "private", "example.com/private")
+	serviceFixture(t, filepath.Join(owner, ".agents", "skills", "greeter"), "greeter", "example.com/greeter")
 	before := snapshotService(t, owner)
 	for _, dry := range []bool{true, false} {
-		if err := AddService(t.Context(), consumer, "../dao/local/private", "", dry); err == nil {
-			t.Fatal("accepted a reserved path in the source stack")
+		for _, source := range []string{"../dao/local/private", "../dao/.agents/skills/greeter"} {
+			if err := AddService(t.Context(), consumer, source, "", dry); err == nil {
+				t.Errorf("accepted reserved source %s in another stack", source)
+			}
+		}
+		if err := AddService(t.Context(), owner, ".agents/skills/greeter", "", dry); err == nil {
+			t.Error("accepted service in the stack skill directory")
 		}
 		if err := AddService(t.Context(), consumer, "../dao/passport", "", dry); err != nil {
 			t.Fatal(err)

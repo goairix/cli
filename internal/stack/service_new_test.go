@@ -80,10 +80,10 @@ func TestStackServiceNewProtectsStackDirectories(t *testing.T) {
 	root := t.TempDir()
 	writeTestFile(t, filepath.Join(root, ManifestFile), "schemaVersion: 1\nname: dao\n")
 	writeTestFile(t, filepath.Join(root, "existing", "go.mod"), "module example.com/existing\n")
-	for _, dir := range []string{".goairix", ".git", "local"} {
+	for _, dir := range []string{".goairix", ".git", ".agents/skills", "local"} {
 		writeTestFile(t, filepath.Join(root, dir, "notes"), "keep")
 	}
-	for _, target := range []string{".", "..", ".goairix/service", ".git/service", "local/service", "existing/service", "goairix.stack.lock"} {
+	for _, target := range []string{".", "..", ".goairix/service", ".git/service", ".agents/skills/greeter", "local/service", "existing/service", "goairix.stack.lock"} {
 		if err := NewService(t.Context(), root, "passport", "example.com/passport", target, []string{"http"}, true); err == nil {
 			t.Errorf("accepted %q", target)
 		}
