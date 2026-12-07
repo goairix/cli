@@ -35,7 +35,7 @@ description: 使用 goairix CLI 创建和扩展 Go 服务、添加 DDD 业务模
 
 在已部署的 stack 中，按变更范围执行相应命令。
 
-- 修改 Go 代码或本地配置后，完成一批编辑再运行一次 `goairix stack dev catalog`。修改托管网关源码或文件路由时使用 `goairix stack dev gateway`。
+- 修改 Go 代码或静态模式下的本地配置后，完成一批编辑再运行一次 `goairix stack dev catalog`。修改托管网关源码或文件路由时使用 `goairix stack dev gateway`。etcd 模式下在 `gateway.routesFrom.key` 对应的完整文档中维护网关路由与静态上游。
 - 修改 etcd 中的业务配置时，先用 `goairix stack plan` 核对 `catalog` 的配置 key，例如前缀为 `/shop/config/` 时应显示 `/shop/config/catalog`。将要发布的完整业务配置写入 `local/catalog.yaml`，然后执行 `goairix stack config publish catalog --file local/catalog.yaml`。
 - 修改 stack 清单、服务标识或部署拓扑后，先查看 `goairix stack plan`，再用 `goairix stack up` 应用。重载失败时用 `goairix stack status` 查看待恢复的服务。
 

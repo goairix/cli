@@ -345,11 +345,18 @@ cat .goairix/manager-shared/admin-password
 goairix stack dev catalog
 ```
 
-CLI 使用该服务当前工作区的源码（含未提交的改动）、本地 `configs/config.yaml`（可由 `configFile` 指定）和绑定的 `envFile`，按原有 Compose 网络、端口和注册方式应用变更，通过就绪检查后退出。网关、etcd 和其他业务容器继续运行。输入相同时会复用运行中的容器。
+重载使用当前工作区的代码（含未提交的修改）及绑定的 `envFile`，沿用已部署的端口和网络。只重载选中的服务，输入相同时复用运行中的容器。
 
-修改托管网关源码或 `gateway.yaml` 后，运行 `goairix stack dev gateway`。CLI 从网关当前工作目录重建镜像，并使用已经部署的上游服务地址重载网关。etcd 和业务服务继续运行。若新网关启动失败，其他服务仍可单独执行 `goairix stack dev <服务名>`。用 `goairix stack status` 查看待重载服务。修复后重新执行 `goairix stack dev gateway` 恢复网关入口。
+| 改了什么 | 怎样生效 |
+| --- | --- |
+| 业务服务的 Go 代码 | 运行 `goairix stack dev catalog` |
+| 使用本地配置的服务 | 修改 `configs/config.yaml`（或 `configFile` 指定的文件）后，运行 `goairix stack dev catalog` |
+| 使用 etcd 的服务 | 在 `services.catalog.configKey` 对应的完整文档中修改业务字段。可在 etcd-manager 中编辑，或用 `goairix stack config publish catalog --file local/catalog.yaml` 发布整份文档。重载进程仍会读取同一个远程 key |
+| 托管网关的源码或文件配置 | 修改 Go 代码后运行 `goairix stack dev gateway`。使用 `routesFrom.type: file` 时，编辑项目中的 `gateway.yaml` 后也运行该命令 |
+| 使用 etcd 的托管网关 | 首次初始化后，路由、全局前缀和鉴权策略在 `gateway.routesFrom.key` 指向的网关文档中维护。更改 stack 中的路由前缀时，同步该文档的 `routes`。使用静态发现时，更改服务**容器端口**还需同步 `discovery.static.services` 中对应的端口 |
+| 宿主机 HTTP 映射 | 在 `services.catalog.http.publish` 填写或删除宿主机地址，运行 `goairix stack up`。例如从 `127.0.0.1:8081` 改为 `127.0.0.1:8082` 只改变本机直连地址，托管网关仍使用服务的容器端口 |
 
-配置文件解析或镜像构建失败时，旧实例继续运行。替换目标实例期间，该服务可能短暂不可用。如果新进程启动失败，修好后再次执行同一命令即可。需要修改 stack 清单、服务标识或静态网关上游时，使用 `goairix stack up` 应用整套部署。需要更新 etcd 中的业务配置时，使用 `goairix stack config publish`。
+重载前请确认远程 key 仍包含该服务运行所需的完整配置。源码构建失败时旧实例继续运行。替换实例期间服务可能短暂不可用；若新实例启动失败，可用 `goairix stack status` 查看待恢复的服务，修正配置后重新执行重载命令。
 
 ## 接入已有基础设施
 
