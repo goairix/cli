@@ -456,6 +456,8 @@ gateway:
 
 可在服务的 `http` 绑定中配置只读探测，例如 `probe: {path: /api/orders/version, contains: "orders-service"}`。使用该服务真实存在且能识别上游的接口，`status` 才能验证实际转发。HTTPS 探测需要令牌时，可用 `bearerEnv` 引用环境变量。
 
+`probe.path` 从服务的路由前缀开始。例如，服务路由为 `/passport`，只读接口为 `/hello` 时，填写 `/passport/hello`。托管网关的 `server.route_prefix` 为 `/v1` 时，`status` 会请求 `/v1/passport/hello`。它从运行中网关挂载的配置文件或启动时绑定的 etcd key 读取全局前缀，无法确认前缀时会显示“尚未验证”。使用外部网关时，请把公共入口前缀写入 `gateway.baseURL`，例如 `https://gateway.internal/v1`。
+
 ### 配置服务间 gRPC 直连
 
 在调用方项目的 `grpc_client.targets` 中声明逻辑目标名，让业务代码使用该目标连接。在 stack 的 `services.<调用方>.grpcClients` 中为已有目标指定部署地址或发现名。下面两行是可选写法，分别对应两个逻辑目标。

@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -76,7 +77,52 @@ func gatewayProbe(ctx context.Context, base string, p RouteProbe, lang locale.La
 	return fmt.Sprintf(lang.Text("verified (HTTP %d, expected upstream response)", "已验证（HTTP %d，收到预期的上游响应）"), resp.StatusCode)
 }
 
-func (report *statusReport) gatewayChecks(m Manifest, lang locale.Language) {
+func (r *runtimeState) managedGatewayPrefix(ctx context.Context, source map[string]string) (string, bool) {
+	if raw := source["GATEWAY_SERVER_ROUTE_PREFIX"]; raw != "" {
+		prefix, err := wire.CleanGatewayRoutePrefix(raw)
+		return prefix, err == nil
+	}
+	switch source["CONFIG_CENTER_TYPE"] {
+	case "static":
+		mount := source["mount"]
+		if filepath.Dir(mount) != r.dir {
+			return "", false
+		}
+		dir, err := os.OpenRoot(r.dir)
+		if err != nil {
+			return "", false
+		}
+		defer func() { _ = dir.Close() }()
+		name := filepath.Base(mount)
+		data, err := regularFile(dir, name)
+		if err != nil || name != "gateway-"+digest(data)+".yaml" {
+			return "", false
+		}
+		prefix, err := wire.GatewayRoutePrefix(data)
+		return prefix, err == nil
+	case "etcd":
+		m := r.AppliedManifest
+		config := m.Gateway.ConfigFrom
+		if config.Type != "etcd" || config.Key == "" || config.Key != source["CONFIG_CENTER_ETCD_KEY"] ||
+			source["CONFIG_CENTER_ETCD_ENDPOINTS"] != strings.Join(backendURLs(m, config.Backend), ",") {
+			return "", false
+		}
+		backend, err := r.Observer.backend(m, config.Backend)
+		if err != nil {
+			return "", false
+		}
+		reader := EndpointBinding{Root: r.root, BackendName: config.Backend, Purpose: gatewayConfigRead, Key: config.Key, Auth: config.Auth, Backend: backend, Runtime: r.Observer}
+		reply, err := reader.execute(ctx, wire.Request{Operation: "route-prefix"})
+		if err != nil || reply.Revision == 0 || reply.RoutePrefix == nil {
+			return "", false
+		}
+		prefix, err := wire.CleanGatewayRoutePrefix(*reply.RoutePrefix)
+		return prefix, err == nil
+	}
+	return "", false
+}
+
+func (report *statusReport) gatewayChecks(m Manifest, lang locale.Language, managedPrefix func(context.Context) (string, bool)) {
 	if m.Gateway == nil {
 		report.pending.WriteString(lang.Text("gateway forwarding: disabled\n", "网关转发：已关闭\n"))
 		return
@@ -96,7 +142,17 @@ func (report *statusReport) gatewayChecks(m Manifest, lang locale.Language) {
 		report.probe(func(ctx context.Context) (string, error) {
 			result := lang.Text("unverified (no read-only probe configured)", "尚未验证（未配置只读探测）")
 			if h.Probe != nil && validRouteProbe(h.Route, h.Probe) {
-				result = gatewayProbe(ctx, base, *h.Probe, lang)
+				prefix, known := "", true
+				if g.Mode == "managed" {
+					prefix, known = managedPrefix(ctx)
+				}
+				if known {
+					probe := *h.Probe
+					probe.Path = prefix + probe.Path
+					result = gatewayProbe(ctx, base, probe, lang)
+				} else {
+					result = lang.Text("unverified (gateway route prefix unavailable)", "尚未验证（无法确认网关全局路由前缀）")
+				}
 			}
 			return fmt.Sprintf(lang.Text("%s gateway forwarding %s: %s\n", "%s 网关转发 %s：%s\n"), g.Mode, alias, result), nil
 		})

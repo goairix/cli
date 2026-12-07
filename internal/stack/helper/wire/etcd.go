@@ -39,12 +39,13 @@ type Endpoint struct {
 	Prefix, Found                bool
 }
 type Result struct {
-	Routes    map[string]RouteTarget
-	Instances []PoolInstance
-	Endpoints []Endpoint
-	Revision  int64
-	Diff      string
-	Error     string
+	RoutePrefix *string `json:",omitempty"`
+	Routes      map[string]RouteTarget
+	Instances   []PoolInstance
+	Endpoints   []Endpoint
+	Revision    int64
+	Diff        string
+	Error       string
 }
 
 func validate(r Request) (uint64, error) {
@@ -56,7 +57,7 @@ func validate(r Request) (uint64, error) {
 		return 0, errors.New("incomplete etcd credentials")
 	}
 	switch r.Operation {
-	case "routes", "instances", "pool", "verify", "preview", "publish", "seed", "create", "inspect-config":
+	case "routes", "route-prefix", "instances", "pool", "verify", "preview", "publish", "seed", "create", "inspect-config":
 	default:
 		return 0, errors.New("unknown etcd operation")
 	}
@@ -122,7 +123,7 @@ func Execute(ctx context.Context, r Request) (Result, error) {
 		if r.Prefix {
 			opts = append(opts, clientv3.WithPrefix(), clientv3.WithLimit(1))
 		}
-		if r.Operation != "preview" && r.Operation != "routes" && r.Operation != "inspect-config" {
+		if r.Operation != "preview" && r.Operation != "routes" && r.Operation != "route-prefix" && r.Operation != "inspect-config" {
 			opts = append(opts, clientv3.WithKeysOnly())
 		}
 		reply, err := c.Get(check, r.Key, opts...)
@@ -185,6 +186,14 @@ func Execute(ctx context.Context, r Request) (Result, error) {
 				return result, err
 			}
 			result.Instances = append(result.Instances, row)
+		}
+	case "route-prefix":
+		if result.Revision != 0 {
+			var prefix string
+			prefix, err = GatewayRoutePrefix(current)
+			if err == nil {
+				result.RoutePrefix = &prefix
+			}
 		}
 	case "routes":
 		if result.Revision != 0 {

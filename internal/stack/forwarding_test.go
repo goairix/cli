@@ -81,7 +81,7 @@ func TestExternalGatewayEvidence(t *testing.T) {
 		t.Helper()
 		var report statusReport
 		var out strings.Builder
-		report.gatewayChecks(p.Manifest, lang)
+		report.gatewayChecks(p.Manifest, lang, nil)
 		if err := report.write(t.Context(), &out); err != nil {
 			t.Fatal(err)
 		}

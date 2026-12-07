@@ -243,7 +243,13 @@ func TestStackGatewayAdmission(t *testing.T) {
 		})
 		f.run(f.cli, "new", "service", "--go-module", "example.com/stack/service", "--components", "http,config-center")
 		f.run(f.cli, "stack", "service", "add", "./service", "--as", "service")
+		f.edit(func(m *stack.Manifest) {
+			m.Services["service"].HTTP.Probe = &stack.RouteProbe{Path: "/api/service/hello?name=Goairix", Contains: "Hello, Goairix!"}
+		})
 		f.run(f.cli, "stack", "up", "--bootstrap")
+		if status := f.run(f.cli, "--lang=en", "stack", "status"); !strings.Contains(status, "managed gateway forwarding service: verified (HTTP 200, expected upstream response)") {
+			t.Fatalf("unverified gateway forwarding through /v1: %s", status)
+		}
 		doc := f.run("docker", "exec", f.project+"-etcd-routes-1", "etcdctl", "get", "/dev/routes", "--print-value-only")
 		if !strings.Contains(doc, "route_prefix: /v1") || !strings.Contains(doc, "discovery:") || !strings.Contains(doc, "strip_prefix: true") || !strings.Contains(doc, "prefix: /api/service") {
 			t.Fatalf("bad route document: %s", doc)
@@ -321,9 +327,15 @@ func TestStackGatewayAdmission(t *testing.T) {
 			}
 			etcd("put", item.key, item.value)
 		}
-		f.edit(func(m *stack.Manifest) { m.Services["service"].HTTP.Route.Prefix = "/api/renamed" })
+		f.edit(func(m *stack.Manifest) {
+			m.Services["service"].HTTP.Route.Prefix = "/api/renamed"
+			m.Services["service"].HTTP.Probe.Path = "/api/renamed/hello?name=Goairix"
+		})
 		reject("/api/renamed", "up")
-		f.edit(func(m *stack.Manifest) { m.Services["service"].HTTP.Route.Prefix = "/api/service" })
+		f.edit(func(m *stack.Manifest) {
+			m.Services["service"].HTTP.Route.Prefix = "/api/service"
+			m.Services["service"].HTTP.Probe.Path = "/api/service/hello?name=Goairix"
+		})
 		file := filepath.Join(f.root, "service", "configs", "config.yaml")
 		raw, err := os.ReadFile(file)
 		if err != nil {

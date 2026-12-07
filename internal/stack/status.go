@@ -124,13 +124,17 @@ func statusStage(lang locale.Language, stage string) string {
 	return stage
 }
 
-// Project only the startup settings and bind mount that identify the configuration.
-func reportContainerSources(ctx context.Context, id string, gateway bool, lang locale.Language) string {
-	dest := "/run/goairix/config.yaml"
+func containerConfigPath(gateway bool) string {
 	if gateway {
-		dest = "/etc/gateway/gateway.yaml"
+		return "/etc/gateway/gateway.yaml"
 	}
-	format := `{{range .Config.Env}}{{$name := index (split . "=") 0}}{{if eq $name "CONFIG_CENTER_TYPE" "CONFIG_CENTER_ETCD_KEY" "GATEWAY_DISCOVERY_TYPE"}}{{println (json .)}}{{end}}{{end}}` +
+	return "/run/goairix/config.yaml"
+}
+
+// Project only the startup settings and bind mount that identify the configuration.
+func containerSources(ctx context.Context, id string, gateway bool) map[string]string {
+	dest := containerConfigPath(gateway)
+	format := `{{range .Config.Env}}{{$name := index (split . "=") 0}}{{if eq $name "CONFIG_CENTER_TYPE" "CONFIG_CENTER_ETCD_KEY" "CONFIG_CENTER_ETCD_ENDPOINTS" "GATEWAY_SERVER_ROUTE_PREFIX" "GATEWAY_DISCOVERY_TYPE"}}{{println (json .)}}{{end}}{{end}}` +
 		fmt.Sprintf(`{{range .Mounts}}{{if and (eq .Type "bind") (eq .Destination %q)}}{{println (json (print "mount=" .Source))}}{{end}}{{end}}`, dest)
 	raw, err := docker(ctx, "container", "inspect", "--format", format, id)
 	values := map[string]string{}
@@ -145,13 +149,21 @@ func reportContainerSources(ctx context.Context, id string, gateway bool, lang l
 			values[name] = value
 		}
 	}
+	return values
+}
+
+func reportContainerSources(ctx context.Context, id string, gateway bool, lang locale.Language) string {
+	return formatContainerSources(containerSources(ctx, id, gateway), gateway, lang)
+}
+
+func formatContainerSources(values map[string]string, gateway bool, lang locale.Language) string {
 	unavailable := lang.Text("unavailable", "无法确认")
 	source := unavailable
 	mode := values["CONFIG_CENTER_TYPE"]
 	switch {
 	case mode == "static" || (mode == "" && !gateway && values["CONFIG_CENTER_ETCD_KEY"] == ""):
 		if file := values["mount"]; file != "" {
-			source = fmt.Sprintf(lang.Text("mounted file %q -> %s", "挂载文件 %q → %s"), file, dest)
+			source = fmt.Sprintf(lang.Text("mounted file %q -> %s", "挂载文件 %q → %s"), file, containerConfigPath(gateway))
 		}
 	case mode == "etcd":
 		if key := values["CONFIG_CENTER_ETCD_KEY"]; key != "" {
@@ -278,6 +290,7 @@ func Status(ctx context.Context, root string, lang locale.Language, out io.Write
 		services[service.Alias] = service
 	}
 	runningMembers := make(map[string]string)
+	var gatewaySource func(context.Context) map[string]string
 	for _, name := range keys(r.Resources) {
 		rec := r.Resources[name][0]
 		a, seen := observed[[2]string{rec.Kind, name}]
@@ -314,7 +327,15 @@ func Status(ctx context.Context, root string, lang locale.Language, out io.Write
 		if service, ok := services[rec.Service]; ok {
 			report.serviceChecks(r, service, a, l.Builder, lang)
 		} else if rec.Service == "gateway" && a.State == "running" {
-			report.probe(func(ctx context.Context) (string, error) { return reportContainerSources(ctx, a.ID, true, lang), nil })
+			var inspect sync.Once
+			var values map[string]string
+			gatewaySource = func(ctx context.Context) map[string]string {
+				inspect.Do(func() { values = containerSources(ctx, a.ID, true) })
+				return values
+			}
+			report.probe(func(ctx context.Context) (string, error) {
+				return formatContainerSources(gatewaySource(ctx), true, lang), nil
+			})
 		}
 	}
 	for _, alias := range keys(r.Managed) {
@@ -351,7 +372,17 @@ func Status(ctx context.Context, root string, lang locale.Language, out io.Write
 			}
 		}
 	}
-	report.gatewayChecks(r.AppliedManifest, lang)
+	var readPrefix sync.Once
+	var prefix string
+	var known bool
+	report.gatewayChecks(r.AppliedManifest, lang, func(ctx context.Context) (string, bool) {
+		readPrefix.Do(func() {
+			if gatewaySource != nil {
+				prefix, known = r.managedGatewayPrefix(ctx, gatewaySource(ctx))
+			}
+		})
+		return prefix, known
+	})
 	return report.write(ctx, out)
 }
 

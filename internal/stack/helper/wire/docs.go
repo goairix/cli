@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"net/url"
+	"path"
 	"reflect"
 	"slices"
 	"strconv"
@@ -106,6 +108,39 @@ func configMapping(data []byte) (map[string]any, error) {
 		return nil, errors.New("ambiguous YAML field names")
 	}
 	return doc, nil
+}
+
+// GatewayRoutePrefix projects the public path only. Gateway YAML can contain credentials.
+func GatewayRoutePrefix(data []byte) (string, error) {
+	doc, err := configMapping(data)
+	if err != nil {
+		return "", err
+	}
+	server, ok := doc["server"].(map[string]any)
+	if !ok {
+		return "", errors.New("missing gateway server configuration")
+	}
+	if server["route_prefix"] == nil {
+		return "", nil
+	}
+	value, ok := server["route_prefix"].(string)
+	if !ok {
+		return "", errors.New("invalid gateway route prefix")
+	}
+	return CleanGatewayRoutePrefix(value)
+}
+
+func CleanGatewayRoutePrefix(raw string) (string, error) {
+	// Match the gateway's EffectiveRoutePrefix normalization.
+	prefix := strings.TrimRight(raw, "/")
+	if prefix == "" {
+		return "", nil
+	}
+	u, err := url.ParseRequestURI(prefix)
+	if err != nil || !strings.HasPrefix(prefix, "/") || strings.ContainsAny(prefix, "\\%?#") || u.Path != prefix || path.Clean(prefix) != prefix {
+		return "", errors.New("invalid gateway route prefix")
+	}
+	return prefix, nil
 }
 
 func normalizeKeys(v any) bool {
