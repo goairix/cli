@@ -238,6 +238,8 @@ gateway:
 
 `stack up` 首次向该 key 写入完整的网关文档，包含项目设置的 `server.route_prefix`、鉴权、路由及 stack 装配的服务发现配置。网关通过 Compose 环境变量连接该 key。之后可在 etcd 中修改网关配置，重复 `up` 会保留已发布的值。外部网关的配置由其维护者发布。
 
+修改清单中的路由后，还要同步更新这个 key 中的 `routes`。例如将 `/passport` 改为 `/accounts` 时，在 etcd 中保留该路由原有的鉴权配置，并核对 `prefix`、`service` 和 `strip_prefix`。使用静态发现时，若服务的**容器内 HTTP 端口**变化，还要更新 `discovery.static.services.<服务名>` 中的容器别名和端口。单独修改宿主机的 `http.publish` 无需调整网关上游。再次运行 `stack up` 时，CLI 会检查这些绑定；遇到冲突会指出 key 和字段，并在替换网关或业务容器前停止。
+
 旧清单首次本地检出沿用原先锁定的官方提交。如果已有业务服务占用 `gateway/`，在清单中设置 `gateway.path: ./edge`（或其它空闲目录），再执行 `goairix stack up`。官方 v0.3.0 示例配置沿用旧 stack 的默认路由，修改注释、键顺序或换行符不会启用示例路由和鉴权方案。项目定制网关时，请在自己的 `gateway.yaml` 中只保留实际使用的路由和鉴权方案。
 
 托管网关的本地入口为只读挂载的 `/etc/gateway/gateway.yaml`。etcd 模式下，这个文件仅供配置加载器引导连接。构建上下文排除仓库根目录的 `gateway.yaml`，CLI 会从构建副本中移除官方 Dockerfile 里复制示例配置的指令。自定义 Dockerfile 时，镜像构建步骤应只依赖源码和构建资源。
@@ -298,6 +300,8 @@ curl -sS 'http://127.0.0.1:18080/api/catalog/v1/hello?name=Goairix'
 goairix stack config publish catalog --file local/catalog.yaml
 ```
 
+`stack up` 和 `publish` 都会对照该服务本地配置与 `seedFile` 装配出的字段。远程文档可以修改业务值、增添字段或调整列表内容。服务配置需保留项目声明的顶层配置段和 `app.name`。段内可以省略使用应用默认值的选项，已填写的映射和列表需保持对应结构。例如，本地有 `hello.max_name_runes` 时，只提交一份含 `app.name` 的 YAML 会在预览前报错。
+
 `publish` 预览目标集群、key 和修订号，再用整份文件替换当前文档。若期间发生并发修改，先核对最新值，再重新发布。
 
 从 v0.6.2 升级时先运行 `goairix stack up`。托管 etcd 中由旧 CLI 创建且从未修改的 `{}` 和仅含路由的网关初始文档会自动补全。手工修改过的旧配置保留原值；如果它只含局部覆盖项，请将这些修改合入完整文档后发布。曾由 stack 初始化、随后被手动删除的托管 key 需要显式恢复。
@@ -356,7 +360,7 @@ goairix stack dev catalog
 | 使用 etcd 的托管网关 | 首次初始化后，路由、全局前缀和鉴权策略在 `gateway.routesFrom.key` 指向的网关文档中维护。更改 stack 中的路由前缀时，同步该文档的 `routes`。使用静态发现时，更改服务**容器端口**还需同步 `discovery.static.services` 中对应的端口 |
 | 宿主机 HTTP 映射 | 在 `services.catalog.http.publish` 填写或删除宿主机地址，运行 `goairix stack up`。例如从 `127.0.0.1:8081` 改为 `127.0.0.1:8082` 只改变本机直连地址，托管网关仍使用服务的容器端口 |
 
-重载前请确认远程 key 仍包含该服务运行所需的完整配置。源码构建失败时旧实例继续运行。替换实例期间服务可能短暂不可用；若新实例启动失败，可用 `goairix stack status` 查看待恢复的服务，修正配置后重新执行重载命令。
+对使用 etcd 的目标，`stack dev` 在构建成功后、替换容器前，会使用该目标的运行时读取凭据检查其 key。服务按项目配置检查完整性，托管网关按当前已部署服务检查路由和静态上游。key 已删除、凭据无法读取，或配置不符合要求时，命令会保留旧容器；恢复远程配置后再重试。源码构建失败时旧实例也会继续运行。替换实例期间服务可能短暂不可用；若新实例启动失败，可用 `goairix stack status` 查看待恢复的服务，修正配置后重新执行重载命令。
 
 ## 接入已有基础设施
 
