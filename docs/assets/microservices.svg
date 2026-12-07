@@ -1,74 +1,107 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="960" height="722" viewBox="0 0 960 722" role="img" aria-labelledby="title desc">
-  <title id="title">Hello 微服务架构</title>
-  <desc id="desc">展示一次请求由 user-a 处理 RPC、user-b 消费事件的可能路径。etcd 维护两类实例地址，order 在 RabbitMQ 确认发布后返回。下方给出 Stack 部署入口。</desc>
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1008" viewBox="0 0 1024 1008" role="img" aria-labelledby="title desc">
+  <title id="title">Hello 微服务的请求、配置与遥测</title>
+  <desc id="desc">网关将 HTTP 请求交给 order，order 通过 gRPC 轮询 user，再发布事件到 RabbitMQ。注册发现、配置发布和可选 OTLP 上报在独立通路中展示。</desc>
   <defs>
-    <linearGradient id="bg" x2="1" y2="1"><stop stop-color="#112c38"/><stop offset="1" stop-color="#101a2c"/></linearGradient>
-    <pattern id="dots" width="18" height="18" patternUnits="userSpaceOnUse"><circle cx="9" cy="9" r=".85" fill="#91abb9" opacity=".22"/></pattern>
-    <marker id="flow" viewBox="0 0 10 10" markerWidth="9" markerHeight="9" refX="9" refY="5" orient="auto" markerUnits="userSpaceOnUse"><path d="m1 1 8 4-8 4" fill="none" stroke="#85ebd9" stroke-width="1.8"/></marker>
-    <marker id="event" viewBox="0 0 10 10" markerWidth="9" markerHeight="9" refX="9" refY="5" orient="auto" markerUnits="userSpaceOnUse"><path d="m1 1 8 4-8 4" fill="none" stroke="#ffd091" stroke-width="1.8"/></marker>
-    <marker id="di" viewBox="0 0 10 10" markerWidth="9" markerHeight="9" refX="9" refY="5" orient="auto" markerUnits="userSpaceOnUse"><path d="m1 1 8 4-8 4" fill="none" stroke="#bbc9ed" stroke-width="1.8"/></marker>
+    <linearGradient id="bg" x2="1" y2="1"><stop stop-color="#112a37"/><stop offset="1" stop-color="#111c2c"/></linearGradient>
+    <pattern id="dots" width="18" height="18" patternUnits="userSpaceOnUse"><circle cx="9" cy="9" r=".8" fill="#90a8b9" opacity=".20"/></pattern>
+    <marker id="flow" viewBox="0 0 10 10" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" refX="9" refY="5" orient="auto"><path d="m1 1 8 4-8 4" fill="none" stroke="#83e6d7" stroke-width="1.8"/></marker>
+    <marker id="control" viewBox="0 0 10 10" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" refX="9" refY="5" orient="auto"><path d="m1 1 8 4-8 4" fill="none" stroke="#b8c5f0" stroke-width="1.8"/></marker>
+    <marker id="event" viewBox="0 0 10 10" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" refX="9" refY="5" orient="auto"><path d="m1 1 8 4-8 4" fill="none" stroke="#ffcd91" stroke-width="1.8"/></marker>
+    <marker id="otel" viewBox="0 0 10 10" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" refX="9" refY="5" orient="auto"><path d="m1 1 8 4-8 4" fill="none" stroke="#aacc9a" stroke-width="1.8"/></marker>
   </defs>
-  <style>text{font-family:system-ui,-apple-system,sans-serif}.code{font-family:ui-monospace,Menlo,Consolas,monospace}</style>
-  <rect x="0" y="0" width="960" height="722" rx="16" fill="url(#bg)" stroke="none"/>
-  <rect x="0" y="0" width="960" height="722" rx="16" fill="url(#dots)" stroke="none"/>
-  <text x="30" y="44" font-size="30" fill="#e8f3f6" font-weight="650" class="label">Hello 微服务</text>
-  <text x="654" y="41" font-size="19" fill="#85ebd9" font-weight="650" class="code">order × 1     user × 2</text>
-  <text x="30" y="80" font-size="20" fill="#e8f3f6" font-weight="450" class="code">GET /api/order/hello?name=Goairix</text>
-  <rect x="30" y="111" width="205" height="99" rx="9" fill="#183b42" stroke="#528985"/>
-  <text x="46" y="136" font-size="15" fill="#85ebd9" font-weight="650" class="label">HTTP 入口</text>
-  <text x="46" y="165" font-size="21" fill="#e8f3f6" font-weight="650" class="code">gateway</text>
-  <text x="46" y="190" font-size="16" fill="#b7cbd4" font-weight="450" class="label">剥离 /api/order 前缀</text>
-  <rect x="297" y="111" width="237" height="99" rx="9" fill="#183b42" stroke="#528985"/>
-  <text x="313" y="136" font-size="15" fill="#85ebd9" font-weight="650" class="label">业务编排</text>
-  <text x="313" y="165" font-size="21" fill="#e8f3f6" font-weight="650" class="code">example-order</text>
-  <text x="313" y="190" font-size="16" fill="#b7cbd4" font-weight="450" class="label">请求问候，成功后发布事件</text>
-  <rect x="691" y="100" width="240" height="251" rx="12" fill="#142e3a" stroke="#496977"/>
-  <text x="707" y="129" font-size="22" fill="#e8f3f6" font-weight="650" class="code">example-user</text>
-  <text x="707" y="154" font-size="14" fill="#b7cbd4" font-weight="450" class="label">两个实例均提供 RPC 和消费服务</text>
-  <rect x="706" y="172" width="210" height="62" rx="9" fill="#204449" stroke="#579389"/>
-  <text x="719" y="200" font-size="21" fill="#85ebd9" font-weight="650" class="code">user-a</text>
-  <text x="719" y="222" font-size="15" fill="#e8f3f6" font-weight="450" class="label">本次处理 SayHello</text>
-  <rect x="706" y="268" width="210" height="62" rx="9" fill="#3b312e" stroke="#91755a"/>
-  <text x="719" y="296" font-size="21" fill="#ffd091" font-weight="650" class="code">user-b</text>
-  <text x="719" y="318" font-size="15" fill="#e8f3f6" font-weight="450" class="label">本次消费事件</text>
-  <path d="M236 168H295" fill="none" stroke="#85ebd9" stroke-width="2" stroke-linejoin="round" marker-end="url(#flow)"/>
-  <text x="241" y="154" font-size="16" fill="#85ebd9" font-weight="650" class="code">HTTP</text>
-  <path d="M535 168H611Q620 168 620 177V193Q620 203 631 203H704" fill="none" stroke="#85ebd9" stroke-width="2" stroke-linejoin="round" marker-end="url(#flow)"/>
-  <text x="549" y="152" font-size="16" fill="#85ebd9" font-weight="650" class="label">gRPC 轮询</text>
-  <rect x="297" y="265" width="237" height="99" rx="9" fill="#3b312e" stroke="#8f735a"/>
-  <text x="313" y="290" font-size="15" fill="#ffd091" font-weight="650" class="label">消息代理 · 共享订阅</text>
-  <text x="313" y="319" font-size="21" fill="#e8f3f6" font-weight="650" class="code">RabbitMQ</text>
-  <text x="313" y="344" font-size="16" fill="#b7cbd4" font-weight="450" class="label">订阅名 example-user</text>
-  <path d="M398 211V263" fill="none" stroke="#ffd091" stroke-width="2" stroke-linejoin="round" marker-end="url(#event)"/>
-  <text x="410" y="242" font-size="16" fill="#ffd091" font-weight="450" class="code">hello.greeted.v1</text>
-  <path d="M535 300H704" fill="none" stroke="#ffd091" stroke-width="2" stroke-linejoin="round" marker-end="url(#event)"/>
-  <text x="550" y="285" font-size="16" fill="#ffd091" font-weight="650" class="label">任一消费者</text>
-  <path d="M315 264V212" fill="none" stroke="#ffd091" stroke-width="2" stroke-linejoin="round" marker-end="url(#event)"/>
-  <text x="215" y="244" font-size="15" fill="#ffd091" font-weight="450" class="label">发布确认</text>
-  <text x="31" y="389" font-size="16" fill="#85ebd9" font-weight="650" class="label">响应</text>
-  <text x="94" y="389" font-size="17" fill="#e8f3f6" font-weight="450" class="label">order 收到发布确认后返回 greeting、served_by 和 trace_id。</text>
-  <rect x="24" y="414" width="912" height="149" rx="12" fill="#202e45" stroke="#546983"/>
-  <text x="42" y="446" font-size="24" fill="#bbc9ed" font-weight="650" class="code">etcd</text>
-  <text x="128" y="446" font-size="18" fill="#e8f3f6" font-weight="650" class="label">服务注册与发现</text>
-  <text x="43" y="484" font-size="17" fill="#e8f3f6" font-weight="450" class="label">order 注册 HTTP 地址</text>
-  <text x="359" y="484" font-size="18" fill="#bbc9ed" font-weight="450" class="code">/examples/http</text>
-  <text x="644" y="484" font-size="17" fill="#e8f3f6" font-weight="450" class="label">gateway 发现 order</text>
-  <text x="43" y="534" font-size="17" fill="#e8f3f6" font-weight="450" class="label">user-a、user-b 注册 gRPC 地址</text>
-  <text x="359" y="534" font-size="18" fill="#bbc9ed" font-weight="450" class="code">/examples/grpc/</text>
-  <text x="644" y="534" font-size="17" fill="#e8f3f6" font-weight="450" class="label">order 发现 user 实例列表</text>
-  <path d="M299 478h43" fill="none" stroke="#bbc9ed" stroke-width="2" stroke-linejoin="round" marker-end="url(#di)" stroke-dasharray="5 5"/>
-  <path d="M557 478h70" fill="none" stroke="#bbc9ed" stroke-width="2" stroke-linejoin="round" marker-end="url(#di)" stroke-dasharray="5 5"/>
-  <path d="M299 528h43" fill="none" stroke="#bbc9ed" stroke-width="2" stroke-linejoin="round" marker-end="url(#di)" stroke-dasharray="5 5"/>
-  <path d="M557 528h70" fill="none" stroke="#bbc9ed" stroke-width="2" stroke-linejoin="round" marker-end="url(#di)" stroke-dasharray="5 5"/>
-  <path d="M42 505H917" fill="none" stroke="#3d5168" stroke-width="2" stroke-linejoin="round"/>
-  <text x="32" y="609" font-size="22" fill="#85ebd9" font-weight="650" class="label">Stack 部署</text>
-  <text x="190" y="608" font-size="20" fill="#e8f3f6" font-weight="650" class="code">goairix.stack.yaml</text>
-  <text x="32" y="646" font-size="19" fill="#e8f3f6" font-weight="650" class="code">stack service add</text>
-  <path d="M246 640H288" fill="none" stroke="#85ebd9" stroke-width="2" stroke-linejoin="round" marker-end="url(#flow)"/>
-  <text x="309" y="646" font-size="19" fill="#e8f3f6" font-weight="650" class="code">stack plan</text>
-  <path d="M453 640H495" fill="none" stroke="#85ebd9" stroke-width="2" stroke-linejoin="round" marker-end="url(#flow)"/>
-  <text x="515" y="646" font-size="19" fill="#e8f3f6" font-weight="650" class="code">stack up</text>
-  <path d="M641 640H683" fill="none" stroke="#85ebd9" stroke-width="2" stroke-linejoin="round" marker-end="url(#flow)"/>
-  <text x="702" y="646" font-size="19" fill="#e8f3f6" font-weight="650" class="code">Docker Compose</text>
-  <text x="32" y="688" font-size="17" fill="#b7cbd4" font-weight="450" class="label">网关和 etcd 可托管或外接。业务服务通过 AMQP 连接单独配置的 RabbitMQ。</text>
+  <style>text{font-family:system-ui,-apple-system,sans-serif}.mono{font-family:ui-monospace,Menlo,Consolas,monospace}</style>
+  <rect x="0" y="0" width="1024" height="1008" rx="16" fill="url(#bg)" stroke="none"/>
+  <rect x="0" y="0" width="1024" height="1008" rx="16" fill="url(#dots)" stroke="none"/>
+  <text x="28" y="45" font-size="32" fill="#e7f2f5" font-weight="650" class="label">Hello 微服务</text>
+  <text x="684" y="43" font-size="20" fill="#83e6d7" font-weight="650" class="mono">order × 1    user × 2</text>
+  <text x="28" y="80" font-size="20" fill="#e7f2f5" font-weight="450" class="mono">GET /api/order/hello?name=Goairix</text>
+  <rect x="28" y="108" width="236" height="134" rx="9" fill="#193b43" stroke="#487e81"/>
+  <text x="43" y="135" font-size="16" fill="#83e6d7" font-weight="650" class="label">入口网关 · HTTP :18080</text>
+  <text x="43" y="165" font-size="20" fill="#e7f2f5" font-weight="650" class="mono">gateway</text>
+  <text x="43" y="194" font-size="16" fill="#b8cbd6" font-weight="450" class="label">前缀路由，剥离 /api/order</text>
+  <text x="43" y="220" font-size="16" fill="#b8cbd6" font-weight="450" class="label">鉴权、限流中间件按需启用</text>
+  <rect x="352" y="108" width="260" height="134" rx="9" fill="#193b43" stroke="#487e81"/>
+  <text x="368" y="135" font-size="16" fill="#83e6d7" font-weight="650" class="label">HTTP 服务 · :18081</text>
+  <text x="368" y="165" font-size="20" fill="#e7f2f5" font-weight="650" class="mono">example-order</text>
+  <text x="368" y="194" font-size="16" fill="#b8cbd6" font-weight="450" class="label">Gin 中间件 → Hello 用例</text>
+  <text x="368" y="220" font-size="16" fill="#b8cbd6" font-weight="450" class="label">gRPC 客户端按实例轮询</text>
+  <path d="M265 176H349" fill="none" stroke="#83e6d7" stroke-width="2.2" stroke-linejoin="round" marker-end="url(#flow)"/>
+  <text x="277" y="164" font-size="16" fill="#83e6d7" font-weight="650" class="mono">HTTP</text>
+  <rect x="746" y="100" width="250" height="274" rx="12" fill="#132836" stroke="#49616d"/>
+  <text x="762" y="133" font-size="20" fill="#e7f2f5" font-weight="650" class="mono">example-user</text>
+  <text x="762" y="160" font-size="14" fill="#b8cbd6" font-weight="450" class="label">每个实例同时提供 RPC 和消费服务</text>
+  <rect x="762" y="177" width="219" height="78" rx="9" fill="#193b43" stroke="#487e81"/>
+  <text x="776" y="203" font-size="16" fill="#83e6d7" font-weight="650" class="label">user-a   /   :19091</text>
+  <text x="776" y="234" font-size="15" fill="#e7f2f5" font-weight="450" class="label">SayHello 返回问候和实例名</text>
+  <rect x="762" y="276" width="219" height="78" rx="9" fill="#39302d" stroke="#856950"/>
+  <text x="776" y="302" font-size="16" fill="#ffcd91" font-weight="650" class="label">user-b   /   :19092</text>
+  <text x="776" y="333" font-size="15" fill="#e7f2f5" font-weight="450" class="label">消费本次 hello.greeted.v1</text>
+  <path d="M613 175H676Q684 175 684 183V205Q684 213 692 213H759" fill="none" stroke="#83e6d7" stroke-width="2.2" stroke-linejoin="round" marker-end="url(#flow)"/>
+  <text x="631" y="161" font-size="18" fill="#83e6d7" font-weight="650" class="mono">gRPC</text>
+  <rect x="352" y="282" width="260" height="91" rx="9" fill="#39302d" stroke="#856950"/>
+  <text x="368" y="314" font-size="20" fill="#e7f2f5" font-weight="650" class="mono">RabbitMQ</text>
+  <text x="368" y="343" font-size="16" fill="#b8cbd6" font-weight="450" class="label">AMQP · 共享订阅 example-user</text>
+  <path d="M520 243V280" fill="none" stroke="#ffcd91" stroke-width="2.2" stroke-linejoin="round" marker-end="url(#event)"/>
+  <text x="532" y="269" font-size="16" fill="#ffcd91" font-weight="450" class="mono">hello.greeted.v1</text>
+  <path d="M398 281V244" fill="none" stroke="#ffcd91" stroke-width="2.2" stroke-linejoin="round" marker-end="url(#event)"/>
+  <text x="303" y="267" font-size="16" fill="#ffcd91" font-weight="450" class="label">发布确认</text>
+  <path d="M613 325H759" fill="none" stroke="#ffcd91" stroke-width="2.2" stroke-linejoin="round" marker-end="url(#event)"/>
+  <text x="633" y="312" font-size="16" fill="#ffcd91" font-weight="450" class="label">竞争消费</text>
+  <text x="28" y="296" font-size="16" fill="#83e6d7" font-weight="650" class="label">本次 HTTP 响应</text>
+  <text x="28" y="325" font-size="18" fill="#e7f2f5" font-weight="450" class="mono">served_by = user-a</text>
+  <text x="28" y="353" font-size="16" fill="#b8cbd6" font-weight="450" class="label">order 收到发布确认后返回。</text>
+  <text x="28" y="423" font-size="22" fill="#e7f2f5" font-weight="650" class="label">etcd 注册与配置</text>
+  <text x="303" y="422" font-size="17" fill="#b8cbd6" font-weight="450" class="label">部署时可共用一个 etcd 集群，也可分开绑定。</text>
+  <rect x="28" y="442" width="968" height="226" rx="12" fill="#132836" stroke="#49616d"/>
+  <text x="46" y="473" font-size="16" fill="#b8c5f0" font-weight="650" class="label">写入方</text>
+  <text x="384" y="473" font-size="16" fill="#b8c5f0" font-weight="650" class="label">etcd 前缀或配置键</text>
+  <text x="741" y="473" font-size="16" fill="#b8c5f0" font-weight="650" class="label">读取方</text>
+  <path d="M46 490H978" stroke="#445865"/>
+  <text x="46" y="521" font-size="17" fill="#e7f2f5" font-weight="450" class="label">order 注册 HTTP 地址</text>
+  <path d="M282 515H354" fill="none" stroke="#b8c5f0" stroke-width="2.2" stroke-linejoin="round" stroke-dasharray="5 4" marker-end="url(#control)"/>
+  <text x="384" y="521" font-size="17" fill="#e7f2f5" font-weight="450" class="mono">/examples/http</text>
+  <path d="M650 515H720" fill="none" stroke="#b8c5f0" stroke-width="2.2" stroke-linejoin="round" stroke-dasharray="5 4" marker-end="url(#control)"/>
+  <text x="741" y="521" font-size="17" fill="#e7f2f5" font-weight="450" class="label">gateway 选择 HTTP 上游</text>
+  <text x="46" y="562" font-size="16" fill="#e7f2f5" font-weight="450" class="label">user-a、user-b 注册 gRPC 地址</text>
+  <path d="M282 556H354" fill="none" stroke="#b8c5f0" stroke-width="2.2" stroke-linejoin="round" stroke-dasharray="5 4" marker-end="url(#control)"/>
+  <text x="384" y="562" font-size="17" fill="#e7f2f5" font-weight="450" class="mono">/examples/grpc/</text>
+  <path d="M650 556H720" fill="none" stroke="#b8c5f0" stroke-width="2.2" stroke-linejoin="round" stroke-dasharray="5 4" marker-end="url(#control)"/>
+  <text x="741" y="562" font-size="17" fill="#e7f2f5" font-weight="450" class="label">order 获取 user 实例列表</text>
+  <path d="M46 582H978" stroke="#445865"/>
+  <text x="46" y="615" font-size="17" fill="#e7f2f5" font-weight="450" class="label">服务配置发布（可选）</text>
+  <path d="M282 609H354" fill="none" stroke="#b8c5f0" stroke-width="2.2" stroke-linejoin="round" stroke-dasharray="5 4" marker-end="url(#control)"/>
+  <text x="384" y="610" font-size="17" fill="#e7f2f5" font-weight="450" class="mono">/example-order/config</text>
+  <text x="384" y="640" font-size="17" fill="#e7f2f5" font-weight="450" class="mono">/example-user/config</text>
+  <path d="M650 609H720" fill="none" stroke="#b8c5f0" stroke-width="2.2" stroke-linejoin="round" stroke-dasharray="5 4" marker-end="url(#control)"/>
+  <text x="741" y="611" font-size="17" fill="#e7f2f5" font-weight="450" class="label">各服务读取、监听自己的键</text>
+  <text x="46" y="643" font-size="16" fill="#b8cbd6" font-weight="450" class="label">示例默认读取本地 YAML</text>
+  <text x="741" y="640" font-size="16" fill="#b8cbd6" font-weight="450" class="label">如 hello.max_name_runes</text>
+  <rect x="28" y="688" width="968" height="172" rx="12" fill="#132836" stroke="#49616d"/>
+  <text x="46" y="723" font-size="22" fill="#e7f2f5" font-weight="650" class="label">可观测性</text>
+  <text x="177" y="722" font-size="16" fill="#aacc9a" font-weight="650" class="label">order 与 user 用同一 trace_id 关联日志</text>
+  <text x="46" y="766" font-size="17" fill="#e7f2f5" font-weight="450" class="mono">HTTP traceparent</text>
+  <path d="M227 760H273" fill="none" stroke="#aacc9a" stroke-width="2.2" stroke-linejoin="round" marker-end="url(#otel)"/>
+  <text x="290" y="766" font-size="17" fill="#e7f2f5" font-weight="450" class="label">order 上下文</text>
+  <path d="M410 760H456" fill="none" stroke="#aacc9a" stroke-width="2.2" stroke-linejoin="round" marker-end="url(#otel)"/>
+  <text x="471" y="766" font-size="17" fill="#e7f2f5" font-weight="450" class="label">gRPC 元数据 / MQ 消息头</text>
+  <path d="M695 760H738" fill="none" stroke="#aacc9a" stroke-width="2.2" stroke-linejoin="round" marker-end="url(#otel)"/>
+  <text x="753" y="766" font-size="17" fill="#e7f2f5" font-weight="450" class="label">user RPC / 消费日志</text>
+  <path d="M46 787H978" stroke="#445865"/>
+  <text x="46" y="821" font-size="17" fill="#e7f2f5" font-weight="450" class="label">Zap 写本地日志</text>
+  <text x="278" y="821" font-size="17" fill="#e7f2f5" font-weight="650" class="mono">OpenTelemetry SDK</text>
+  <path d="M490 815H537" fill="none" stroke="#aacc9a" stroke-width="2.2" stroke-linejoin="round" marker-end="url(#otel)"/>
+  <text x="554" y="821" font-size="17" fill="#aacc9a" font-weight="650" class="mono">OTLP</text>
+  <path d="M618 815H664" fill="none" stroke="#aacc9a" stroke-width="2.2" stroke-linejoin="round" marker-end="url(#otel)"/>
+  <text x="682" y="821" font-size="17" fill="#e7f2f5" font-weight="450" class="label">Collector（按信号启用）</text>
+  <text x="278" y="845" font-size="15" fill="#b8cbd6" font-weight="450" class="label">追踪、指标、日志分别配置导出，示例默认关闭上报。</text>
+  <text x="28" y="906" font-size="22" fill="#e7f2f5" font-weight="650" class="label">Stack 部署</text>
+  <text x="213" y="905" font-size="20" fill="#e7f2f5" font-weight="650" class="mono">goairix.stack.yaml</text>
+  <text x="28" y="944" font-size="17" fill="#e7f2f5" font-weight="450" class="label">登记服务</text>
+  <path d="M110 938H154" fill="none" stroke="#83e6d7" stroke-width="2.2" stroke-linejoin="round" marker-end="url(#flow)"/>
+  <text x="168" y="944" font-size="18" fill="#e7f2f5" font-weight="650" class="mono">stack plan</text>
+  <path d="M295 938H339" fill="none" stroke="#83e6d7" stroke-width="2.2" stroke-linejoin="round" marker-end="url(#flow)"/>
+  <text x="353" y="944" font-size="18" fill="#e7f2f5" font-weight="650" class="mono">stack up</text>
+  <path d="M460 938H504" fill="none" stroke="#83e6d7" stroke-width="2.2" stroke-linejoin="round" marker-end="url(#flow)"/>
+  <text x="518" y="944" font-size="18" fill="#e7f2f5" font-weight="650" class="mono">Docker Compose</text>
+  <text x="28" y="980" font-size="16" fill="#b8cbd6" font-weight="450" class="label">网关与 etcd 可托管或外接。网关配置可来自文件或 etcd。RabbitMQ 和 Collector 按连接配置接入。</text>
 </svg>

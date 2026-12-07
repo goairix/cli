@@ -17,13 +17,13 @@
 
 ## 单体服务
 
-![greeter 单进程调用链，从 HTTP 处理器经应用层进入领域层，再通过内存仓储读取问候模板。](docs/assets/monolith.svg)
+![greeter 的 HTTP 和可选 gRPC 入口共用一个用例。图中标出了进程边界、网关、仓储与消息中间件、etcd 配置与注册发现，以及日志与 OTLP 导出的路径。](docs/assets/monolith.svg)
 
-用 `goairix new` 只选择 `http` 组件即可运行这个示例。启动时，Wire 生成的装配代码把内存仓储注入领域服务。一次请求在同一进程内完成，返回问候语和 `trace_id`。[快速开始](#快速开始)
+快速开始只需选择 `http`。直接请求 `GET /v1/hello` 时，Gin 处理器把姓名交给 `SayHello`，领域服务通过 Wire 注入的内存仓储读取模板。启用 `grpc-server` 后，gRPC 入口也调用同一用例。外接网关、etcd、数据库或 Collector 时，业务代码仍运行在一个 greeter 进程里。[快速开始](#快速开始)
 
 ## 微服务
 
-![Hello 微服务调用链，网关转发给 order，order 通过 gRPC 直连 user，再向 RabbitMQ 发布事件，由一个 user 实例消费。etcd 提供实例地址。](docs/assets/microservices.svg)
+![网关转发 HTTP，order 通过 gRPC 调用 user，再发布 RabbitMQ 事件。图中展示了各服务在 etcd 注册和发现实例、读取配置，以及通过 trace_id 和 OTLP 关联跨服务遥测的路径。](docs/assets/microservices.svg)
 
 图中以一次请求为例。order 通过 gRPC 轮询选中 user-a，随后把事件发布到 RabbitMQ。两个 user 实例共享订阅，这次由 user-b 消费。HTTP 响应中的 `served_by` 记录处理 RPC 的实例，用 `trace_id` 可以找到对应的 RPC 和消费日志。[example-order](https://github.com/goairix/example-order) · [example-user](https://github.com/goairix/example-user)
 
