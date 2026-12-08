@@ -111,12 +111,29 @@ func TestGRPCRolesAndHTTPPublication(t *testing.T) {
 	configText += fmt.Sprintf("gateway: {enabled: true, type: etcd, etcd: {prefix: %q, endpoints: [%q]}}\netcd: {grpc: {enabled: true, key_prefix: %q, addr: %q}}\n", prefix+"http", etcd, prefix+"grpc", etcd)
 	configText += fmt.Sprintf("server: {http: {enabled: true, host: 127.0.0.1, port: %d}, grpc: {enabled: true, host: 127.0.0.1, port: %d}}\n", httpPort, grpcPort)
 	configText += "monitor: {enabled: false, service_version: v1}\n"
-	put := func(k, v string) {
-		if _, err := c.Put(ctx, k, v); err != nil {
+	put := func(k, v string) int64 {
+		res, err := c.Put(ctx, k, v)
+		if err != nil {
 			t.Fatal(err)
 		}
+		return res.Header.Revision
 	}
-	put(key, "hello: {max_name_runes: 10}")
+	receipt := filepath.Join(t.TempDir(), "config.json")
+	t.Setenv("GOAIRIX_CONFIG_STATUS_FILE", receipt)
+	checkReceipt := func(state string, observed, applied int64) {
+		t.Helper()
+		until(t, func() bool {
+			data, err := os.ReadFile(receipt)
+			var got struct {
+				State, Key string
+				Observed int64 `json:"observed_revision"`
+				Applied int64 `json:"applied_revision"`
+			}
+			return err == nil && json.Unmarshal(data, &got) == nil && got.Key == key &&
+				got.State == state && got.Observed == observed && got.Applied == applied
+		})
+	}
+	initial := put(key, "hello: {max_name_runes: 10}")
 	defer c.Delete(context.Background(), prefix, clientv3.WithPrefix())
 	stop := start(t, configText)
 	keys := func() int64 {
@@ -133,6 +150,7 @@ func TestGRPCRolesAndHTTPPublication(t *testing.T) {
 		return count
 	}
 	until(t, func() bool { return keys() == 2 && helloCode(httpPort, "Goairix") == 200 })
+	checkReceipt("applied", initial, initial)
 	records, err := c.Get(ctx, prefix+"http/", clientv3.WithPrefix())
 	if err != nil {
 		t.Fatal(err)
@@ -183,13 +201,16 @@ func TestGRPCRolesAndHTTPPublication(t *testing.T) {
 		t.Fatal("metadata method names", pb.HelloService_Metadata_FullMethodName, commonpb.MetadataService_Metadata_FullMethodName)
 	}
 	put(prefix+"other", "hello: {max_name_runes: 1}")
-	put(key, "hello: {max_name_runes: 4}\ngateway: {enabled: false}")
+	partial := put(key, "hello: {max_name_runes: 4}\ngateway: {enabled: false}")
 	until(t, func() bool { return helloCode(httpPort, "abcde") == 0 && helloCode(httpPort, "abcd") == 200 })
-	put(key, "hello: {max_name_runes: 0}")
-	time.Sleep(150 * time.Millisecond)
+	checkReceipt("restart_required", partial, initial)
+	invalid := put(key, "hello: {max_name_runes: 0}")
+	checkReceipt("rejected", invalid, initial)
 	if helloCode(httpPort, "abcde") != 0 || helloCode(httpPort, "abcd") != 200 || keys() != 2 {
 		t.Fatal("invalid reload changed validation or startup publications")
 	}
+	recovered := put(key, "hello: {max_name_runes: 20}")
+	checkReceipt("applied", recovered, recovered)
 	stop()
 	if keys() != 0 {
 		t.Fatal("leases remained after shutdown")

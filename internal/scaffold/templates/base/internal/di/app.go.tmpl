@@ -306,7 +306,7 @@ func (app *App) Servers() []server.Server {
 func (app *App) StartConfigWatcher(ctx context.Context) error {
 {{- if .Has "config-center"}}
 	if app.lifetime != nil && app.configResult != nil {
-		return app.configResult.Watch(ctx, app.update)
+		return app.configResult.WatchApplied(ctx, app.update)
 	}
 {{- end}}
 	return nil
@@ -314,7 +314,7 @@ func (app *App) StartConfigWatcher(ctx context.Context) error {
 
 {{- if .Has "config-center"}}
 
-func (app *App) update(next *config.Config) {
+func (app *App) update(next *config.Config) ([]string, error) {
 	config.Publish(next)
 	app.limit.Store(int64(next.Hello.MaxNameRunes))
 	var keys []string
@@ -322,12 +322,13 @@ func (app *App) update(next *config.Config) {
 	if len(keys) > 0 {
 		app.Logger.Info("configuration changes require restart", zap.Strings("fields", keys))
 	}
+	return keys, nil
 }
 
 func changedKeys(old, next reflect.Value, prefix string, keys *[]string) {
 	for i := 0; i < old.NumField(); i++ {
 		field := old.Type().Field(i)
-		key := field.Tag.Get("mapstructure")
+		key, _, _ := strings.Cut(field.Tag.Get("mapstructure"), ",")
 		if key == "" {
 			key = strings.ToLower(field.Name)
 		}
