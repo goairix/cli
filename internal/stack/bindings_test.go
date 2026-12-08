@@ -99,6 +99,10 @@ func TestStackBindingRoles(t *testing.T) {
 		env["CONFIG_CENTER_ETCD_ENDPOINTS"] != "http://etcd-data-1:2379,http://etcd-data-2:2379,http://etcd-data-3:2379" {
 		t.Fatal("missing Compose config center environment")
 	}
+	volumes := body["volumes"].([]string)
+	if env["GOAIRIX_CONFIG_STATUS_FILE"] != "/run/goairix-status/config.json" || !strings.HasSuffix(volumes[len(volumes)-1], "/status-order:/run/goairix-status") {
+		t.Fatal("missing process configuration status mount")
+	}
 	mount := strings.TrimSuffix(body["volumes"].([]string)[0], ":/run/goairix/config.yaml:ro")
 	bootstrap, err := os.ReadFile(mount)
 	if err != nil || strings.Contains(string(bootstrap), "obsolete") {

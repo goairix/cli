@@ -140,6 +140,32 @@ func dynamicPublisher(m Manifest, s ServicePlan) bool {
 	return m.Gateway != nil && m.Gateway.Mode == "external" && m.Gateway.Discovery == "registry" && s.Binding.HTTP != nil && s.Binding.HTTP.Route != nil
 }
 
+const configStatusDir = "/run/goairix-status"
+const configStatusFile = configStatusDir + "/config.json"
+
+func (s *ServicePlan) mountConfigStatus(dir, alias string) error {
+	if s.Environment["GOAIRIX_CONFIG_STATUS_FILE"] != configStatusFile {
+		return nil
+	}
+	path := filepath.Join(dir, "status-"+alias)
+	if err := os.Mkdir(path, 0700); err != nil && !errors.Is(err, os.ErrExist) {
+		return err
+	}
+	info, err := os.Lstat(path)
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("expected status directory at %s", path)
+	}
+	// The private stack directory encloses the mount. Allow any container UID to replace its own receipt.
+	if err := os.Chmod(path, 0777); err != nil {
+		return err
+	}
+	s.Volumes = append(s.Volumes, path+":"+configStatusDir)
+	return nil
+}
+
 func renderBusiness(root, dir, owner string, lock imageLock, s ServicePlan, services map[string]Service) (map[string]any, error) {
 	envRules, err := buildEnvRules(root, s.Path, services)
 	if err != nil {
@@ -152,6 +178,9 @@ func renderBusiness(root, dir, owner string, lock imageLock, s ServicePlan, serv
 	build["labels"] = map[string]string{ownerLabel: owner}
 	cfg, err := immutableConfig(dir, s.Alias, s.mountedConfig())
 	if err != nil {
+		return nil, err
+	}
+	if err := s.mountConfigStatus(dir, s.Alias); err != nil {
 		return nil, err
 	}
 	volumes := []string{cfg + ":/run/goairix/config.yaml:ro"}

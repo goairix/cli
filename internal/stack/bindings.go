@@ -279,6 +279,7 @@ func (s *ServicePlan) resolveBindings(root string, m Manifest, p scaffold.Projec
 		env["CONFIG_CENTER_TYPE"] = "etcd"
 		env["CONFIG_CENTER_ETCD_ENDPOINTS"] = strings.Join(urls, ",")
 		env["CONFIG_CENTER_ETCD_KEY"] = binding.ConfigKey
+		env["GOAIRIX_CONFIG_STATUS_FILE"] = configStatusFile
 		if err := s.bindBackend(root, m, b.Backend, b.Auth, "CONFIG_CENTER_ETCD"); err != nil {
 			return err
 		}

@@ -109,6 +109,7 @@ func gatewayBootstrap(root string, p Plan) ([]byte, ServicePlan, error) {
 		mount.Environment["CONFIG_CENTER_TYPE"] = "etcd"
 		mount.Environment["CONFIG_CENTER_ETCD_ENDPOINTS"] = strings.Join(backendURLs(m, b.Backend), ",")
 		mount.Environment["CONFIG_CENTER_ETCD_KEY"] = b.Key
+		mount.Environment["GOAIRIX_CONFIG_STATUS_FILE"] = configStatusFile
 		if err := mount.bindBackend(root, m, b.Backend, b.Auth, "CONFIG_CENTER_ETCD"); err != nil {
 			return nil, mount, err
 		}
@@ -184,6 +185,9 @@ func (r *runtimeState) renderGateway(p Plan, services map[string]map[string]any,
 		return err
 	}
 	build["labels"] = map[string]string{ownerLabel: r.Owner}
+	if err := env.mountConfigStatus(r.dir, "gateway"); err != nil {
+		return err
+	}
 	services["gateway"] = map[string]any{
 		"image":       "goairix-local/" + r.Owner[:20] + "-gateway",
 		"build":       build,
