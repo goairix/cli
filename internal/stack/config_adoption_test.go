@@ -71,7 +71,7 @@ esac
 				alias = "gateway"
 			}
 			path := filepath.Join(dir, "status-"+alias)
-			receipt := configReceipt{Schema: 1, Source: "etcd", Key: key, ClusterID: "ab", State: tc.state, ObservedRevision: tc.observed, AppliedRevision: tc.applied}
+			receipt := configReceipt{Schema: 1, PID: 1, Source: "etcd", Key: key, ClusterID: "ab", State: tc.state, ObservedRevision: tc.observed, AppliedRevision: tc.applied}
 			source := map[string]string{"started": start, "status-mount": path, "GOAIRIX_CONFIG_STATUS_FILE": configStatusFile, "CONFIG_CENTER_TYPE": "etcd", "CONFIG_CENTER_ETCD_ENDPOINTS": url, "CONFIG_CENTER_ETCD_KEY": key}
 			switch tc.name {
 			case "local":
@@ -153,9 +153,10 @@ func TestDockerConfigReceiptAfterRestart(t *testing.T) {
 	if err := s.mountConfigStatus(dir, "shop"); err != nil {
 		t.Fatal(err)
 	}
+	const publish = `printf '{"schema":1,"pid":%d,"source":"etcd","key":"/key","state":"local","observed_revision":0,"applied_revision":0}\n' "$$" > "$GOAIRIX_CONFIG_STATUS_FILE"`
 	// The second process deliberately leaves the first process's receipt in place.
 	id, err := docker(t.Context(), "run", "-d", "--network=none", "--user", "65532:65532", "-e", "CONFIG_CENTER_TYPE=etcd", "-e", "GOAIRIX_CONFIG_STATUS_FILE="+configStatusFile, "-v", s.Volumes[0], builderTag,
-		"sh", "-c", `test -e "$GOAIRIX_CONFIG_STATUS_FILE" || echo '{"schema":1}' > "$GOAIRIX_CONFIG_STATUS_FILE"; exec sleep 120`)
+		"sh", "-c", `test -e "$GOAIRIX_CONFIG_STATUS_FILE" || `+publish+`; exec sleep 120`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -176,7 +177,7 @@ func TestDockerConfigReceiptAfterRestart(t *testing.T) {
 			t.Fatal(err)
 		}
 		receipt, ok := readConfigReceipt(path, start)
-		return ok && receipt.Schema == 1
+		return ok && receipt.matches(EndpointBinding{Key: "/key"})
 	}
 	deadline := time.Now().Add(5 * time.Second)
 	for !check() {
@@ -190,5 +191,25 @@ func TestDockerConfigReceiptAfterRestart(t *testing.T) {
 	}
 	if check() {
 		t.Fatal("accepted stale receipt after container restart")
+	}
+	if _, err := docker(t.Context(), "exec", id, "sh", "-c", publish); err != nil {
+		t.Fatal(err)
+	}
+	if check() {
+		t.Fatal("accepted fresh receipt from a child that already exited")
+	}
+}
+
+func TestSupervisedProcessReceipt(t *testing.T) {
+	for _, pid := range []string{"", `,"pid":12`, `,"pid":1`} {
+		doc := `{"schema":1,"source":"etcd","key":"/key","cluster_id":"ab","state":"applied","applied_revision":3,"observed_revision":3` + pid + `}`
+		var c configReceipt
+		if err := json.Unmarshal([]byte(doc), &c); err != nil {
+			t.Fatal(err)
+		}
+		ok := c.matches(EndpointBinding{Key: "/key", Backend: Backend{ClusterID: "ab"}})
+		if ok != (pid == `,"pid":1`) {
+			t.Errorf("wrong process identity result for pid field %q", pid)
+		}
 	}
 }

@@ -18,6 +18,7 @@ import (
 
 type configReceipt struct {
 	Schema           int    `json:"schema"`
+	PID              int    `json:"pid"`
 	Source           string `json:"source"`
 	Key              string `json:"key"`
 	ClusterID        string `json:"cluster_id"`
@@ -128,7 +129,8 @@ func canonicalCluster(raw string) string {
 }
 
 func (c configReceipt) matches(b EndpointBinding) bool {
-	if c.Schema != 1 || c.Source != "etcd" || c.Key != b.Key || c.ObservedRevision < 0 || c.AppliedRevision < 0 {
+	// Only PID 1 shares the lifetime identified by Docker StartedAt. A supervisor may replace its children.
+	if c.PID != 1 || c.Schema != 1 || c.Source != "etcd" || c.Key != b.Key || c.ObservedRevision < 0 || c.AppliedRevision < 0 {
 		return false
 	}
 	if c.ClusterID == "" {
