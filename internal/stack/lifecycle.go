@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
@@ -55,7 +56,21 @@ type runtimeState struct {
 	Services                               []serviceObservation
 	Managed                                map[string]Backend
 	root, dir, history, composeOverride    string
+	progress                               lifecycleProgress
 }
+
+type lifecycleProgress struct {
+	lang locale.Language
+	out  io.Writer
+}
+
+func (p lifecycleProgress) report(en, zh string, args ...any) {
+	if p.out != nil {
+		// Losing the progress display must not interrupt an ongoing deployment or cleanup.
+		_, _ = fmt.Fprintf(p.out, p.lang.Text(en, zh)+"\n", args...)
+	}
+}
+
 type actualResource struct {
 	ID     string
 	Labels map[string]string
@@ -310,12 +325,15 @@ func (r *runtimeState) remove(ctx context.Context, name string) error {
 	}
 	if a.ID != "" {
 		if rec.Kind == "container" {
+			r.progress.report("Stopping container %s…", "正在停止容器 %s…", name)
 			if _, err = docker(ctx, "stop", "--time", "20", a.ID); err != nil {
 				return err
 			}
 			if err = r.withdraw(ctx, rec.Service); err != nil {
 				return err
 			}
+		} else if rec.Kind == "network" {
+			r.progress.report("Removing network %s…", "正在移除网络 %s…", name)
 		}
 		if _, err = docker(ctx, rec.Kind, "rm", a.ID); err != nil {
 			return err
@@ -356,15 +374,19 @@ func (r *runtimeState) stopUnused(ctx context.Context, wanted map[string]bool) e
 	return nil
 }
 
-func Up(ctx context.Context, root string, bootstrap bool) error {
+func Up(ctx context.Context, root string, bootstrap bool, lang locale.Language, out io.Writer) error {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Minute)
 	defer cancel()
+	progress := lifecycleProgress{lang: lang, out: out}
+	progress.report("Preparing stack deployment…", "正在准备部署 stack…")
 	return withRuntime(ctx, root, func(r *runtimeState) error {
+		r.progress = progress
 		err := r.apply(ctx, bootstrap)
 		if err != nil {
 			return locale.Errorf("stack %s (last completed or pending step %q; inspect stack status): %w",
 				"部署环境 %s（最近步骤 %q，可运行 goairix stack status 查看状态）：%w", r.Project, r.Stage, err)
 		}
+		progress.report("Stack %s deployment complete.", "Stack %s 部署完成。", r.Project)
 		return nil
 	})
 }
@@ -377,6 +399,7 @@ func (r *runtimeState) apply(ctx context.Context, bootstrap bool) error {
 	if stackProject(m) != r.Project {
 		return errors.New("project identity changed; restore name and run down first")
 	}
+	r.progress.report("Preparing service sources…", "正在准备服务源码…")
 	p, err := prepareServiceSources(ctx, r.root, m)
 	if err != nil {
 		return err
@@ -390,6 +413,7 @@ func (r *runtimeState) apply(ctx context.Context, bootstrap bool) error {
 	if err = saveFile(filepath.Join(r.dir, "daemon"), []byte(r.Daemon)); err != nil {
 		return err
 	}
+	r.progress.report("Resolving stack images…", "正在解析 stack 镜像…")
 	l, err := lockImages(ctx, r.root, m)
 	if err != nil {
 		return err
@@ -408,6 +432,7 @@ func (r *runtimeState) apply(ctx context.Context, bootstrap bool) error {
 		r.Network = m.Network.External
 	}
 	if len(clusters) > 0 {
+		r.progress.report("Preparing etcd-manager images…", "正在准备 etcd-manager 镜像…")
 		if err = buildManagerImages(ctx); err != nil {
 			return err
 		}
@@ -458,6 +483,7 @@ func (r *runtimeState) apply(ctx context.Context, bootstrap bool) error {
 		}
 	}
 	if len(build) > 0 {
+		r.progress.report("Building images for %s…", "正在构建服务镜像 %s…", strings.Join(build, ", "))
 		if _, err = r.compose(ctx, append([]string{"build"}, build...)...); err != nil {
 			return err
 		}
@@ -534,6 +560,7 @@ func (r *runtimeState) apply(ctx context.Context, bootstrap bool) error {
 				return err
 			}
 		}
+		r.progress.report("Waiting for etcd-manager %s to be ready…", "正在等待 etcd 管理端 %s 就绪…", alias)
 		if err = waitManagerReady(ctx, l.Builder, r.Resources[r.Project+"-manager-"+alias+"-api"][0].ID, r.Resources[r.Project+"-manager-"+alias+"-web"][0].ID); err != nil {
 			return fmt.Errorf("etcd-manager %s: %w", alias, err)
 		}
@@ -544,6 +571,7 @@ func (r *runtimeState) apply(ctx context.Context, bootstrap bool) error {
 			}
 		}
 	}
+	r.progress.report("Checking runtime configuration…", "正在检查运行配置…")
 	if err = prepareStackRuntime(ctx, r.root, p, r.Network, l.Builder, managed); err != nil {
 		return err
 	}
@@ -595,14 +623,15 @@ func (r *runtimeState) apply(ctx context.Context, bootstrap bool) error {
 	return r.save("applied")
 }
 
-// startBusiness uses the same listener and registration checks for deployment and local reloads.
 func (r *runtimeState) startGateway(ctx context.Context, doc *composeFile, builder string) error {
 	if _, err := r.start(ctx, doc, "gateway"); err != nil {
 		return err
 	}
+	r.progress.report("Waiting for gateway to be ready…", "正在等待网关就绪…")
 	return waitListening(ctx, builder, r.Resources[r.Project+"-gateway"][0].ID, serviceObservation{Alias: "gateway", HTTP: 8080})
 }
 
+// startBusiness uses the same listener and registration checks for deployment and local reloads.
 func (r *runtimeState) startBusiness(ctx context.Context, doc *composeFile, p Plan, s *ServicePlan, l imageLock) error {
 	var err error
 	nsID := ""
@@ -617,6 +646,7 @@ func (r *runtimeState) startBusiness(ctx context.Context, doc *composeFile, p Pl
 	}
 	id := r.Resources[r.Project+"-"+s.Alias][0].ID
 	obs := observations(Plan{Manifest: p.Manifest, Services: []ServicePlan{*s}})[0]
+	r.progress.report("Checking readiness of %s…", "正在检查服务 %s 是否就绪…", s.Alias)
 	if err = waitListening(ctx, l.Builder, id, obs); err != nil {
 		return err
 	}
@@ -758,9 +788,12 @@ func (r *runtimeState) start(ctx context.Context, doc *composeFile, service stri
 	rec := r.expect("container", name, input, service)
 	if actual.ID != "" && rec.verify(r.Owner, actual.ID, actual.Labels) == nil {
 		if actual.State != "running" {
+			r.progress.report("Starting container %s…", "正在启动容器 %s…", name)
 			if _, err := docker(ctx, "start", actual.ID); err != nil {
 				return false, err
 			}
+		} else {
+			r.progress.report("Reusing running container %s.", "复用运行中的容器 %s。", name)
 		}
 		return true, r.captured(ctx, rec)
 	}
@@ -772,6 +805,7 @@ func (r *runtimeState) start(ctx context.Context, doc *composeFile, service stri
 		return false, err
 	}
 	if actual.ID != "" {
+		r.progress.report("Replacing container %s…", "正在替换容器 %s…", name)
 		if _, err = docker(ctx, "stop", "--time", "20", actual.ID); err != nil {
 			return false, err
 		}
@@ -781,6 +815,8 @@ func (r *runtimeState) start(ctx context.Context, doc *composeFile, service stri
 		if _, err = docker(ctx, "container", "rm", actual.ID); err != nil {
 			return false, err
 		}
+	} else {
+		r.progress.report("Starting container %s…", "正在启动容器 %s…", name)
 	}
 	body["labels"] = resourceLabels(r.Owner, rec)
 	if err = r.writeCompose(doc); err != nil {
@@ -803,14 +839,18 @@ func (r *runtimeState) start(ctx context.Context, doc *composeFile, service stri
 	return false, r.captured(ctx, rec)
 }
 
-func Down(ctx context.Context, root string) error {
+func Down(ctx context.Context, root string, lang locale.Language, out io.Writer) error {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
+	progress := lifecycleProgress{lang: lang, out: out}
+	progress.report("Preparing to stop stack…", "正在准备停止 stack…")
 	return withRuntime(ctx, root, func(r *runtimeState) error {
+		r.progress = progress
 		if err := r.stopUnused(ctx, map[string]bool{}); err != nil {
 			return err
 		}
 		if len(r.Applied) == 0 && r.Stage == "" {
+			progress.report("No resources to stop for stack %s.", "Stack %s 没有需要停止的资源。", r.Project)
 			return nil
 		}
 		r.Applied = nil
@@ -819,7 +859,11 @@ func Down(ctx context.Context, root string) error {
 		r.RemoteConfigInitialized = false
 		r.Services = nil
 		clear(r.PendingDev)
-		return r.save("stopped")
+		if err := r.save("stopped"); err != nil {
+			return err
+		}
+		progress.report("Stack %s stopped.", "Stack %s 已停止。", r.Project)
+		return nil
 	})
 }
 

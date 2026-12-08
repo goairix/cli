@@ -1,4 +1,5 @@
 """Exercise the installed command through a pseudo-terminal, including its exit status."""
+import fcntl
 import os
 import pty
 import select
@@ -73,3 +74,19 @@ run(["stack", "init", "demo"], [
 run(["stack", "service", "new", "demo"], [(b"Go module", b"\x03")], 130)
 run(["new", "demo"], [(b"Go module: ", signal.SIGINT)], 130)
 assert not list(Path.cwd().iterdir()), "a cancelled command wrote to the project directory"
+
+# Both commands must report progress even while another invocation holds the stack lock.
+commands = [
+    (["stack", "up"], b"Preparing stack deployment"),
+    (["stack", "down", "--lang=zh"], "正在准备停止 stack".encode()),
+]
+lock = os.open(".", os.O_RDONLY)
+try:
+    fcntl.flock(lock, fcntl.LOCK_EX)
+    for args, banner in commands:
+        run(args, [(banner, signal.SIGINT)], 130)
+finally:
+    os.close(lock)
+
+for args, _ in commands:
+    assert run(args, [], 1, redirect=True) == b"", args

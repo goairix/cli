@@ -31,6 +31,13 @@ const stackHelpZH = `用法：goairix stack <命令>
 
 const stackUsage = "goairix stack init <name> | service add|new | plan | up [--bootstrap] | dev <alias> | status | config render|publish | down"
 
+func terminalOutput(out io.Writer) io.Writer {
+	if f, ok := out.(*os.File); ok && term.IsTerminal(int(f.Fd())) {
+		return f
+	}
+	return nil
+}
+
 func stackCommand(ctx context.Context, lang locale.Language, root string, args []string, in io.Reader, out io.Writer, tty bool) error {
 	help := lang.Text(stackUsage, stackHelpZH)
 	if len(args) == 0 {
@@ -149,17 +156,17 @@ func stackCommand(ctx context.Context, lang locale.Language, root string, args [
 		if len(args) > 2 || len(args) == 2 && args[1] != "--bootstrap" {
 			return errors.New(commandUsage(lang, "stack up"))
 		}
-		return stack.Up(ctx, root, len(args) == 2)
+		return stack.Up(ctx, root, len(args) == 2, lang, terminalOutput(out))
 	case "down":
 		if len(args) != 1 {
 			return errors.New(commandUsage(lang, "stack down"))
 		}
-		return stack.Down(ctx, root)
+		return stack.Down(ctx, root, lang, terminalOutput(out))
 	case "status":
 		if len(args) != 1 {
 			return errors.New(commandUsage(lang, "stack status"))
 		}
-		if display, ok := out.(*os.File); ok && term.IsTerminal(int(display.Fd())) {
+		if terminalOutput(out) != nil {
 			if _, err := fmt.Fprintln(out, lang.Text("Checking Docker and stack status…", "正在查询 Docker 和 stack 状态…")); err != nil {
 				return err
 			}

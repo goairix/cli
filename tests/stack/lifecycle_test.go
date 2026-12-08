@@ -1,14 +1,17 @@
 package stack_test
 
 import (
-	"github.com/goairix/cli/internal/scaffold"
-	"github.com/goairix/cli/internal/stack"
-	"gopkg.in/yaml.v3"
 	"net"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"gopkg.in/yaml.v3"
+
+	"github.com/goairix/cli/internal/locale"
+	"github.com/goairix/cli/internal/scaffold"
+	"github.com/goairix/cli/internal/stack"
 )
 
 func TestStackLifecycleRecovery(t *testing.T) {
@@ -74,12 +77,16 @@ func main(){http.ListenAndServe(":"+os.Getenv("SERVER_HTTP_PORT"),http.NotFoundH
 		s.HTTP = &stack.HTTPBinding{Publish: addr}
 		m.Services["order"] = s
 	})
-	_, err = localRun(f.root, nil, f.cli, "stack", "up")
+	var progress strings.Builder
+	err = stack.Up(t.Context(), f.root, false, locale.English, &progress)
 	if err := listener.Close(); err != nil {
 		t.Fatal(err)
 	}
 	if err == nil {
 		t.Fatal("claimed occupied port")
+	}
+	if strings.Contains(progress.String(), "deployment complete") {
+		t.Fatalf("failed deployment reported success: %s", progress.String())
 	}
 	if got := f.run("docker", "ps", "-aq", "--filter", "label=com.docker.compose.project="+f.project); got != "" {
 		t.Fatal(got)
@@ -113,7 +120,12 @@ func main(){http.ListenAndServe(":"+os.Getenv("SERVER_HTTP_PORT"),http.NotFoundH
 		t.Fatalf("foreign down %v %s", err, out)
 	}
 	f.edit(func(m *stack.Manifest) { delete(m.Services, "order") })
-	f.run(f.cli, "stack", "up")
+	progress.Reset()
+	if err := stack.Up(t.Context(), f.root, false, locale.English, &progress); err != nil {
+		t.Fatal(err)
+	}
+	assertProgressOrder(t, progress.String(), "Building images for user", "Reusing running container "+f.project+"-user",
+		"Checking readiness of user", "Stopping container "+f.project+"-order", "deployment complete.")
 	if got := f.run("docker", "inspect", "--format", "{{.Id}}", f.project+"-user"); got != id {
 		t.Fatal("untouched user recreated")
 	}
@@ -123,5 +135,24 @@ func main(){http.ListenAndServe(":"+os.Getenv("SERVER_HTTP_PORT"),http.NotFoundH
 	if err = os.Rename(filepath.Join(f.base, "user"), filepath.Join(f.base, "moved-user")); err != nil {
 		t.Fatal(err)
 	}
-	f.run(f.cli, "stack", "down")
+	progress.Reset()
+	if err := stack.Down(t.Context(), f.root, locale.Chinese, &progress); err != nil {
+		t.Fatal(err)
+	}
+	assertProgressOrder(t, progress.String(), "正在停止容器 "+f.project+"-user", "正在移除网络 "+f.project+"-net", "已停止。")
+	if out := f.run(f.cli, "stack", "down"); out != "" {
+		t.Fatalf("redirected down emitted progress: %q", out)
+	}
+}
+
+func assertProgressOrder(t *testing.T, output string, steps ...string) {
+	t.Helper()
+	rest := output
+	for _, step := range steps {
+		var found bool
+		_, rest, found = strings.Cut(rest, step)
+		if !found {
+			t.Fatalf("missing or out-of-order step %q in:\n%s", step, output)
+		}
+	}
 }

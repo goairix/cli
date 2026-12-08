@@ -279,6 +279,7 @@ func (c *clusterRecord) verifyMembers(ctx context.Context, containers map[string
 func (r *runtimeState) verifyClusters(ctx context.Context, m Manifest, clusters map[string]*clusterRecord) (map[string]Backend, error) {
 	out := map[string]Backend{}
 	for _, alias := range keys(clusters) {
+		r.progress.report("Waiting for etcd cluster %s to be ready…", "正在等待 etcd 集群 %s 就绪…", alias)
 		c := clusters[alias]
 		// start captured each member's verified container ID before cluster admission.
 		containers := make(map[string]string, len(c.Volumes))
