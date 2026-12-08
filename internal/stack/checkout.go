@@ -1,6 +1,7 @@
 package stack
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"errors"
@@ -189,7 +190,14 @@ func checkoutMissing(ctx context.Context, root string, m Manifest, services []Se
 			}
 		}()
 		if s.Alias == "gateway" && m.Gateway != nil && m.Gateway.Mode == "managed" && m.Gateway.Repo == "" {
-			err = scaffold.CloneCommit(ctx, candidate, s.Binding.Repo, "stack-gateway", gatewayCommit)
+			var lock imageLock
+			if _, err = readPlanLock(root, &lock); err != nil {
+				return err
+			}
+			ref := cmp.Or(lock.Gateway, gatewayCommit)
+			if err := scaffold.CloneCommit(ctx, candidate, s.Binding.Repo, "stack-gateway", ref); err != nil {
+				return locale.Errorf("clone gateway at %s: %w", "克隆网关提交 %s：%w", ref, err)
+			}
 		} else {
 			err = scaffold.CloneBranch(ctx, candidate, s.Binding.Repo, s.Binding.Branch)
 		}

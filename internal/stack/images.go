@@ -155,10 +155,10 @@ func lockImages(ctx context.Context, root string, m Manifest) (imageLock, error)
 	if m.Gateway != nil && m.Gateway.Mode == "managed" {
 		g := m.Gateway
 		// The legacy lock identifies the default checkout; custom branches follow the service clone policy.
-		if g.Repo == "" {
-			l.Gateway = gatewayCommit
-		} else {
+		if g.Repo != "" {
 			l.Gateway = ""
+		} else if l.Gateway == "" {
+			l.Gateway = gatewayCommit
 		}
 		m = m.withService("gateway", g.source())
 	}

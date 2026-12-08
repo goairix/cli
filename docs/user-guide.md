@@ -213,7 +213,7 @@ gateway:
 
 ### 从项目仓库运行托管网关
 
-选择 `managed` 后，`stack init` 会询问网关源码目录和 Git 仓库。默认在 `goairix.stack.yaml` 同级的 `gateway/` 中检出官方 v0.3.0。团队维护独立网关时，填写项目仓库和开发分支，例如：
+选择 `managed` 后，`stack init` 会询问网关源码目录和 Git 仓库。默认在 `goairix.stack.yaml` 同级的 `gateway/` 中检出官方 v0.4.0。团队维护独立网关时，填写项目仓库和开发分支，例如：
 
 ```yaml
 gateway:

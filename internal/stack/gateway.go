@@ -11,8 +11,10 @@ import (
 	"github.com/goairix/cli/internal/locale"
 )
 
-// gatewayCommit is the peeled, immutable source of the published gateway v0.3.0.
-const gatewayCommit = "ef15d3bd4c6fa23b1ee951ee1c84e77fd680026d"
+// The default gateway is pinned so a fresh checkout is reproducible.
+const gatewayCommit = "fa8822978da58fbe8ad3786a2168e13294afbb98"
+
+const legacyGatewayCommit = "ef15d3bd4c6fa23b1ee951ee1c84e77fd680026d"
 
 const gatewayRepo = "https://github.com/goairix/gateway.git"
 
@@ -33,7 +35,7 @@ func (g *Gateway) source() Service {
 	}
 	if s.Repo == "" {
 		s.Repo = gatewayRepo
-		s.Branch = "v0.3.0"
+		s.Branch = "v0.4.0"
 	}
 	return s
 }

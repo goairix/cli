@@ -56,7 +56,7 @@ func readPlanLock(root string, l *imageLock) (bool, error) {
 	if l.Manager != "" && l.Manager != managerCommit {
 		return false, fmt.Errorf("%s: unsupported etcd-manager commit", name)
 	}
-	if l.Gateway != "" && l.Gateway != gatewayCommit {
+	if l.Gateway != "" && l.Gateway != gatewayCommit && l.Gateway != legacyGatewayCommit {
 		return false, fmt.Errorf("%s: unsupported gateway commit", name)
 	}
 	if !compatibleHelper(l.Helper) {
