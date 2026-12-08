@@ -136,8 +136,9 @@ func containerConfigPath(gateway bool) string {
 // Project only the startup settings and bind mount that identify the configuration.
 func containerSources(ctx context.Context, id string, gateway bool) map[string]string {
 	dest := containerConfigPath(gateway)
-	format := `{{range .Config.Env}}{{$name := index (split . "=") 0}}{{if eq $name "CONFIG_CENTER_TYPE" "CONFIG_CENTER_ETCD_KEY" "CONFIG_CENTER_ETCD_ENDPOINTS" "GATEWAY_SERVER_ROUTE_PREFIX" "GATEWAY_DISCOVERY_TYPE"}}{{println (json .)}}{{end}}{{end}}` +
-		fmt.Sprintf(`{{range .Mounts}}{{if and (eq .Type "bind") (eq .Destination %q)}}{{println (json (print "mount=" .Source))}}{{end}}{{end}}`, dest)
+	format := `{{range .Config.Env}}{{$name := index (split . "=") 0}}{{if eq $name "CONFIG_CENTER_TYPE" "CONFIG_CENTER_ETCD_KEY" "CONFIG_CENTER_ETCD_ENDPOINTS" "GOAIRIX_CONFIG_STATUS_FILE" "GATEWAY_SERVER_ROUTE_PREFIX" "GATEWAY_DISCOVERY_TYPE"}}{{println (json .)}}{{end}}{{end}}` +
+		`{{if eq .State.Status "running"}}{{println (json (print "started=" .State.StartedAt))}}{{end}}` +
+		fmt.Sprintf(`{{range .Mounts}}{{if and (eq .Type "bind") (eq .Destination %q)}}{{println (json (print "mount=" .Source))}}{{end}}{{if and .RW (eq .Type "bind") (eq .Destination %q)}}{{println (json (print "status-mount=" .Source))}}{{end}}{{end}}`, dest, configStatusDir)
 	raw, err := docker(ctx, "container", "inspect", "--format", format, id)
 	values := map[string]string{}
 	if err == nil {
@@ -154,10 +155,6 @@ func containerSources(ctx context.Context, id string, gateway bool) map[string]s
 	return values
 }
 
-func reportContainerSources(ctx context.Context, id string, gateway bool, lang locale.Language) string {
-	return formatContainerSources(containerSources(ctx, id, gateway), gateway, lang)
-}
-
 func formatContainerSources(values map[string]string, gateway bool, lang locale.Language) string {
 	unavailable := lang.Text("unavailable", "无法确认")
 	source := unavailable
@@ -169,7 +166,7 @@ func formatContainerSources(values map[string]string, gateway bool, lang locale.
 		}
 	case mode == "etcd":
 		if key := values["CONFIG_CENTER_ETCD_KEY"]; key != "" {
-			source = fmt.Sprintf(lang.Text("etcd key %q (adoption unverified)", "etcd 键 %q（生效情况尚未验证）"), key)
+			source = fmt.Sprintf(lang.Text("etcd key %q", "etcd 键 %q"), key)
 		}
 	}
 	report := fmt.Sprintf(lang.Text("  startup configuration source: %s\n", "  启动配置来源：%s\n"), source)
@@ -336,7 +333,7 @@ func Status(ctx context.Context, root string, lang locale.Language, out io.Write
 				return values
 			}
 			report.probe(func(ctx context.Context) (string, error) {
-				return formatContainerSources(gatewaySource(ctx), true, lang), nil
+				return r.configStatus(ctx, a.ID, "gateway", gatewaySource(ctx), true, lang), nil
 			})
 		}
 	}
@@ -390,7 +387,9 @@ func Status(ctx context.Context, root string, lang locale.Language, out io.Write
 
 func (report *statusReport) serviceChecks(r *runtimeState, s serviceObservation, a actualResource, builder string, lang locale.Language) {
 	if a.State == "running" {
-		report.probe(func(ctx context.Context) (string, error) { return reportContainerSources(ctx, a.ID, false, lang), nil })
+		report.probe(func(ctx context.Context) (string, error) {
+			return r.configStatus(ctx, a.ID, s.Alias, containerSources(ctx, a.ID, false), false, lang), nil
+		})
 	}
 	for _, p := range []struct {
 		name, host string

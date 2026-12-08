@@ -67,8 +67,8 @@ esac
 		lang locale.Language
 		want []string
 	}{
-		{locale.English, []string{"etcd key", "/live/edge", "adoption unverified", "upstream discovery: static", "mounted file", "/host/shop.yaml", "/run/goairix/config.yaml", "configuration source: unavailable"}},
-		{locale.Chinese, []string{"etcd 键", "/live/edge", "生效情况尚未验证", "上游发现：static", "挂载文件", "/host/shop.yaml", "/run/goairix/config.yaml", "配置来源：无法确认"}},
+		{locale.English, []string{"etcd key", "/live/edge", "upstream discovery: static", "mounted file", "/host/shop.yaml", "/run/goairix/config.yaml", "configuration source: unavailable"}},
+		{locale.Chinese, []string{"etcd 键", "/live/edge", "上游发现：static", "挂载文件", "/host/shop.yaml", "/run/goairix/config.yaml", "配置来源：无法确认"}},
 	} {
 		var buf strings.Builder
 		err := Status(t.Context(), root, tc.lang, &buf)
@@ -81,7 +81,7 @@ esac
 				t.Errorf("missing %q in %s", want, got)
 			}
 		}
-		for _, leak := range []string{"sensitive diagnostic", "/stale/shop", "/host/bootstrap.yaml"} {
+		for _, leak := range []string{"adoption unverified", "生效情况尚未验证", "sensitive diagnostic", "/stale/shop", "/host/bootstrap.yaml"} {
 			if strings.Contains(got, leak) {
 				t.Errorf("misleading or sensitive evidence: %s", got)
 			}
@@ -101,7 +101,7 @@ printf '"mount=/host/possibly-bootstrap.yaml"\n"GATEWAY_DISCOVERY_TYPE=etcd"\n'
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", bin)
-	got := reportContainerSources(t.Context(), "owned-id", true, locale.English)
+	got := formatContainerSources(containerSources(t.Context(), "owned-id", true), true, locale.English)
 	if !strings.Contains(got, "configuration source: unavailable") || !strings.Contains(got, "upstream discovery: registry (etcd)") {
 		t.Fatal(got)
 	}

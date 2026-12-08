@@ -101,17 +101,10 @@ func (r *runtimeState) managedGatewayPrefix(ctx context.Context, source map[stri
 		prefix, err := wire.GatewayRoutePrefix(data)
 		return prefix, err == nil
 	case "etcd":
-		m := r.AppliedManifest
-		config := m.Gateway.ConfigFrom
-		if config.Type != "etcd" || config.Key == "" || config.Key != source["CONFIG_CENTER_ETCD_KEY"] ||
-			source["CONFIG_CENTER_ETCD_ENDPOINTS"] != strings.Join(backendURLs(m, config.Backend), ",") {
+		reader, ok := r.configReader(r.AppliedManifest, "gateway", true, source)
+		if !ok {
 			return "", false
 		}
-		backend, err := r.Observer.backend(m, config.Backend)
-		if err != nil {
-			return "", false
-		}
-		reader := EndpointBinding{Root: r.root, BackendName: config.Backend, Purpose: gatewayConfigRead, Key: config.Key, Auth: config.Auth, Backend: backend, Runtime: r.Observer}
 		reply, err := reader.execute(ctx, wire.Request{Operation: "route-prefix"})
 		if err != nil || reply.Revision == 0 || reply.RoutePrefix == nil {
 			return "", false
