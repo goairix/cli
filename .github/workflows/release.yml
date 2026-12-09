@@ -42,7 +42,11 @@ jobs:
       - name: Publish or complete the release
         run: |
           if ! gh release view "$TAG" --json assets --jq '.assets[].name' > "$RUNNER_TEMP/assets.txt"; then
-            gh release create "$TAG" --verify-tag --generate-notes dist/*
+            flags=()
+            if [[ "${TAG%%+*}" == *-* ]]; then
+              flags+=(--prerelease --latest=false)
+            fi
+            gh release create "$TAG" --verify-tag --generate-notes "${flags[@]}" dist/*
             exit 0
           fi
 

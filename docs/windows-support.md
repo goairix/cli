@@ -2,7 +2,7 @@
 
 首发平台为 Windows x64。开发者在 PowerShell 中运行 `goairix.exe`，使用 Git for Windows 和 Go 1.26.11 或更高版本创建与维护服务。Windows 11 x64 上的 Stack 使用 Docker Desktop 的 Linux 容器模式。Windows ARM64 待独立验证后再纳入发布范围。
 
-已在 Windows Server 2025 x64 上使用 Go 1.26.11 和 Git for Windows 2.56.1 验证带中文和空格的项目路径、Git 提交钩子、克隆后的模块与 gRPC 组件添加、服务编译和 HTTP 请求。Stack 初始化、使用本机 SDK 创建并登记服务，以及中断恢复均已通过原生测试。[Windows CI](../.github/workflows/windows.yml) 在原生运行器上检查目录操作、恢复、SDK 及 PowerShell 创建服务流程。发布工作流使用该任务实际测试的可执行文件。GitHub 托管运行器的 CI 结果仍待确认。
+已在 Windows Server 2025 x64 上使用 Go 1.26.11 和 Git for Windows 2.56.1 验证带中文和空格的项目路径、Git 提交钩子、克隆后的模块与 gRPC 组件添加、服务编译和 HTTP 请求。Stack 初始化、使用本机 SDK 创建并登记服务，以及中断恢复均已通过原生测试。[Windows CI](../.github/workflows/windows.yml) 在原生运行器上检查目录操作、恢复、SDK 及 PowerShell 创建服务流程。发布工作流使用该任务实际测试的可执行文件。Windows x64 的目录、SDK 和 PowerShell 服务创建测试已在 [GitHub 托管运行器](https://github.com/goairix/cli/actions/runs/48205715154) 上通过。
 
 ## 一期 · 在 PowerShell 中创建和扩展服务
 
