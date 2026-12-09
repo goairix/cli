@@ -38,7 +38,7 @@ goairix help
 
 在本地 NTFS 工作目录使用 Go 1.26.11 或更高版本及 Git for Windows。确保 PowerShell 能找到 `git.exe` 和 `go.exe`。CLI 会调用 Git 自带的 shell 运行模板生成器。
 
-从 Beta 发布页将 `goairix-windows-amd64.exe` 和 `SHA256SUMS` 下载到同一目录，在该目录打开 PowerShell，校验文件并查看版本。[v0.8.0-beta.2 下载页](https://github.com/goairix/cli/releases/tag/v0.8.0-beta.2)
+在 GitHub Releases 选择要安装的版本，将该版本的 `goairix-windows-amd64.exe` 和 `SHA256SUMS` 下载到同一目录，在该目录打开 PowerShell，校验文件并查看版本。[GitHub Releases](https://github.com/goairix/cli/releases)
 
 ```powershell
 $file = 'goairix-windows-amd64.exe'
@@ -49,7 +49,7 @@ if ((Get-Content -LiteralPath .\SHA256SUMS) -notcontains "$hash  $file") {
 .\goairix-windows-amd64.exe version
 ```
 
-确认 CLI 和模板版本均为 `v0.8.0-beta.2`。将校验过的文件改名为 `goairix.exe` 并放入 `PATH` 中的目录，然后到准备存放服务源码的目录运行：
+确认 CLI 和模板版本都与所选发布标签一致（例如 `v0.8.0`）。将校验过的文件改名为 `goairix.exe` 并放入 `PATH` 中的目录，然后到准备存放服务源码的目录运行：
 
 ```powershell
 goairix new greeter --go-module example.com/team/greeter --components http
@@ -60,7 +60,7 @@ go run .
 
 在另一个 PowerShell 窗口执行 `Invoke-RestMethod 'http://127.0.0.1:8080/v1/hello?name=Windows'`。维护已有项目时，可从项目目录运行 `goairix add health` 和 `goairix module add orders`。
 
-`goairix new` 会为新项目安装 Git 钩子。重新克隆使用 Beta 2 模板的项目后，在项目根目录运行 `.\scripts\install-hooks.cmd` 即可重新安装，PowerShell 和 CMD 均可使用。
+`goairix new` 会为新项目安装 Git 钩子。重新克隆带有该安装脚本的项目后，在项目根目录运行 `.\scripts\install-hooks.cmd` 即可重新安装，PowerShell 和 CMD 均可使用。
 
 旧项目若在检出后提示 shell 脚本含有 `\r`，在项目的 `.gitattributes` 中为 `*.sh` 和 `scripts/hooks/*` 设置 `text eol=lf`，将对应脚本保存为 LF 后再运行。
 
