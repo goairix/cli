@@ -13,6 +13,10 @@ hash() { if command -v sha256sum >/dev/null; then sha256sum; else shasum -a 256;
 key=$(cat "$here/versions.lock" "$here/source/go.mod" "$here/source/go.sum" | hash)
 base=${GOAIRIX_TOOL_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/goairix/tools}
 platform=$(go env GOHOSTOS)-$(go env GOHOSTARCH)
+binary=$tool
+case "$platform" in
+ windows-*) base=$(cygpath -au "$base"); binary=$tool.exe ;;
+esac
 base=$base/$(go env GOVERSION)/$platform/$key
 umask 077
 mkdir -p "$base"
@@ -28,11 +32,13 @@ if [ ! -d "$dest" ]; then
   fi
   actual=$(printf '%s\n' "$metadata" | sed -n 's/^[[:space:]]*"Sum": "\([^"]*\)".*/\1/p')
   [ "$sum" = "$actual" ] || { echo "$module@$version source checksum mismatch" >&2; exit 1; }
-  src=$(go env GOMODCACHE)/$module@$version
+  src=$(go env GOMODCACHE)
+  case "$platform" in windows-*) src=$(cygpath -au "$src") ;; esac
+  src=$src/$module@$version
  fi
- (cd "$src" && go build -p 4 -mod=readonly -trimpath -buildvcs=false -o "$temp/$tool" "$cmd")
- hash <"$temp/$tool" >"$temp/checksum"
+ (cd "$src" && go build -p 4 -mod=readonly -trimpath -buildvcs=false -o "$temp/$binary" "$cmd")
+ hash <"$temp/$binary" >"$temp/checksum"
  go run "$here/publish.go" "$temp" "$dest"
 fi
-[ "$(hash <"$dest/$tool")" = "$(cat "$dest/checksum")" ] || { echo "corrupt tool cache: $dest" >&2; exit 1; }
-printf '%s\n' "$dest/$tool"
+[ "$(hash <"$dest/$binary")" = "$(cat "$dest/checksum")" ] || { echo "corrupt tool cache: $dest" >&2; exit 1; }
+printf '%s\n' "$dest/$binary"

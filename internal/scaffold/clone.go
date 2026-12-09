@@ -16,15 +16,11 @@ func CloneCommit(ctx context.Context, dir *os.Root, repo, branch, commit string)
 }
 
 func cloneSource(ctx context.Context, dir *os.Root, repo, branch, commit string) error {
-	f, err := dir.Open(".")
+	f, cwd, err := openWorkingDir(dir)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = f.Close() }()
-	cwd, err := anchoredPath(f)
-	if err != nil {
-		return err
-	}
 	if commit != "" {
 		if err := runChild(ctx, cwd, "git", "-c", "protocol.ext.allow=never", "clone", "--no-local", "--no-recurse-submodules", "--no-checkout", "--", repo, "."); err != nil {
 			return err

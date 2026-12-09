@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strings"
 
 	"github.com/goairix/cli/internal/locale"
 )
@@ -64,7 +65,11 @@ func stackGo(ctx context.Context, root string, choose LocalGoChoice) (string, er
 		return "", locale.Errorf("%s must be a directory", "%s 必须是目录", filepath.Join(root, ".go"))
 	}
 	name := minimumGo + "." + platform
-	sdk, err := release.install(ctx, filepath.Join(root, ".go"), name, "https://dl.google.com/go/"+name+".tar.gz")
+	ext := ".tar.gz"
+	if runtime.GOOS == "windows" {
+		ext = ".zip"
+	}
+	sdk, err := release.install(ctx, filepath.Join(root, ".go"), name, "https://dl.google.com/go/"+name+ext)
 	if err != nil {
 		return "", locale.Errorf("prepare stack SDK %s: %w", "准备 stack 工具链 %s 失败：%w", name, err)
 	}
@@ -74,27 +79,31 @@ func stackGo(ctx context.Context, root string, choose LocalGoChoice) (string, er
 // Check local installations with switching disabled so discovery itself never downloads Go.
 func localGo(ctx context.Context, stack string) []LocalSDK {
 	var installed []LocalSDK
+	exe := ""
+	if runtime.GOOS == "windows" {
+		exe = ".exe"
+	}
 	var bins []string
 	addMatches := func(pattern string, launcher bool) {
 		matches, _ := filepath.Glob(pattern)
 		for _, m := range matches {
-			if launcher && !version.IsValid(filepath.Base(m)) {
+			if launcher && !version.IsValid(strings.TrimSuffix(filepath.Base(m), exe)) {
 				continue
 			}
 			if !launcher {
-				m = filepath.Join(m, "bin", "go")
+				m = filepath.Join(m, "bin", "go"+exe)
 			}
 			bins = append(bins, m)
 		}
 	}
 	for _, dir := range filepath.SplitList(os.Getenv("PATH")) {
 		if filepath.IsAbs(dir) {
-			bins = append(bins, filepath.Join(dir, "go"))
-			addMatches(filepath.Join(dir, "go1.*"), true)
+			bins = append(bins, filepath.Join(dir, "go"+exe))
+			addMatches(filepath.Join(dir, "go1.*"+exe), true)
 		}
 	}
 	if root := os.Getenv("GOROOT"); filepath.IsAbs(root) {
-		bins = append(bins, filepath.Join(root, "bin", "go"))
+		bins = append(bins, filepath.Join(root, "bin", "go"+exe))
 	}
 	home, _ := os.UserHomeDir()
 	if home != "" {
@@ -116,7 +125,7 @@ func localGo(ctx context.Context, stack string) []LocalSDK {
 		}
 		seen[bin] = true
 		cmd := exec.CommandContext(ctx, bin, "env", "-json", "GOVERSION", "GOROOT", "GOMODCACHE", "GOPATH")
-		cmd.Dir = string(filepath.Separator)
+		cmd.Dir = filepath.VolumeName(bin) + string(filepath.Separator)
 		cmd.Env = append(os.Environ(), "GOWORK=off", "GOTOOLCHAIN=local", "GOROOT=")
 		out, err := cmd.Output()
 		var env struct{ GOVERSION, GOROOT, GOMODCACHE, GOPATH string }

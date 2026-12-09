@@ -1,4 +1,4 @@
-//go:build !darwin && !linux
+//go:build !darwin && !linux && !windows
 
 package stack
 
@@ -8,5 +8,5 @@ import (
 )
 
 func directoryID(*os.Root) (string, error) {
-	return "", errors.New("recoverable service creation requires Linux or macOS")
+	return "", errors.New("recoverable service creation requires Linux, macOS, or Windows")
 }

@@ -267,6 +267,12 @@ func applyChanges(ctx context.Context, root string, c ChangeSet, validate func(c
 					return err
 				}
 				f := c.tools[k]
+				if k == "scripts/tools/resolve.sh" {
+					f.Data, err = compatibleResolver(f.Data)
+					if err != nil {
+						return err
+					}
+				}
 				if err := copyDir.WriteFile(k, f.Data, f.Mode); err != nil {
 					return err
 				}
@@ -397,15 +403,6 @@ func persist(r *os.Root, name string, b []byte, mode fs.FileMode) error {
 	return errors.Join(err, f.Close())
 }
 
-func syncDir(r *os.Root, name string) error {
-	f, err := r.Open(name)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = f.Close() }()
-	return f.Sync()
-}
-
 func commitAdd(ctx context.Context, r *os.Root, writes map[string]replacement, inputs map[string]fingerprint) error {
 	if len(writes) == 0 {
 		return nil
@@ -452,10 +449,10 @@ func commitAdd(ctx context.Context, r *os.Root, writes map[string]replacement, i
 		err = j.Rename("pending", "manifest")
 	}
 	if err == nil {
-		err = syncDir(j, ".")
+		err = SyncDirectory(j, ".")
 	}
 	if err == nil {
-		err = syncDir(r, ".")
+		err = SyncDirectory(r, ".")
 	}
 	if err != nil {
 		return errors.Join(err, recoverJournal(r))
@@ -490,7 +487,7 @@ func commitAdd(ctx context.Context, r *os.Root, writes map[string]replacement, i
 		if err = j.Rename("cursor.tmp", "cursor"); err != nil {
 			break
 		}
-		if err = syncDir(j, "."); err != nil {
+		if err = SyncDirectory(j, "."); err != nil {
 			break
 		}
 		// A source-only module uses the existing record as a read-only checkpoint.
@@ -501,7 +498,7 @@ func commitAdd(ctx context.Context, r *os.Root, writes map[string]replacement, i
 			break
 		}
 		if x.After.Present {
-			expected[x.Path] = fingerprint{sha256.Sum256(x.After.Data), x.After.Mode}
+			expected[x.Path] = fingerprint{sha256.Sum256(x.After.Data), diskMode(x.After.Mode)}
 		} else {
 			delete(expected, x.Path)
 		}
@@ -524,7 +521,7 @@ func replaceState(r *os.Root, k string, expected, next fileState) error {
 		if err := r.Remove(k); err != nil {
 			return err
 		}
-		return syncDir(r, path.Dir(k))
+		return SyncDirectory(r, path.Dir(k))
 	}
 	if err := r.MkdirAll(path.Dir(k), 0755); err != nil {
 		return err
@@ -543,7 +540,7 @@ func replaceState(r *os.Root, k string, expected, next fileState) error {
 	} else if err := r.Rename(tmp, k); err != nil {
 		return err
 	}
-	return syncDir(r, path.Dir(k))
+	return SyncDirectory(r, path.Dir(k))
 }
 
 func clearJournal(r, j *os.Root) error {
@@ -556,7 +553,7 @@ func clearJournal(r, j *os.Root) error {
 	if err := r.Remove(journalPath); err != nil {
 		return err
 	}
-	return syncDir(r, ".")
+	return SyncDirectory(r, ".")
 }
 
 func recoverJournal(r *os.Root) error {
@@ -611,14 +608,14 @@ func recoverJournal(r *os.Root) error {
 		return fmt.Errorf("%s: project record differs from the interrupted add", recordPath)
 	}
 	for _, f := range txn.Files {
-		if !fs.ValidPath(f.Path) || f.Path == "." || privateInput(f.Path) {
+		if !projectFilePath(f.Path) || privateInput(f.Path) {
 			return fmt.Errorf("invalid journal target %s", f.Path)
 		}
 	}
 	hasUploadsIgnore := slices.ContainsFunc(txn.Files, func(f replacement) bool { return f.Path == uploadsIgnore })
 	for _, d := range txn.Dirs {
 		uploadsDir := hasUploadsIgnore && d == "uploads"
-		if !fs.ValidPath(d) || d == "." || privateInput(d) && !uploadsDir {
+		if !projectFilePath(d) || privateInput(d) && !uploadsDir {
 			return fmt.Errorf("invalid journal directory %s", d)
 		}
 	}

@@ -79,7 +79,7 @@ func (t *creation) describe(en, zh string) error {
 func stateDirectory(r *os.Root, create bool) (*os.Root, error) {
 	info, err := r.Lstat(".goairix")
 	if errors.Is(err, os.ErrNotExist) && create {
-		if err = r.Mkdir(".goairix", 0700); err != nil {
+		if err = mkdirPrivateAt(r, ".goairix"); err != nil {
 			return nil, err
 		}
 		if err = syncDirectory(r, "."); err != nil {
@@ -454,7 +454,7 @@ func (t *creation) prepareAndPublish(preview bool) error {
 		return err
 	}
 	if stage != nil {
-		defer func() { _ = stage.Close() }()
+		defer func(held *os.Root) { _ = held.Close() }(stage)
 		if t.op.Stage == "building" {
 			if preview {
 				return t.describe("Regenerate the interrupted candidate for", "重新生成中断的候选服务")
@@ -507,8 +507,8 @@ func (t *creation) prepareAndPublish(preview bool) error {
 	if err != nil {
 		return err
 	}
-	defer func() { _ = git.Close() }()
-	if _, err := t.checkMarker(git); err != nil {
+	_, err = t.checkMarker(git)
+	if err := errors.Join(err, git.Close()); err != nil {
 		return err
 	}
 	// Validate the generated configuration and actual registration names before publication.

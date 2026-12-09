@@ -4,12 +4,14 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 
@@ -60,16 +62,8 @@ func Create(ctx context.Context, parent string, project Project) error {
 		if err := generate(ctx, dir, pack, project, ""); err != nil {
 			return err
 		}
-		info, err := r.Stat(".")
-		if err != nil {
+		if err := CheckDirectoryPath(r, parent); err != nil {
 			return err
-		}
-		now, err := os.Stat(parent)
-		if err != nil {
-			return err
-		}
-		if !os.SameFile(info, now) {
-			return fmt.Errorf("project parent changed: %s", parent)
 		}
 		return PublishCandidate(r, dir, name, project.Name)
 	}
@@ -111,15 +105,11 @@ func generate(ctx context.Context, dir *os.Root, pack *Pack, project Project, sd
 			return err
 		}
 	}
-	f, err := dir.Open(".")
+	f, cwd, err := openWorkingDir(dir)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = f.Close() }()
-	cwd, err := anchoredPath(f)
-	if err != nil {
-		return err
-	}
 	if err := InstallSkill(dir); err != nil {
 		return err
 	}
@@ -137,10 +127,35 @@ func generate(ctx context.Context, dir *os.Root, pack *Pack, project Project, sd
 	if err := sdk.run(ctx, cwd, "git", "init", "-b", "main"); err != nil {
 		return err
 	}
-	if err := sdk.run(ctx, cwd, "./scripts/install-hooks.sh"); err != nil {
+	if err := sdk.script(ctx, cwd, "./scripts/install-hooks.sh"); err != nil {
 		return err
 	}
 	return f.Chmod(0755)
+}
+
+// CheckDirectoryPath verifies that the current path still refers to the held directory.
+func CheckDirectoryPath(dir *os.Root, path string) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = f.Close() }()
+	return checkDirectoryHandle(f, dir)
+}
+
+func checkDirectoryHandle(f *os.File, dir *os.Root) error {
+	expected, err := dir.Stat(".")
+	if err != nil {
+		return err
+	}
+	current, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	if !os.SameFile(expected, current) {
+		return fmt.Errorf("directory identity changed: %s", f.Name())
+	}
+	return nil
 }
 
 func verifyEntry(parent, dir *os.Root, name string) error {
@@ -178,7 +193,7 @@ func RemoveCandidate(parent, dir *os.Root, name string) error {
 	if err := verifyEntry(parent, dir, name); err != nil {
 		return err
 	}
-	return parent.Remove(name)
+	return finishCandidate(parent, dir, name, "")
 }
 
 // PublishCandidate cannot replace an existing entry, including an empty directory.
@@ -189,15 +204,7 @@ func PublishCandidate(parent, dir *os.Root, name, target string) error {
 	if err := verifyEntry(parent, dir, name); err != nil {
 		return err
 	}
-	f, err := parent.Open(".")
-	if err != nil {
-		return err
-	}
-	defer func() { _ = f.Close() }()
-	if err := publish(f, name, target); err != nil {
-		return err
-	}
-	return f.Sync()
+	return finishCandidate(parent, dir, name, target)
 }
 
 func writePackFile(dir, path string, file File) error {
@@ -214,7 +221,7 @@ func writePackFile(dir, path string, file File) error {
 // prepare runs the generator from the project's verified pack, in the candidate's working directory.
 func (p *Pack) prepare(ctx context.Context, dir string, sdk goSDK) error {
 	if p.Format < 3 {
-		return sdk.run(ctx, dir, "./scripts/tools/generate.sh")
+		return sdk.script(ctx, dir, "./scripts/tools/generate.sh")
 	}
 	toolDir, err := os.MkdirTemp("", "goairix-tools-")
 	if err != nil {
@@ -233,11 +240,29 @@ func (p *Pack) prepare(ctx context.Context, dir string, sdk goSDK) error {
 			// GNU find treats the braces in the legacy gofmt rule as a second file placeholder.
 			data = bytes.Replace(data, []byte("'interface{} -> any'"), []byte("'interface{ } -> any'"), 1)
 		}
+		if f.Target == "resolve.sh" {
+			data, err = compatibleResolver(data)
+			if err != nil {
+				return err
+			}
+		}
 		if err := writePackFile(toolDir, f.Target, File{data, f.Mode}); err != nil {
 			return err
 		}
 	}
-	return sdk.run(ctx, dir, filepath.Join(toolDir, "generate.sh"))
+	return sdk.script(ctx, dir, filepath.Join(toolDir, "generate.sh"))
+}
+
+// Released resolvers share the same lock format but build extensionless Windows executables.
+func compatibleResolver(data []byte) ([]byte, error) {
+	if runtime.GOOS == "windows" {
+		switch fmt.Sprintf("%x", sha256.Sum256(data)) {
+		case "48f690d78a8d3b901dc208002a78332a90dd6dc44fbe360cd91a837394c5685f",
+			"58c1efe6950ee32585a6c2adc3a68ed502894021416b0af6dad4c3e8b51f638e":
+			return templateFiles.ReadFile("templates/tooling/resolve.sh")
+		}
+	}
+	return data, nil
 }
 
 func runChild(ctx context.Context, dir, name string, args ...string) error {
@@ -247,10 +272,30 @@ func runChild(ctx context.Context, dir, name string, args ...string) error {
 // goSDK scopes the selected toolchain and its nested tools to generator subprocesses.
 type goSDK string
 
+func (sdk goSDK) script(ctx context.Context, dir, script string) error {
+	if runtime.GOOS != "windows" {
+		return sdk.run(ctx, dir, script)
+	}
+	// Git reports its own installation path even when git.exe is a package-manager shim.
+	out, err := exec.CommandContext(ctx, "git", "--exec-path").Output()
+	if err != nil {
+		return fmt.Errorf("locate Git for Windows: %w", err)
+	}
+	gitCore := strings.TrimSpace(string(out)) // <install>/mingw64/libexec/git-core
+	if !filepath.IsAbs(gitCore) {
+		return fmt.Errorf("expected an absolute Git for Windows exec path, got %q", gitCore)
+	}
+	shell := filepath.Join(gitCore, "..", "..", "..", "bin", "sh.exe")
+	return sdk.run(ctx, dir, shell, filepath.ToSlash(script))
+}
+
 func (sdk goSDK) run(ctx context.Context, dir, name string, args ...string) error {
 	if sdk != "" && name == "go" {
 		// os/exec resolves the executable before applying cmd.Env.
-		name = filepath.Join(string(sdk), "bin", "go")
+		if runtime.GOOS == "windows" {
+			name = "go.exe"
+		}
+		name = filepath.Join(string(sdk), "bin", name)
 	}
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.Dir = dir
@@ -258,8 +303,10 @@ func (sdk goSDK) run(ctx context.Context, dir, name string, args ...string) erro
 	// Inherited repository overrides must not redirect Git into another repository.
 	cmd.Env = cmd.Environ()
 	for _, key := range []string{"PWD", "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_COMMON_DIR", "GIT_ALTERNATE_OBJECT_DIRECTORIES"} {
-		prefix := key + "="
-		cmd.Env = slices.DeleteFunc(cmd.Env, func(env string) bool { return strings.HasPrefix(env, prefix) })
+		cmd.Env = slices.DeleteFunc(cmd.Env, func(env string) bool {
+			name, _, _ := strings.Cut(env, "=")
+			return name == key || runtime.GOOS == "windows" && strings.EqualFold(name, key)
+		})
 	}
 	cmd.Env = append(cmd.Env, "GOWORK=off")
 	if sdk == "" {

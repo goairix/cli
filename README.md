@@ -31,12 +31,14 @@
 
 ## 安装
 
-在 macOS 或 Linux 上准备 Git，并将 Go 命令安装目录（`GOBIN` 或 `GOPATH/bin`）加入 `PATH`。源码安装和服务模板所需的最低 Go 版本是 1.26.11。终端默认使用旧版本时，可以只为安装命令指定 `GOTOOLCHAIN=go1.26.11`。
+在 macOS、Linux 或 Windows x64 上准备 Git（Windows 使用 Git for Windows），并将 Go 命令安装目录（`GOBIN` 或 `GOPATH/bin`）加入 `PATH`。源码安装和服务模板所需的最低 Go 版本是 1.26.11。终端默认使用旧版本时，可以只为安装命令指定 `GOTOOLCHAIN=go1.26.11`。
 
 ```sh
 go install github.com/goairix/cli/cmd/goairix@latest
 goairix help
 ```
+
+Windows x64 可在 PowerShell 中运行上述安装命令，或从包含 Windows 构建的 Release 下载 `goairix-windows-amd64.exe`，对照 `SHA256SUMS` 校验后改名为 `goairix.exe` 并放入 `PATH`。PowerShell 的服务启动示例见[使用手册](docs/user-guide.md#在-windows-powershell-中运行)。
 
 在 stack 中创建服务时，可以选择本机 Go 1.26.11 或更高版本，也可以让 CLI 将工具链下载到当前 stack 的 `.go/`。[工具链选择与代理](docs/user-guide.md#选择-stack-的-go-工具链)
 

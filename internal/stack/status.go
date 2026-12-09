@@ -9,6 +9,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -149,10 +150,28 @@ func containerSources(ctx context.Context, id string, gateway bool) map[string]s
 				break
 			}
 			name, value, _ := strings.Cut(entry, "=")
+			if runtime.GOOS == "windows" && (name == "mount" || name == "status-mount") {
+				value = desktopMountSource(value)
+			}
 			values[name] = value
 		}
 	}
 	return values
+}
+
+// Docker Desktop may report a drive bind using the Linux VM's mount point.
+func desktopMountSource(source string) string {
+	for _, prefix := range []string{"/run/desktop/mnt/host/", "/host_mnt/"} {
+		rel, ok := strings.CutPrefix(source, prefix)
+		if !ok || len(rel) < 3 || rel[1] != '/' {
+			continue
+		}
+		drive := strings.ToUpper(rel[:1])
+		if drive >= "A" && drive <= "Z" {
+			return filepath.FromSlash(drive + ":" + rel[1:])
+		}
+	}
+	return filepath.FromSlash(source)
 }
 
 func formatContainerSources(values map[string]string, gateway bool, lang locale.Language) string {

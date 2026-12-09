@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -120,8 +121,13 @@ func TestStackServiceNewRecovery(t *testing.T) {
 			before := snapshotService(t, filepath.Dir(root))
 			action, err := PreviewNewService(t.Context(), root, "store", "example.com/store", path, []string{"http"}, nil)
 			want := map[string]string{"prepared": "Publish", "published": "Register", "registered": "Clean", "unmarked": "Clean"}
-			if err != nil || !strings.Contains(action.En, want[stage]) || !strings.Contains(action.En, path) {
-				t.Fatalf("recovery preview = %v, %v", action, err)
+			parent, resolveErr := filepath.EvalSymlinks(filepath.Dir(path))
+			if resolveErr != nil {
+				t.Fatal(resolveErr)
+			}
+			wantPath := filepath.Join(parent, filepath.Base(path))
+			if err != nil || !strings.Contains(action.En, want[stage]) || !strings.Contains(action.En, wantPath) {
+				t.Fatalf("recovery preview = %v, %v; want %q and %q", action, err, want[stage], wantPath)
 			}
 			if err := run(true); err != nil {
 				t.Fatal(err)
@@ -311,13 +317,22 @@ services: {other: {path: ../other, http: {route: {prefix: /api/store}}}}
 			t.Fatal(err)
 		}
 		target := filepath.Join(parent, "store")
-		var replaced map[string]string
+		buildFailure := errors.New("build failed")
+		writeTestFile(t, filepath.Join(parent, "notes"), "user file")
+		replaced := snapshotService(t, parent)
 		c := serviceCreator{generate: func(ctx context.Context, dir *os.Root, p scaffold.Project) error {
 			entries, err := os.ReadDir(parent)
-			if err != nil || len(entries) != 1 {
+			if err != nil || len(entries) != 2 || !strings.HasPrefix(entries[0].Name(), ".goairix-new-") {
 				t.Fatalf("candidate %v %v", entries, err)
 			}
-			if err := os.Rename(parent, parent+".moved"); err != nil {
+			err = os.Rename(parent, parent+".moved")
+			if runtime.GOOS == "windows" {
+				if err == nil {
+					t.Fatal("renamed pinned parent")
+				}
+				return buildFailure
+			}
+			if err != nil {
 				t.Fatal(err)
 			}
 			bait := filepath.Join(parent, entries[0].Name())
@@ -327,10 +342,10 @@ services: {other: {path: ../other, http: {route: {prefix: /api/store}}}}
 			if err := dir.WriteFile("generated", []byte("during build"), 0644); err != nil {
 				t.Fatal(err)
 			}
-			return errors.New("build failed")
+			return buildFailure
 		}}
-		if err := c.run(t.Context(), root, "store", "example.com/store", target, []string{"http"}, false); err == nil {
-			t.Fatal("expected failure")
+		if err := c.run(t.Context(), root, "store", "example.com/store", target, []string{"http"}, false); !errors.Is(err, buildFailure) {
+			t.Fatalf("expected build failure: %v", err)
 		}
 		if !maps.Equal(replaced, snapshotService(t, parent)) {
 			t.Fatal("build touched replacement parent")
@@ -360,7 +375,12 @@ func TestScaffoldCandidatePinned(t *testing.T) {
 	if err := os.Mkdir(old, 0700); err != nil {
 		t.Fatal(err)
 	}
-	candidate, err := os.OpenRoot(old)
+	parent, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = parent.Close() }()
+	candidate, err := parent.OpenRoot("candidate")
 	if err != nil {
 		t.Fatal(err)
 	}

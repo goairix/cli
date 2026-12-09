@@ -3,6 +3,9 @@ package logger
 import (
 	"io"
 	"os"
+	"path/filepath"
+	"runtime"
+	"sync"
 	"time"
 
 {{if .Has "observability"}}	"github.com/goairix/observability/otelzap"
@@ -60,11 +63,56 @@ func newZapLogger(cfg *config.Config{{if .Has "observability"}}, exportLogs bool
 {{end}}}
 
 func logFileWriter(name string) (io.WriteCloser, error) {
-	filename := config.LogPath + "/" + name
-	return rotateLogs.New(
-		filename+".%Y-%m-%d"+logFileExt,
-		rotateLogs.WithLinkName(filename+logFileExt),
-		rotateLogs.WithMaxAge(time.Hour*24*30),    // 保存30天
-		rotateLogs.WithRotationTime(time.Hour*24), // 切割频率 24小时
-	)
+	filename := filepath.FromSlash(config.LogPath + "/" + name)
+	options := []rotateLogs.Option{
+		rotateLogs.WithMaxAge(30 * 24 * time.Hour),
+		rotateLogs.WithRotationTime(24 * time.Hour),
+	}
+	if runtime.GOOS != "windows" {
+		options = append(options, rotateLogs.WithLinkName(filename+logFileExt))
+	}
+	files, err := rotateLogs.New(filename+".%Y-%m-%d"+logFileExt, options...)
+	if err != nil {
+		return nil, err
+	}
+	if runtime.GOOS == "windows" {
+		return &linkedLogWriter{RotateLogs: files, link: filename + logFileExt}, nil
+	}
+	return files, nil
+}
+
+// NTFS hard links keep the current log readable without symlink privileges.
+type linkedLogWriter struct {
+	*rotateLogs.RotateLogs
+	mu sync.Mutex
+	link string
+	current string
+}
+
+func (w *linkedLogWriter) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	n, err := w.RotateLogs.Write(p)
+	if err != nil {
+		return n, err
+	}
+	current := w.CurrentFileName()
+	if current == w.current {
+		return n, nil
+	}
+	// Publish the alias in one rename so readers can keep using its stable name.
+	dir, err := os.MkdirTemp(filepath.Dir(w.link), ".log-link-")
+	if err != nil {
+		return n, err
+	}
+	defer func() { _ = os.RemoveAll(dir) }()
+	next := filepath.Join(dir, "current")
+	if err := os.Link(current, next); err != nil {
+		return n, err
+	}
+	if err := os.Rename(next, w.link); err != nil {
+		return n, err
+	}
+	w.current = current
+	return n, nil
 }

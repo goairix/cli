@@ -117,3 +117,27 @@ func TestLocalLogFile(t *testing.T) {
 	require.Contains(t,string(data),`"msg":"ready"`)
 }
 {{end}}
+
+func TestCurrentLogAfterRestart(t *testing.T) {
+	t.Chdir(t.TempDir())
+	cfg := &config.Config{App: config.AppConfig{Name: "restart"}}
+	require.NoError(t, os.MkdirAll(config.LogPath, 0755))
+	previous := filepath.Join(config.LogPath, "restart.2000-01-01.log")
+	alias := filepath.Join(config.LogPath, "restart.log")
+	require.NoError(t, os.WriteFile(previous, []byte("previous day"), 0644))
+	require.NoError(t, os.Link(previous, alias))
+
+	for _, message := range []string{"first start", "second start"} {
+		closeLog, err := logger.InitLogger(cfg)
+		require.NoError(t, err)
+		logger.ZapLogger().Info(message)
+		require.NoError(t, closeLog())
+	}
+	active, err := os.ReadFile(alias)
+	require.NoError(t, err)
+	require.Contains(t, string(active), "first start")
+	require.Contains(t, string(active), "second start")
+	history, err := os.ReadFile(previous)
+	require.NoError(t, err)
+	require.Equal(t, "previous day", string(history))
+}

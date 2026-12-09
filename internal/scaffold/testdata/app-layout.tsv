@@ -2,7 +2,7 @@
 # git blob | selection (or reason for replacement) | comparison | app path
 2a4d5b182f7dd63ad8063df68da382b3349e2770	base	blob	.dockerignore
 c9770005fb731692ca8e3a613aa3fe0b22276b58	base	path	.env.example
-a0717e4b3b9074aa344b683355ede903505806fc	base	blob	.gitattributes
+a0717e4b3b9074aa344b683355ede903505806fc	base	path	.gitattributes
 cf3670691283acf9fd93006ef92ea4401776599c	base	path	.gitignore
 85fa40cd77d609619976a407463807394cb90b33	base	blob	.golangci.yml
 ab6676ac8d7a57875f09ad61063b550a59e8494c	base	path	AGENTS.md
@@ -199,8 +199,8 @@ e1bb9e282d22ac205fd918137576e7262bf85d7c	base	blob	internal/infrastructure/pkg/h
 c9798a95199471fe97649b551e62aedd95362e8b	base	blob	internal/infrastructure/pkg/helper/ternary.go
 abed827813c99d03366ecdb109991dbc17bd6435	base	blob	internal/infrastructure/pkg/helper/time.go
 31dba45b85f2accd62ca1956b470b8998f2a2d5e	base	path	internal/infrastructure/pkg/logger/logger.go
-5fce7d7b46cb2f1f2cac6c57c85a37e1bcbb6b23	base	full-blob	internal/infrastructure/pkg/logger/logger_test.go
-88d5e8f4071561f39452d2e39dc65f0047e688a5	base	full-blob	internal/infrastructure/pkg/logger/zap.go
+5fce7d7b46cb2f1f2cac6c57c85a37e1bcbb6b23	base	path	internal/infrastructure/pkg/logger/logger_test.go
+88d5e8f4071561f39452d2e39dc65f0047e688a5	base	path	internal/infrastructure/pkg/logger/zap.go
 5cb7bb42c770377108672183e9da6e76a0d50020	database	blob	internal/infrastructure/pkg/model/array.go
 e79bb13b9bb7c8d40d3a783b47403392c9babc7a	database	blob	internal/infrastructure/pkg/model/charging.go
 27370c1b9553dac7e7d06dacd31df79c6fa13e5d	database	blob	internal/infrastructure/pkg/model/crypto.go

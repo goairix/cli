@@ -164,11 +164,15 @@ func TestAddOnEditedProject(t *testing.T) {
 	if config == "" {
 		t.Fatal("missing config")
 	}
+	// Projects checked out before LF attributes also carry local CRLF edits.
+	makefile := append([]byte("# local build target\n"), files["Makefile"].Data...)
+	writeFixture(t, root, "Makefile", bytes.ReplaceAll(makefile, []byte("\n"), []byte("\r\n")), 0644)
 	old := append([]byte("# my server\n"), files[config].Data...)
+	old = bytes.ReplaceAll(old, []byte("\n"), []byte("\r\n"))
 	if err := os.WriteFile(filepath.Join(root, config), old, 0600); err != nil {
 		t.Fatal(err)
 	}
-	changes, err := PlanAdd(context.Background(), root, []string{"redis"})
+	changes, err := PlanAdd(context.Background(), root, []string{"redis", "grpc-server"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -190,7 +194,11 @@ func TestAddOnEditedProject(t *testing.T) {
 	if err != nil || !bytes.Contains(now, []byte("# my server")) {
 		t.Fatal("comment lost")
 	}
-	changes, err = PlanAdd(context.Background(), root, []string{"redis"})
+	makefile, err = os.ReadFile(filepath.Join(root, "Makefile"))
+	if err != nil || !bytes.Contains(makefile, []byte("# local build target\r\n")) || !bytes.Contains(makefile, []byte("proto-gen:\r\n")) {
+		t.Fatalf("missing local or generated target in merged Makefile: %v", err)
+	}
+	changes, err = PlanAdd(context.Background(), root, []string{"redis", "grpc-server"})
 	if err != nil || len(changes.Paths()) != 0 {
 		t.Fatalf("repeat changes %v %v", changes.Paths(), err)
 	}
@@ -257,5 +265,34 @@ func TestMergeModuleAddsContractAlongsideLocalReplacement(t *testing.T) {
 	local = append(local, []byte("replace corp.example/service/api => ../fork\n")...)
 	if _, err := mergeModule(base, local, target); err == nil {
 		t.Fatal("overwrote conflicting local API replacement")
+	}
+}
+
+func TestInstallSkillInCRLFCheckout(t *testing.T) {
+	root := t.TempDir()
+	r, err := os.OpenRoot(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = r.Close() }()
+	if err := InstallSkill(r); err != nil {
+		t.Fatal(err)
+	}
+	guide, err := r.ReadFile(SkillPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	crlf := bytes.ReplaceAll(guide, []byte("\n"), []byte("\r\n"))
+	writeFixture(t, root, SkillPath, crlf, 0644)
+	if err := InstallSkill(r); err != nil {
+		t.Fatal(err)
+	}
+	got, err := r.ReadFile(SkillPath)
+	if err != nil || !bytes.Equal(got, crlf) {
+		t.Fatalf("changed checked-out skill: %v", err)
+	}
+	writeFixture(t, root, SkillPath, append(crlf, []byte("local edit")...), 0644)
+	if err := InstallSkill(r); err == nil {
+		t.Fatal("expected a conflict with edited skill")
 	}
 }

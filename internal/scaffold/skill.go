@@ -1,7 +1,6 @@
 package scaffold
 
 import (
-	"bytes"
 	"crypto/rand"
 	"errors"
 	"io/fs"
@@ -20,7 +19,7 @@ func InstallSkill(root *os.Root) error {
 	guide := []byte(skills.CLIGuide())
 	installed := func() (bool, error) {
 		current, err := readState(root, SkillPath)
-		if current.Present && !bytes.Equal(current.Data, guide) {
+		if current.Present && !sameTemplateText(current.Data, guide) {
 			return true, locale.Errorf("existing skill differs from bundled guide at %s", "已有技能内容不同，已保留 %s", SkillPath)
 		}
 		return current.Present, err
@@ -51,5 +50,5 @@ func InstallSkill(root *os.Root) error {
 		}
 		return err
 	}
-	return syncDir(root, dir)
+	return SyncDirectory(root, dir)
 }

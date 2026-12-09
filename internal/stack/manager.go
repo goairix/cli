@@ -175,8 +175,8 @@ func initializeManager(ctx context.Context, dir, builder string, m Manifest, clu
 	input := objectDigest(environments)
 	var previous string
 	if info, err := os.Lstat(path); err == nil {
-		if !info.IsDir() || info.Mode().Perm()&0077 != 0 {
-			return fmt.Errorf("expected private manager directory %s", path)
+		if err := checkPrivateDir(path, info); err != nil {
+			return err
 		}
 		db, err := os.Lstat(filepath.Join(path, "db"))
 		if err != nil {

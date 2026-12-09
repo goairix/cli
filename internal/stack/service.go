@@ -24,18 +24,7 @@ func servicePath(root, path string) string {
 }
 
 func checkOpenPath(r *os.Root, path string) error {
-	a, err := r.Stat(".")
-	if err != nil {
-		return err
-	}
-	b, err := os.Stat(path)
-	if err != nil {
-		return err
-	}
-	if !os.SameFile(a, b) {
-		return fmt.Errorf("directory identity changed: %s", path)
-	}
-	return nil
+	return scaffold.CheckDirectoryPath(r, path)
 }
 
 func readManifestSnapshot(r *os.Root, root string) (Manifest, []byte, error) {

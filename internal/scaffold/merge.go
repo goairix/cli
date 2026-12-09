@@ -17,6 +17,24 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+// Older Git checkouts may materialize LF templates as CRLF. Keep mixed endings and binary data intact.
+func checkoutText(data []byte) ([]byte, bool) {
+	pairs := bytes.Count(data, []byte("\r\n"))
+	if pairs == 0 || pairs != bytes.Count(data, []byte("\n")) || bytes.IndexByte(data, 0) >= 0 {
+		return data, false
+	}
+	return bytes.ReplaceAll(data, []byte("\r\n"), []byte("\n")), true
+}
+
+func sameTemplateText(a, b []byte) bool {
+	if bytes.Equal(a, b) {
+		return true
+	}
+	a, _ = checkoutText(a)
+	b, _ = checkoutText(b)
+	return bytes.Equal(a, b)
+}
+
 func mergeContent(path string, base, local, target []byte) ([]byte, []string, error) {
 	switch {
 	case strings.HasSuffix(path, ".yaml") || strings.HasSuffix(path, ".yml"):

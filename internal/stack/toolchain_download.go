@@ -1,6 +1,7 @@
 package stack
 
 import (
+	"archive/zip"
 	"context"
 	"crypto/sha256"
 	"errors"
@@ -24,10 +25,11 @@ import (
 type goRelease struct{ archive, tree string }
 
 var goReleases = map[string]goRelease{
-	"darwin-amd64": {"394baae971332f2bc783d6e2004ae57101479bd3b06ed8209a3fe3570d4ce498", "h1:wqxDLpDmVB+sFg1Ay5t+q1H6euopPEyQSsRVUraEyZQ="},
-	"darwin-arm64": {"e3a42e67a7a8acf450ebada2b074c7ca863000ca514907b7185b45e8f5cdff57", "h1:B0m/cgOKOHvjfJszmvDbEqkDjmk8pj7og+UzsGEiBLo="},
-	"linux-amd64":  {"9849f4e04ee35303714e34fbc3ac8ab44ea3e448a95aa182f91e3b9b79c710ec", "h1:W+skN83Ato/UJITJdS4EhJERSUm44HcGMqL5mruFu9Q="},
-	"linux-arm64":  {"6c2f29b458b5add0835f18b776f69c8881a6d88428f1484a6da55755e620757e", "h1:pvxUqFGufREXpArfck3ct6M6+eJm7Kzlhx3bhLxbltY="},
+	"darwin-amd64":  {"394baae971332f2bc783d6e2004ae57101479bd3b06ed8209a3fe3570d4ce498", "h1:wqxDLpDmVB+sFg1Ay5t+q1H6euopPEyQSsRVUraEyZQ="},
+	"darwin-arm64":  {"e3a42e67a7a8acf450ebada2b074c7ca863000ca514907b7185b45e8f5cdff57", "h1:B0m/cgOKOHvjfJszmvDbEqkDjmk8pj7og+UzsGEiBLo="},
+	"linux-amd64":   {"9849f4e04ee35303714e34fbc3ac8ab44ea3e448a95aa182f91e3b9b79c710ec", "h1:W+skN83Ato/UJITJdS4EhJERSUm44HcGMqL5mruFu9Q="},
+	"linux-arm64":   {"6c2f29b458b5add0835f18b776f69c8881a6d88428f1484a6da55755e620757e", "h1:pvxUqFGufREXpArfck3ct6M6+eJm7Kzlhx3bhLxbltY="},
+	"windows-amd64": {"71ae086f0137e665f855a811cc119152b6a783e0bbc1b906e709f46d80141eb0", "h1:jQ7TCAvuL+1WA5M5PkAofjIalut6slRkyuLpDT7RvzI="},
 }
 
 func (r goRelease) verifyTree(ctx context.Context, dir string) error {
@@ -96,7 +98,7 @@ func (r goRelease) install(ctx context.Context, cache, name, url string) (string
 	if res.StatusCode != http.StatusOK {
 		return "", fmt.Errorf("download %s: %s", url, res.Status)
 	}
-	archive := filepath.Join(stage, "sdk.tar.gz")
+	archive := filepath.Join(stage, "sdk.archive")
 	file, err := os.Create(archive)
 	if err != nil {
 		return "", err
@@ -109,10 +111,20 @@ func (r goRelease) install(ctx context.Context, cache, name, url string) (string
 	if fmt.Sprintf("%x", hash.Sum(nil)) != r.archive {
 		return "", locale.Errorf("download checksum mismatch: %s", "下载文件校验失败：%s", url)
 	}
-	cmd := exec.CommandContext(ctx, "tar", "-xzf", archive, "-C", stage)
-	cmd.Env = append(os.Environ(), "TAR_OPTIONS=", "COPYFILE_DISABLE=1")
-	if msg, err := cmd.CombinedOutput(); err != nil {
-		return "", fmt.Errorf("extract %s: %w\n%s", name, err, msg)
+	if strings.HasSuffix(url, ".zip") {
+		z, err := zip.OpenReader(archive)
+		if err != nil {
+			return "", err
+		}
+		if err := errors.Join(os.CopyFS(stage, z), z.Close()); err != nil {
+			return "", fmt.Errorf("extract %s: %w", name, err)
+		}
+	} else {
+		cmd := exec.CommandContext(ctx, "tar", "-xzf", archive, "-C", stage)
+		cmd.Env = append(os.Environ(), "TAR_OPTIONS=", "COPYFILE_DISABLE=1")
+		if msg, err := cmd.CombinedOutput(); err != nil {
+			return "", fmt.Errorf("extract %s: %w\n%s", name, err, msg)
+		}
 	}
 	sdk := filepath.Join(stage, "go")
 	if err := r.verifyTree(ctx, sdk); err != nil {
