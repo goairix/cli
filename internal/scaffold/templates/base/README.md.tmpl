@@ -142,6 +142,20 @@ make init
 
 `make init` 安装开发工具、下载依赖、安装 Git 钩子，并在缺少 `.env` 时复制示例配置。Wire 用于依赖注入，Fresh 根据 `dev-run.conf` 监听源文件变更并重新构建服务。{{if .Has "grpc-server"}}修改协议后执行 `make proto-lint proto-gen test`，检查协议、更新 Go 绑定并验证服务。{{end}}
 
+Windows 安装 Git for Windows 后，可以在 PowerShell 或 CMD 中从项目根目录运行：
+
+```powershell
+.\scripts\install-hooks.cmd
+```
+
+每个新克隆的工作副本安装一次。随后从 PowerShell、CMD 或 IDE 执行 `git commit` 时，Git for Windows 会调用自带的 Bash 运行钩子。首次提交 Go 文件前，安装项目使用的检查工具，并确保 Go 的工具安装目录（默认 `%USERPROFILE%\go\bin`）已加入 `PATH`。
+
+```powershell
+go install golang.org/x/tools/cmd/goimports@v0.47.0
+go install golang.org/x/tools/go/analysis/passes/shadow/cmd/shadow@v0.47.0
+go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.11.3
+```
+
 `goairix new` 已为创建项目的工作副本安装 Git 钩子，其他工作副本可用 `make install-hooks` 单独安装。`pre-commit` 格式化暂存的 Go 文件，并运行 vet、shadow 检查和 lint。`commit-msg` 检查提交信息，例如 `feat(hello): 支持自定义问候模板`。
 
 ```sh

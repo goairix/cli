@@ -89,7 +89,7 @@ func TestEmbeddedFilesAndModes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	expected := map[string]fs.FileMode{".env.example": 0644, ".gitignore": 0644, ".golangci.yml": 0644, "AGENTS.md": 0644, "scripts/hooks/pre-commit": 0755, "scripts/hooks/commit-msg": 0755, "scripts/install-hooks.sh": 0755}
+	expected := map[string]fs.FileMode{".env.example": 0644, ".gitignore": 0644, ".golangci.yml": 0644, "AGENTS.md": 0644, "scripts/hooks/pre-commit": 0755, "scripts/hooks/commit-msg": 0755, "scripts/install-hooks.sh": 0755, "scripts/install-hooks.cmd": 0644}
 	for _, f := range p.Files {
 		if f.Target == ".env" {
 			t.Fatal("real .env in pack")

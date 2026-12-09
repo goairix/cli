@@ -1,14 +1,14 @@
-# app 324538fb1bd7300a8465741fec04c6d3ad7e3d22
+# app 48f8afc67c670f680a5e0dab9fe91ceaed7cb1c8
 # git blob | selection (or reason for replacement) | comparison | app path
 2a4d5b182f7dd63ad8063df68da382b3349e2770	base	blob	.dockerignore
 c9770005fb731692ca8e3a613aa3fe0b22276b58	base	path	.env.example
-a0717e4b3b9074aa344b683355ede903505806fc	base	path	.gitattributes
+0fd271daac94a7fecabdb5778b68a0f88e73cbea	base	path	.gitattributes
 cf3670691283acf9fd93006ef92ea4401776599c	base	path	.gitignore
 85fa40cd77d609619976a407463807394cb90b33	base	blob	.golangci.yml
 ab6676ac8d7a57875f09ad61063b550a59e8494c	base	path	AGENTS.md
 f68588caeccaaebd096549d08b0e53df18b3f1cd	base	blob	LICENSE
 2215eb894dd9dff03c311c80d175c8ca027812b6	base	path	Makefile
-2f3f7bebbe5e3eb988c413cf4bc69d997c4c698f	base	path	README.md
+a11c1d22b732e141eb9a4ecc8a3cfe7810e22da2	base	path	README.md
 3398f7175e8561d70594ea8060ebcaddabf5aeda	grpc-server	path	api/README.md
 9924646953de3ede4dbd61cfaa8d6ba8479cdbe8	grpc-server	path	api/buf.gen.yaml
 c407a28123c80c67e859ab769a2ad7738f1fd8d2	grpc-server	path	api/buf.yaml
@@ -291,8 +291,9 @@ af60a49ef24f69864dd5f9fe1f3dcf2297115230	hello-replaces	-	internal/interfaces/we
 8c2c3a8627e2fb89559aa366ce1e08029638eae6	websocket	path	internal/interfaces/websocket/websocket_test.go
 3b0a9ae466deb1224013e6040099641fd41401cb	base	blob	main.go
 04a2fc735d16c250cda6fdea2f0c8ecd51724f5b	base	blob	scripts/hooks/commit-msg
-90904f335c5ef25472483c0e3ad6d2e86434f746	base	path	scripts/hooks/pre-commit
-904455fa551d9abcad58494bf83c91b83b61772d	base	path	scripts/install-hooks.sh
+4ee21a464bec32dece179a4103daf54a2d895c1b	base	path	scripts/hooks/pre-commit
+5ebce7d8e76e1a43fe8e7bdd40a4a035936a44b9	base	blob	scripts/install-hooks.cmd
+4d9798f6e7e463e2d9de2c2fe0ac5ddc8ad7e60e	base	path	scripts/install-hooks.sh
 05f5b7d46a83176c05ae3a5fb9db8e95e230c8f5	grpc-server	blob	scripts/setting/protobuf.xml
 c96a04f008ee21e260b28f7701595ed59e2839e3	storage	blob	uploads/.gitignore
 c96a04f008ee21e260b28f7701595ed59e2839e3	base	blob	var/data/.gitignore
