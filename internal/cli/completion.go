@@ -65,6 +65,7 @@ var commandOptions = map[string][]string{
 	"add":                  {"--dry-run"},
 	"module add":           {"--dry-run"},
 	"skill install":        {"-dir"},
+	"stack init":           {"-go-module-prefix"},
 	"stack service add":    {"-as", "-repo", "-branch", "-dry-run"},
 	"stack service new":    {"-go-module", "-components", "-dir", "-repo", "-branch", "-dry-run"},
 	"stack up":             {"--bootstrap"},
@@ -82,7 +83,7 @@ func longOption(key string) string {
 // Flags on these commands follow a required service, module, or project argument.
 func optionsAt(path string, positional []string, word string) []string {
 	switch path {
-	case "new", "module add", "stack service new", "stack service add", "stack config publish", "stack config render":
+	case "new", "module add", "stack init", "stack service new", "stack service add", "stack config publish", "stack config render":
 		if len(positional) == 0 {
 			return nil
 		}

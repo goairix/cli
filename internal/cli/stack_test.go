@@ -45,6 +45,70 @@ func TestStackInitPlan(t *testing.T) {
 	}
 }
 
+func TestStackGoModulePrefix(t *testing.T) {
+	for _, tc := range []struct {
+		name, prefix, override, want string
+		wizard                       bool
+	}{
+		{"flag", "hxsyai.com/cloud/", "", "hxsyai.com/cloud/auth", false},
+		{"wizard", "hxsyai.com/cloud", "", "hxsyai.com/cloud/auth", true},
+		{"override", "hxsyai.com/cloud", "other.example/team/auth", "other.example/team/auth", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			var out bytes.Buffer
+			initArgs := []string{"stack", "init", "demo"}
+			var answers string
+			if tc.wizard {
+				answers = "none\nno\nno\n" + tc.prefix + "\n"
+			} else {
+				initArgs = append(initArgs, "--go-module-prefix", tc.prefix)
+			}
+			if err := Run(t.Context(), root, initArgs, strings.NewReader(answers), &out, tc.wizard); err != nil {
+				t.Fatal(err)
+			}
+			dir := filepath.Join(root, "demo")
+			args := []string{"stack", "service", "new", "auth", "--components", "http", "--dry-run"}
+			if tc.override != "" {
+				args = append(args, "--go-module", tc.override)
+			}
+			out.Reset()
+			if err := Run(t.Context(), dir, args, strings.NewReader("\n"), &out, tc.wizard); err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(out.String(), tc.want) {
+				t.Fatalf("preview missing %q: %s", tc.want, &out)
+			}
+		})
+	}
+}
+
+func TestStackServiceNewRequiresModuleWithoutPrefix(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, stack.ManifestFile), []byte("schemaVersion: 1\nname: existing\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	args := []string{"stack", "service", "new", "auth", "--components", "http", "--dry-run"}
+	err := Run(t.Context(), root, args, nil, &bytes.Buffer{}, false)
+	if err == nil || !strings.Contains(err.Error(), "--go-module") {
+		t.Fatalf("missing module: %v", err)
+	}
+}
+
+func TestStackRejectsInvalidModulePrefixBeforeCreatingDirectory(t *testing.T) {
+	for _, prefix := range []string{"/", "https://hxsyai.com/cloud", "hxsyai.com/../cloud", "hxsyai.com//cloud"} {
+		root := t.TempDir()
+		args := []string{"stack", "init", "demo", "--go-module-prefix", prefix}
+		err := Run(t.Context(), root, args, nil, &bytes.Buffer{}, false)
+		if err == nil || !strings.Contains(err.Error(), "goModulePrefix") {
+			t.Fatalf("prefix %q: %v", prefix, err)
+		}
+		if _, err := os.Stat(filepath.Join(root, "demo")); !os.IsNotExist(err) {
+			t.Fatalf("invalid prefix %q created a stack: %v", prefix, err)
+		}
+	}
+}
+
 func TestStackInitGatewayConfigurationSource(t *testing.T) {
 	for _, tc := range []struct {
 		mode    string
@@ -58,7 +122,7 @@ func TestStackInitGatewayConfigurationSource(t *testing.T) {
 			root := t.TempDir()
 			var out bytes.Buffer
 			args := []string{"--lang=zh", "stack", "init", "shop"}
-			if err := Run(t.Context(), root, args, strings.NewReader(strings.Join(tc.answers, "\n")+"\n"), &out, true); err != nil {
+			if err := Run(t.Context(), root, args, strings.NewReader(strings.Join(tc.answers, "\n")+"\n\n"), &out, true); err != nil {
 				t.Fatal(err)
 			}
 			manifest, err := os.ReadFile(filepath.Join(root, "shop", stack.ManifestFile))
@@ -80,7 +144,7 @@ func TestStackInitPortableGatewayPath(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			var out bytes.Buffer
-			answers := "managed\n" + input + "\n\n\n\n\nno\nno\n"
+			answers := "managed\n" + input + "\n\n\n\n\nno\nno\n\n"
 			if err := Run(t.Context(), parent, []string{"stack", "init", name}, strings.NewReader(answers), &out, true); err != nil {
 				t.Fatal(err)
 			}

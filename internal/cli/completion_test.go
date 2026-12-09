@@ -49,6 +49,7 @@ services:
 		{"stack service add ", ":directories"},
 		{"stack config publish order --file ", ":files"},
 		{"new hello --go-", "--go-module"},
+		{"stack init demo --go-", "--go-module-prefix"},
 		{"stack up --b", "--bootstrap"},
 		{"module add user --d", "--dry-run"},
 		{"stack service new user --repo example.org --br", "--branch"},

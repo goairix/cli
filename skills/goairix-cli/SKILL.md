@@ -18,6 +18,8 @@ description: 用 goairix CLI 创建 Go 服务、追加组件和 DDD 模块，或
 
 从父目录运行 `goairix stack init shop`，然后进入 `shop/`。在交互向导中选择接入已有网关和 etcd，或交给 stack 托管。非交互调用生成最小清单。要运行下面的配置发布示例，先在向导或 `goairix.stack.yaml` 中配置 `configCenter.backend` 和 `configCenter.keyPrefix`。
 
+团队共用 Go 模块前缀时，初始化可传 `--go-module-prefix example.com/team`，已有 stack 可在清单顶层设置 `goModulePrefix`。此后运行 `goairix stack service new catalog --components http` 即使用 `example.com/team/catalog`，显式传入 `--go-module` 可覆盖。
+
 | 在 stack 根目录要做的事 | 命令 |
 | --- | --- |
 | 复用本机已检出的外部服务 | `goairix stack service add ../greeter --as greeter --dry-run` |

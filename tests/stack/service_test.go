@@ -34,6 +34,7 @@ func TestStackServiceNew(t *testing.T) {
 	// new and add should resolve the same bindings for the actual generated checkout.
 	const manifest = `schemaVersion: 1
 name: demo
+goModulePrefix: example.com/shop/
 backends: {main: {mode: managed, driver: etcd, members: 1}}
 configCenter: {backend: main, keyPrefix: /demo/config}
 registry:
@@ -48,7 +49,7 @@ gateway: {mode: managed, listen: '127.0.0.1:8080', discovery: registry, routesFr
 		}
 	}
 	writeManifest(root)
-	run(root, binary, "stack", "service", "new", "inventory", "--go-module", "example.com/shop/inventory",
+	run(root, binary, "stack", "service", "new", "inventory",
 		"--components", "gateway,config-center,grpc-server,registry", "--dir", dest)
 	for _, dir := range []string{root, dest} {
 		if _, err := os.Stat(filepath.Join(dir, scaffold.SkillPath)); err != nil {
@@ -91,7 +92,7 @@ gateway: {mode: managed, listen: '127.0.0.1:8080', discovery: registry, routesFr
 		t.Fatal(err)
 	}
 	pack, err := scaffold.EmbeddedPack()
-	if err != nil || p.Template != pack.Lock || p.Name != "inventory" {
+	if err != nil || p.Template != pack.Lock || p.Name != "inventory" || p.Module != "example.com/shop/inventory" {
 		t.Fatalf("project/template %v %v", p, err)
 	}
 	if got := run(dest, "git", "config", "--local", "core.hooksPath"); got != "scripts/hooks" {

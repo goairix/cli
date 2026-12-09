@@ -49,10 +49,18 @@ func stackCommand(ctx context.Context, lang locale.Language, root string, args [
 		_, err := fmt.Fprintln(out, help)
 		return err
 	case "init":
-		if len(args) != 2 {
+		if len(args) < 2 {
 			return errors.New(commandUsage(lang, "stack init"))
 		}
 		m := stack.Manifest{SchemaVersion: 1, Name: args[1]}
+		f := flag.NewFlagSet("stack init", flag.ContinueOnError)
+		f.StringVar(&m.GoModulePrefix, "go-module-prefix", "", lang.Text("default Go module prefix for new services", "新服务的默认 Go 模块前缀"))
+		if err := parseFlags(f, args[2:], lang, out); err != nil {
+			return err
+		}
+		if f.NArg() != 0 {
+			return errors.New(commandUsage(lang, "stack init"))
+		}
 		if tty {
 			if err := prompts.initStack(&m); err != nil {
 				return err
@@ -107,7 +115,13 @@ func stackCommand(ctx context.Context, lang locale.Language, root string, args [
 			if tty {
 				p := &prompts
 				if *module == "" {
-					*module = p.ask(lang.Text("Go module", "Go 模块路径"), "")
+					m, err := stack.Load(root)
+					if err != nil {
+						return err
+					}
+					if m.GoModulePrefix == "" {
+						*module = p.ask(lang.Text("Go module", "Go 模块路径"), "")
+					}
 				}
 				if *components == "" {
 					*components = p.ask(lang.Text("Components", "组件"), "http")
@@ -116,8 +130,8 @@ func stackCommand(ctx context.Context, lang locale.Language, root string, args [
 					return p.err
 				}
 			}
-			if *module == "" || *components == "" {
-				return errors.New(lang.Text("service new requires --go-module and --components", "service new 需要提供 --go-module 和 --components"))
+			if *components == "" {
+				return errors.New(lang.Text("service new requires --components", "service new 需要提供 --components"))
 			}
 			choices := strings.Split(*components, ",")
 			for i := range choices {
@@ -343,6 +357,9 @@ func (p *stackPrompts) initStack(m *stack.Manifest) error {
 			Backend:   p.backend(m, p.lang.Text("configuration", "配置中心")),
 			KeyPrefix: p.ask(p.lang.Text("Configuration key prefix", "配置键前缀"), "/"+m.Name+"/config"),
 		}
+	}
+	if m.GoModulePrefix == "" {
+		m.GoModulePrefix = p.ask(p.lang.Text("Go module prefix for new services (optional)", "新服务的 Go 模块前缀（可选）"), "")
 	}
 	if p.err != nil {
 		return p.err

@@ -71,7 +71,10 @@ run(["stack", "init", "demo"], [
     (b"[shared]: ", b"\r"),
     (b"etcd source", b"manag\x03"),
 ], 130)
+manifest = Path("goairix.stack.yaml")
+manifest.write_text("schemaVersion: 1\nname: shop\n")
 run(["stack", "service", "new", "demo"], [(b"Go module", b"\x03")], 130)
+manifest.unlink()
 run(["new", "demo"], [(b"Go module: ", signal.SIGINT)], 130)
 assert not list(Path.cwd().iterdir()), "a cancelled command wrote to the project directory"
 

@@ -23,8 +23,8 @@ var syntax = map[string]locale.Message{
 	"skill":                {En: skillUsage, Zh: "goairix skill install [--dir <项目目录>]"},
 	"skill install":        {En: skillUsage, Zh: "goairix skill install [--dir <项目目录>]"},
 	"version":              {En: "goairix version", Zh: "goairix version"},
-	"stack init":           {En: "goairix stack init <name>", Zh: "goairix stack init <名称>"},
-	"stack service":        {En: "goairix stack service add <path> [--as alias] | new <name> --go-module <module> --components <list> [--dir path] [--dry-run]", Zh: "goairix stack service add <路径> 或 goairix stack service new <名称>，使用 --help 查看选项"},
+	"stack init":           {En: "goairix stack init <name> [--go-module-prefix <prefix>]", Zh: "goairix stack init <名称> [--go-module-prefix <前缀>]"},
+	"stack service":        {En: "goairix stack service add <path> [--as alias] | new <name> [--go-module <module>] --components <list> [--dir path] [--dry-run]", Zh: "goairix stack service add <路径> 或 goairix stack service new <名称>，使用 --help 查看选项"},
 	"stack service add":    {En: "goairix stack service add <path> [--as alias] [--repo <url> --branch <branch>] [--dry-run]", Zh: "goairix stack service add <路径> [--as <别名>] [--repo <仓库地址> --branch <分支>] [--dry-run]"},
 	"stack service new":    {En: "goairix stack service new <name> [--go-module <module>] [--components <list>] [--dir path] [--repo <url> --branch <branch>] [--dry-run]", Zh: "goairix stack service new <名称> [--go-module <模块路径>] [--components <组件列表>] [--dir <目录>] [--repo <仓库地址> --branch <分支>] [--dry-run]"},
 	"stack config":         {En: "goairix stack config render <alias|gateway> --out <new-file> | publish <alias|gateway> --file <yaml>", Zh: "goairix stack config render <服务别名|gateway> --out <新文件> 或 publish <服务别名|gateway> --file <配置文件>"},
@@ -55,7 +55,7 @@ func helpCommand(args []string) string {
 			return cmd
 		}
 		switch cmd {
-		case "add", "module add", "stack init", "stack up", "stack dev":
+		case "add", "module add", "stack up", "stack dev":
 			if isHelp(args[len(args)-1]) && !slices.Contains(args[n:], "--") {
 				return cmd
 			}

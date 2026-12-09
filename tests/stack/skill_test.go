@@ -34,11 +34,14 @@ func TestSkillStackExamples(t *testing.T) {
 	var args []string
 	for i := 1; i < len(examples); i += 2 {
 		if strings.HasPrefix(examples[i], "goairix stack service new catalog ") {
-			args = strings.Fields(examples[i])[1:]
-			break
+			command := strings.Fields(examples[i])[1:]
+			if slices.Contains(command, "--dry-run") {
+				args = command
+				break
+			}
 		}
 	}
-	if !slices.Contains(args, "--dry-run") {
+	if len(args) == 0 {
 		t.Fatal("missing catalog creation preview in skill")
 	}
 	run(args...)

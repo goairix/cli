@@ -69,8 +69,8 @@ func PreviewNewService(ctx context.Context, root, name, module, dir string, comp
 func (t *creation) describe(en, zh string) error {
 	if t.action != nil {
 		*t.action = locale.Message{
-			En: fmt.Sprintf("%s %s (%s)", en, t.project.Name, t.target),
-			Zh: fmt.Sprintf("%s %s（%s）", zh, t.project.Name, t.target),
+			En: fmt.Sprintf("%s %s (%s)\nGo module: %s", en, t.project.Name, t.target, t.project.Module),
+			Zh: fmt.Sprintf("%s %s（%s）\nGo 模块：%s", zh, t.project.Name, t.target, t.project.Module),
 		}
 	}
 	return nil
@@ -155,10 +155,6 @@ func (c serviceCreator) run(ctx context.Context, rootArg, name, module, dir stri
 	if err != nil {
 		return err
 	}
-	p, err := scaffold.NewProject(pack, name, module, components)
-	if err != nil {
-		return err
-	}
 	if !validName(name) {
 		return locale.Errorf("invalid stack service alias %s", "stack 服务别名 %s 无效", name)
 	}
@@ -194,17 +190,16 @@ func (c serviceCreator) run(ctx context.Context, rootArg, name, module, dir stri
 		dest:           dest,
 		target:         target,
 		parentID:       parentID,
-		project:        p,
 		pack:           pack,
 	}
-	if err := req.execute(true); err != nil || dry {
+	if err := req.execute(true, name, module, components); err != nil || dry {
 		return err
 	}
 	return scaffold.WithDirectoryLock(ctx, root, func(r *os.Root) error {
 		if err := checkOpenPath(r, rootArg); err != nil {
 			return err
 		}
-		return req.execute(false)
+		return req.execute(false, name, module, components)
 	})
 }
 
@@ -232,7 +227,7 @@ func (t *creation) checkPaths() error {
 }
 
 // execute reloads the manifest and journal under the write lock, retaining the operator's selection.
-func (t *creation) execute(preview bool) error {
+func (t *creation) execute(preview bool, name, module string, components []string) error {
 	if err := t.checkPaths(); err != nil {
 		return err
 	}
@@ -241,6 +236,18 @@ func (t *creation) execute(preview bool) error {
 	t.manifest, t.original, err = readManifestSnapshot(t.stack, t.root)
 	if err != nil {
 		return err
+	}
+	if preview {
+		if module == "" {
+			if t.manifest.GoModulePrefix == "" {
+				return locale.Errorf("set --go-module or configure goModulePrefix in the stack manifest", "请传入 --go-module 或在 stack 清单中配置 goModulePrefix")
+			}
+			module = t.manifest.serviceModule(name)
+		}
+		t.project, err = scaffold.NewProject(t.pack, name, module, components)
+		if err != nil {
+			return err
+		}
 	}
 	var entry Service
 	entry, t.registered, err = checkRegistration(t.root, t.target, t.project.Name, t.project.Module, t.manifest)

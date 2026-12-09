@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 
+	"golang.org/x/mod/module"
 	"gopkg.in/yaml.v3"
 
 	"github.com/goairix/cli/internal/locale"
@@ -24,14 +25,16 @@ const ManifestFile = "goairix.stack.yaml"
 
 // Manifest contains the portable inputs for one local deployment.
 type Manifest struct {
-	SchemaVersion int                `yaml:"schemaVersion"`
-	Name          string             `yaml:"name"`
-	Backends      map[string]Backend `yaml:"backends,omitempty"`
-	ConfigCenter  *ConfigCenter      `yaml:"configCenter,omitempty"`
-	Registry      *Registry          `yaml:"registry,omitempty"`
-	Gateway       *Gateway           `yaml:"gateway,omitempty"`
-	Network       *Network           `yaml:"network,omitempty"`
-	Services      map[string]Service `yaml:"services,omitempty"`
+	SchemaVersion int    `yaml:"schemaVersion"`
+	Name          string `yaml:"name"`
+	// GoModulePrefix supplies the default module path for newly created services.
+	GoModulePrefix string             `yaml:"goModulePrefix,omitempty"`
+	Backends       map[string]Backend `yaml:"backends,omitempty"`
+	ConfigCenter   *ConfigCenter      `yaml:"configCenter,omitempty"`
+	Registry       *Registry          `yaml:"registry,omitempty"`
+	Gateway        *Gateway           `yaml:"gateway,omitempty"`
+	Network        *Network           `yaml:"network,omitempty"`
+	Services       map[string]Service `yaml:"services,omitempty"`
 }
 
 type Backend struct {
@@ -246,10 +249,20 @@ func (m Manifest) checkBinding(backend, location string, a Auth) error {
 	return checkAuth(a)
 }
 
+func (m Manifest) serviceModule(name string) string {
+	return strings.TrimSuffix(m.GoModulePrefix, "/") + "/" + name
+}
+
 // Validate checks cross-references before planning or creating resources.
 func (m Manifest) Validate() error {
 	if m.SchemaVersion != 1 || !validName(m.Name) {
 		return locale.Errorf("stack requires schemaVersion 1 and a lowercase project name", "stack 的 schemaVersion 应为 1，项目名须使用小写格式")
+	}
+	if m.GoModulePrefix != "" {
+		// Check a child path: the prefix itself need not be a valid standalone module (e.g. example.org/v1).
+		if err := module.CheckPath(m.serviceModule("service")); err != nil {
+			return locale.Errorf("invalid goModulePrefix %q: %w", "goModulePrefix %q 无效：%w", m.GoModulePrefix, err)
+		}
 	}
 	for _, key := range keys(m.Backends) {
 		if !validName(key) {

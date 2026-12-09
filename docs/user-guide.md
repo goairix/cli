@@ -23,9 +23,9 @@ goairix help
 | 服务的父目录 | `goairix new <name> --go-module <path> --components <list> [--dry-run]` | 创建一个独立服务 |
 | 服务根目录 | `goairix add <component...> [--dry-run]` | 追加一个或多个组件 |
 | 服务根目录 | `goairix module add <name> [--dry-run]` | 创建一个业务模块 |
-| stack 的父目录 | `goairix stack init <name>` | 创建部署清单 |
+| stack 的父目录 | `goairix stack init <name> [--go-module-prefix <prefix>]` | 创建部署清单 |
 | stack 根目录 | `goairix stack service add <path> [--as <alias>] [--dry-run]` | 登记已有服务，可用 `--repo` 与 `--branch` 记录源码来源 |
-| stack 根目录 | `goairix stack service new <name> --go-module <path> --components <list> [--dir <path>] [--dry-run]` | 生成服务并登记，可用 `--repo` 与 `--branch` 记录源码来源 |
+| stack 根目录 | `goairix stack service new <name> [--go-module <path>] --components <list> [--dir <path>] [--dry-run]` | 生成服务并登记，可用 `--repo` 与 `--branch` 记录源码来源 |
 | stack 根目录 | `goairix stack plan` | 离线检查清单并查看部署计划 |
 | stack 根目录 | `goairix stack up [--bootstrap]`、`goairix stack status`、`goairix stack down` | 启动、检查和停止部署 |
 | stack 根目录 | `goairix stack dev <alias>` | 按需构建并重载一个已部署的开发服务 |
@@ -215,15 +215,18 @@ goairix module add user
 回到 `greeter/` 的父目录，创建与它同级的 `shop-dev/`。下面用非交互模式生成最小清单，方便直接使用给出的配置。在终端省略 `</dev/null` 即可使用配置向导。
 
 ```sh
-goairix stack init shop-dev </dev/null
+goairix stack init shop-dev --go-module-prefix example.com/team </dev/null
 cd shop-dev
 ```
+
+Go 模块前缀也可以在交互向导中填写，或在已有清单的顶层设置 `goModulePrefix`。末尾的 `/` 可省略。设置后，新建的 `catalog` 服务默认使用 `example.com/team/catalog`。单个服务可用 `--go-module` 指定完整模块名。省略前缀的 stack 会在交互时询问模块名，脚本需传入 `--go-module`。
 
 将以下内容写入刚生成的 `goairix.stack.yaml`。这是一份添加服务前的完整清单。网关监听本机的 `18080`，后端名 `shared` 可被多个组件引用。单成员开发环境在首次部署前将 `members` 设为 `1`。
 
 ```yaml
 schemaVersion: 1
 name: shop-dev
+goModulePrefix: example.com/team
 backends:
   shared:
     driver: etcd
@@ -286,7 +289,7 @@ gateway:
 ```sh
 goairix stack service add ../greeter --as greeter --dry-run
 goairix stack service add ../greeter --as greeter
-goairix stack service new catalog --go-module example.com/team/catalog \
+goairix stack service new catalog \
   --components http,grpc-server,registry,config-center
 goairix stack plan
 ```
