@@ -20,12 +20,12 @@ goairix help
 | --- | --- | --- |
 | 任意目录 | `goairix completion <zsh\|bash>` | 输出对应 shell 的 Tab 补全脚本 |
 | 任意已有目录 | `goairix skill install [--dir <path>]` | 安装项目级 AI 技能，默认写入当前目录 |
-| 服务的父目录 | `goairix new <name> --go-module <path> --components <list> [--dry-run]` | 创建一个独立服务 |
+| 服务的父目录 | `goairix new <name> --go-module <path> [--components <list>] [--dry-run]` | 创建一个独立服务 |
 | 服务根目录 | `goairix add <component...> [--dry-run]` | 追加一个或多个组件 |
 | 服务根目录 | `goairix module add <name> [--dry-run]` | 创建一个业务模块 |
 | stack 的父目录 | `goairix stack init <name> [--go-module-prefix <prefix>]` | 创建部署清单 |
 | stack 根目录 | `goairix stack service add <path> [--as <alias>] [--dry-run]` | 登记已有服务，可用 `--repo` 与 `--branch` 记录源码来源 |
-| stack 根目录 | `goairix stack service new <name> [--go-module <path>] --components <list> [--dir <path>] [--dry-run]` | 生成服务并登记，可用 `--repo` 与 `--branch` 记录源码来源 |
+| stack 根目录 | `goairix stack service new <name> [--go-module <path>] [--components <list>] [--dir <path>] [--dry-run]` | 生成服务并登记，可用 `--repo` 与 `--branch` 记录源码来源 |
 | stack 根目录 | `goairix stack plan` | 离线检查清单并查看部署计划 |
 | stack 根目录 | `goairix stack up [--bootstrap]`、`goairix stack status`、`goairix stack down` | 启动、检查和停止部署 |
 | stack 根目录 | `goairix stack dev <alias>` | 按需构建并重载一个已部署的开发服务 |
@@ -155,7 +155,7 @@ GOWORK=off go run .
 
 ## 选择和追加组件
 
-`new --components` 使用逗号分隔列表。交互终端也可以只运行 `goairix new greeter`，按提示填写。每个项目至少选择一个运行入口，包括 `http`、`grpc-server`、`websocket`、`health` 或 `mq`。
+`goairix new` 和 `goairix stack service new` 默认使用 `base`，包含 `http` 和 `health`。脚本可以省略 `--components`，交互向导在组件提示处按回车即可。显式传入的列表决定本次选择，例如 `--components=http` 只选 HTTP，`--components=base,redis` 在基础组合上增加 Redis。每个项目至少选择一个运行入口，包括 `http`、`grpc-server`、`websocket`、`health` 或 `mq`。
 
 | 组件 | 何时选择 |
 | --- | --- |

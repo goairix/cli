@@ -32,7 +32,7 @@ const skillUsage = "goairix skill install [--dir <path>]"
 
 const moduleUsage = "goairix module add <name> [--dry-run]"
 
-const usage = "goairix new <name> --go-module <path> --components <list> [--dry-run]\ngoairix add <component...> [--dry-run]\n" + moduleUsage + "\n" + stackUsage + "\n" + skillUsage + "\n" + completionUsage + "\ngoairix version"
+const usage = "goairix new <name> --go-module <path> [--components <list>] [--dry-run]\ngoairix add <component...> [--dry-run]\n" + moduleUsage + "\n" + stackUsage + "\n" + skillUsage + "\n" + completionUsage + "\ngoairix version"
 
 // Run executes one command in root. Interactive prompts share flag validation.
 func Run(ctx context.Context, root string, args []string, in io.Reader, out io.Writer, tty bool) (result error) {
@@ -95,6 +95,25 @@ func Run(ctx context.Context, root string, args []string, in io.Reader, out io.W
 	}
 }
 
+const defaultComponents = "base"
+
+// Expand creation presets before resolving dependencies so projects record concrete components.
+func newComponents(value string) []string {
+	if value == "" {
+		value = defaultComponents
+	}
+	var components []string
+	for name := range strings.SplitSeq(value, ",") {
+		name = strings.TrimSpace(name)
+		if name == defaultComponents {
+			components = append(components, "http", "health")
+		} else {
+			components = append(components, name)
+		}
+	}
+	return components
+}
+
 func create(ctx context.Context, lang locale.Language, root string, args []string, in io.Reader, out io.Writer, tty bool) error {
 	if len(args) == 0 || strings.HasPrefix(args[0], "-") {
 		return errors.New(commandUsage(lang, "new"))
@@ -102,7 +121,7 @@ func create(ctx context.Context, lang locale.Language, root string, args []strin
 	flags := flag.NewFlagSet("new", flag.ContinueOnError)
 
 	module := flags.String("go-module", "", lang.Text("Go module path", "Go 模块路径"))
-	choices := flags.String("components", "", lang.Text("comma-separated component names", "组件名称，用逗号分隔"))
+	choices := flags.String("components", "", lang.Text("comma-separated component names (default: base)", "组件名称，用逗号分隔（默认 base）"))
 	dry := flags.Bool("dry-run", false, lang.Text("preview project", "预览生成的项目"))
 	if err := parseFlags(flags, args[1:], lang, out); err != nil {
 		return err
@@ -115,13 +134,15 @@ func create(ctx context.Context, lang locale.Language, root string, args []strin
 		return err
 	}
 	read := newPromptReader(ctx, lang, in, out)
-	var missing []string
 	prompt := func(value *string, key, question, fallback string) error {
 		if *value != "" {
 			return nil
 		}
 		if !tty {
-			missing = append(missing, key)
+			if fallback == "" {
+				return fmt.Errorf(lang.Text("non-interactive creation requires %s", "非交互创建需要提供 %s"), key)
+			}
+			*value = fallback
 			return nil
 		}
 		line, e := read(question)
@@ -138,18 +159,11 @@ func create(ctx context.Context, lang locale.Language, root string, args []strin
 		return err
 	}
 	available := strings.Join(slices.Sorted(maps.Keys(pack.Catalog.Components)), ", ")
-	question := fmt.Sprintf(lang.Text("Components (%s) [http]: ", "可选组件（%s）[http]："), available)
-	if err = prompt(choices, "--components", question, "http"); err != nil {
+	question := fmt.Sprintf(lang.Text("Components (%s) [%s]: ", "可选组件（%s）[%s]："), available, defaultComponents)
+	if err = prompt(choices, "--components", question, defaultComponents); err != nil {
 		return err
 	}
-	if len(missing) > 0 {
-		return fmt.Errorf(lang.Text("non-interactive creation requires %s", "非交互创建需要提供 %s"), strings.Join(missing, lang.Text(" and ", " 和 ")))
-	}
-	requested := strings.Split(*choices, ",")
-	for i := range requested {
-		requested[i] = strings.TrimSpace(requested[i])
-	}
-	project, err := scaffold.NewProject(pack, args[0], *module, requested)
+	project, err := scaffold.NewProject(pack, args[0], *module, newComponents(*choices))
 	if err != nil {
 		return err
 	}

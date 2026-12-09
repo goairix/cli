@@ -68,12 +68,12 @@ func TestStackGoModulePrefix(t *testing.T) {
 				t.Fatal(err)
 			}
 			dir := filepath.Join(root, "demo")
-			args := []string{"stack", "service", "new", "auth", "--components", "http", "--dry-run"}
+			args := []string{"stack", "service", "new", "auth", "--dry-run"}
 			if tc.override != "" {
 				args = append(args, "--go-module", tc.override)
 			}
 			out.Reset()
-			if err := Run(t.Context(), dir, args, strings.NewReader("\n"), &out, tc.wizard); err != nil {
+			if err := Run(t.Context(), dir, args, strings.NewReader("\n\n"), &out, tc.wizard); err != nil {
 				t.Fatal(err)
 			}
 			if !strings.Contains(out.String(), tc.want) {

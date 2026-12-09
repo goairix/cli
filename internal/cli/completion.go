@@ -168,7 +168,11 @@ func writeCompletions(root string, words []string, out io.Writer) error {
 			last := strings.LastIndex(current, ",") + 1
 			prefix += current[:last]
 			current = current[last:]
-			candidates = componentChoices(parts[:len(parts)-1])
+			selected := parts[:len(parts)-1]
+			candidates = componentChoices(selected)
+			if !slices.Contains(selected, defaultComponents) {
+				candidates = append(candidates, defaultComponents)
+			}
 		}
 	case strings.HasPrefix(current, "-"):
 		candidates = append([]string{"--help", "-h", "--lang"}, options...)

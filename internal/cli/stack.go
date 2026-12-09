@@ -104,7 +104,7 @@ func stackCommand(ctx context.Context, lang locale.Language, root string, args [
 			}
 		case "new":
 			module := f.String("go-module", "", lang.Text("Go module", "Go 模块路径"))
-			components := f.String("components", "", lang.Text("comma-separated components", "组件名，用逗号分隔"))
+			components := f.String("components", "", lang.Text("comma-separated components (default: base)", "组件名，用逗号分隔（默认 base）"))
 			dir := f.String("dir", "", lang.Text("new destination", "新服务目录"))
 			if err := parseFlags(f, args[3:], lang, out); err != nil {
 				return err
@@ -124,19 +124,13 @@ func stackCommand(ctx context.Context, lang locale.Language, root string, args [
 					}
 				}
 				if *components == "" {
-					*components = p.ask(lang.Text("Components", "组件"), "http")
+					*components = p.ask(lang.Text("Components", "组件"), defaultComponents)
 				}
 				if p.err != nil {
 					return p.err
 				}
 			}
-			if *components == "" {
-				return errors.New(lang.Text("service new requires --components", "service new 需要提供 --components"))
-			}
-			choices := strings.Split(*components, ",")
-			for i := range choices {
-				choices[i] = strings.TrimSpace(choices[i])
-			}
+			choices := newComponents(*components)
 			if *dry {
 				message, err := stack.PreviewNewService(ctx, root, args[2], *module, *dir, choices, choose)
 				if err != nil {

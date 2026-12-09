@@ -46,10 +46,10 @@ goairix help
 
 ## 快速开始
 
-创建一个 HTTP 服务，直接用 Go 启动。这个示例使用内存仓储。
+创建服务时，省略 `--components` 会使用 `base`，包含 HTTP 和健康检查。这个示例使用内存仓储，可直接用 Go 启动。
 
 ```sh
-goairix new greeter --go-module example.com/team/greeter --components http
+goairix new greeter --go-module example.com/team/greeter
 cd greeter
 GOWORK=off go run .
 ```
