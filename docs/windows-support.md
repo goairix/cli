@@ -4,6 +4,12 @@
 
 已在 Windows Server 2025 x64 上使用 Go 1.26.11 和 Git for Windows 2.56.1 验证带中文和空格的项目路径、Git 提交钩子、克隆后的模块与 gRPC 组件添加、服务编译和 HTTP 请求。Stack 初始化、使用本机 SDK 创建并登记服务，以及中断恢复均已通过原生测试。[Windows CI](../.github/workflows/windows.yml) 在原生运行器上检查目录操作、恢复、SDK 及 PowerShell 创建服务流程。发布工作流使用该任务实际测试的可执行文件。Windows x64 的目录、SDK 和 PowerShell 服务创建测试已在 [GitHub 托管运行器](https://github.com/goairix/cli/actions/runs/48205715154) 上通过。
 
+## v0.8.0-beta.2 发布包验证
+
+GitHub 托管的 Windows x64 运行器直接下载发布页的 `.exe` 和模板包，核对 SHA-256、CLI 版本、模板版本及 app 提交，并用下载的 CLI 创建 HTTP 服务、追加模块和 gRPC、构建服务并请求 Hello 接口。测试还覆盖了 app 和模板项目的 Git 钩子，包括含空格的文件名、部分暂存的修改，以及拒绝无效提交信息和错误 Go 代码。[预发布版](https://github.com/goairix/cli/releases/tag/v0.8.0-beta.2) · [下载包复测记录](https://github.com/goairix/cli/actions/runs/48227411797)
+
+下文的 Docker Desktop 结果来自此前的 Windows 11 测试。用 Beta 2 发布包在 Windows 11 上复测 Stack 部署和重载仍待完成。
+
 ## 一期 · 在 PowerShell 中创建和扩展服务
 
 | 实施顺序 | 改动位置与要求 | Windows x64 验收 |
