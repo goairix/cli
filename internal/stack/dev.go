@@ -44,7 +44,7 @@ func (r *runtimeState) devCompose(alias string) (*composeFile, error) {
 func Dev(ctx context.Context, root, alias string, lang locale.Language, out io.Writer) error {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Minute)
 	defer cancel()
-	err := withRuntime(ctx, root, func(r *runtimeState) error {
+	err := withRuntime(ctx, root, false, func(r *runtimeState) error {
 		return r.reloadDev(ctx, alias, lang, out)
 	})
 	if err != nil {

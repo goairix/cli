@@ -325,6 +325,8 @@ goairix stack status
 curl -sS 'http://127.0.0.1:18080/api/catalog/v1/hello?name=Goairix'
 ```
 
+清空 Docker Desktop 后，如果要把当前引擎当作新的开发环境，在原 stack 目录执行 `goairix stack up --bootstrap`。这也适用于引擎 ID 没变、但原来的容器和托管 etcd 卷都已清空的情况。CLI 核对资源后重新初始化集群，沿用服务源码、镜像锁和本地管理端数据。新 etcd 的配置来自当前项目文件，只保存在旧 etcd 中的修改需要从备份恢复。普通 `stack up` 继续检查原引擎和卷的身份。部分卷丢失时应恢复原卷；容器已停但卷完整时直接 `stack up` 即可。
+
 首次分配托管 etcd 卷时需要 `--bootstrap`。为服务绑定 `configKey` 后，`stack up` 会读取服务的 `configs/config.yaml`（可由 `configFile` 指定），合并可选的 `seedFile` 初始覆盖项，再应用 stack 的监听、注册和发现设置。CLI 在启动服务前把这份完整 YAML 写入缺失的 key。
 
 在终端运行 `goairix stack up --lang=zh` 可以看到当前正在为哪些服务构建镜像、正在启动或复用哪个容器，以及正在等待哪个服务就绪。`goairix stack down --lang=zh` 会逐项显示正在停止的容器和正在移除的网络。两条命令都在成功后显示完成提示。标准输出重定向到文件或管道时保持静默，脚本可通过退出码判断结果，错误仍写入标准错误。

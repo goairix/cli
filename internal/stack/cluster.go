@@ -74,10 +74,7 @@ func (r *runtimeState) planClusters(ctx context.Context, m Manifest, bootstrap b
 			if !bootstrap {
 				return nil, fmt.Errorf("first allocation for %s requires up --bootstrap", alias)
 			}
-			c = clusterRecord{Owner: r.Owner, Daemon: r.Daemon, Project: r.Project, Alias: alias, Phase: "allocating", Token: rand.Text(), Volumes: map[string]string{}, Members: map[string]string{}}
-			for i := 1; i <= b.Members; i++ {
-				c.Volumes[fmt.Sprintf("etcd-%s-%d", alias, i)] = rand.Text()
-			}
+			c = r.newCluster(alias, b.Members)
 		default:
 			return nil, err
 		}
@@ -85,6 +82,23 @@ func (r *runtimeState) planClusters(ctx context.Context, m Manifest, bootstrap b
 	}
 	return out, nil
 }
+func (r *runtimeState) newCluster(alias string, members int) clusterRecord {
+	c := clusterRecord{
+		Owner:   r.Owner,
+		Daemon:  r.Daemon,
+		Project: r.Project,
+		Alias:   alias,
+		Phase:   "allocating",
+		Token:   rand.Text(),
+		Volumes: map[string]string{},
+		Members: map[string]string{},
+	}
+	for i := 1; i <= members; i++ {
+		c.Volumes[fmt.Sprintf("etcd-%s-%d", alias, i)] = rand.Text()
+	}
+	return c
+}
+
 func (c *clusterRecord) compose(doc *composeFile, image string) {
 	peers := []string{}
 	for _, m := range keys(c.Volumes) {
@@ -115,7 +129,7 @@ func (r *runtimeState) allocateClusters(ctx context.Context, l imageLock, cluste
 			}
 			if a.ID == "" {
 				if c.Phase != "allocating" {
-					return fmt.Errorf("original volume %s is missing; restore it", name)
+					return fmt.Errorf("original volume %s is missing; restore it, or use stack up --bootstrap if all stack containers and managed volumes were cleared", name)
 				}
 			} else {
 				if a.Labels[ownerLabel] != c.Owner || a.Labels[volumeIDLabel] != c.Volumes[member] {

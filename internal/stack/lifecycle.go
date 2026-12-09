@@ -57,6 +57,7 @@ type runtimeState struct {
 	Managed                                map[string]Backend
 	root, dir, history, composeOverride    string
 	progress                               lifecycleProgress
+	changedDaemon                          bool
 }
 
 type lifecycleProgress struct {
@@ -120,6 +121,10 @@ func (r *runtimeState) save(stage string) error {
 
 func stackProject(m Manifest) string { return "goairix-" + m.Name }
 func readRuntime(ctx context.Context, root string, project string) (*runtimeState, error) {
+	return openRuntime(ctx, root, project, false)
+}
+
+func openRuntime(ctx context.Context, root, project string, bootstrap bool) (*runtimeState, error) {
 	daemon, err := docker(ctx, "info", "--format", "{{.ID}}")
 	if err != nil {
 		return nil, err
@@ -131,8 +136,13 @@ func readRuntime(ctx context.Context, root string, project string) (*runtimeStat
 	if e != nil && !errors.Is(e, os.ErrNotExist) {
 		return nil, e
 	}
-	if e == nil && string(prior) != daemon {
-		return nil, errors.New("recorded Docker daemon differs from the recorded stack daemon")
+	changed := e == nil && string(prior) != daemon
+	if changed && !bootstrap {
+		return nil, locale.Errorf(
+			"Docker daemon changed from %q to %q; reconnect the original daemon, or run stack up --bootstrap for a cleared stack",
+			"Docker 引擎已从 %q 变为 %q，请连接原引擎，或在确认已清空后运行 stack up --bootstrap",
+			string(prior), daemon,
+		)
 	}
 	dataDir, err := os.UserConfigDir()
 	if err != nil {
@@ -141,7 +151,16 @@ func readRuntime(ctx context.Context, root string, project string) (*runtimeStat
 	if !validName(strings.TrimPrefix(project, "goairix-")) {
 		return nil, errors.New("invalid recorded project name")
 	}
-	r := &runtimeState{Project: project, Daemon: daemon, Owner: digest([]byte(root)), Resources: map[string][]resourceRecord{}, root: root, dir: filepath.Join(root, ".goairix"), history: filepath.Join(dataDir, "goairix", "stacks", digest([]byte(daemon)), project)}
+	r := &runtimeState{
+		Project:       project,
+		Daemon:        daemon,
+		Owner:         digest([]byte(root)),
+		Resources:     map[string][]resourceRecord{},
+		changedDaemon: changed,
+		root:          root,
+		dir:           filepath.Join(root, ".goairix"),
+		history:       filepath.Join(dataDir, "goairix", "stacks", digest([]byte(daemon)), project),
+	}
 	return r, nil
 }
 
@@ -183,7 +202,7 @@ func runtimeProject(root string) (string, error) {
 	return stackProject(m), err
 }
 
-func withRuntime(ctx context.Context, root string, fn func(*runtimeState) error) error {
+func withRuntime(ctx context.Context, root string, bootstrap bool, fn func(*runtimeState) error) error {
 	return WithStackLock(ctx, root, func() error {
 		real, err := canonicalPath(root)
 		if err != nil {
@@ -193,7 +212,7 @@ func withRuntime(ctx context.Context, root string, fn func(*runtimeState) error)
 		if err != nil {
 			return err
 		}
-		r, err := readRuntime(ctx, real, project)
+		r, err := openRuntime(ctx, real, project, bootstrap)
 		if err != nil {
 			return err
 		}
@@ -379,7 +398,7 @@ func Up(ctx context.Context, root string, bootstrap bool, lang locale.Language, 
 	defer cancel()
 	progress := lifecycleProgress{lang: lang, out: out}
 	progress.report("Preparing stack deployment…", "正在准备部署 stack…")
-	return withRuntime(ctx, root, func(r *runtimeState) error {
+	return withRuntime(ctx, root, bootstrap, func(r *runtimeState) error {
 		r.progress = progress
 		err := r.apply(ctx, bootstrap)
 		if err != nil {
@@ -410,15 +429,20 @@ func (r *runtimeState) apply(ctx context.Context, bootstrap bool) error {
 	if err = saveFile(filepath.Join(r.dir, "project"), []byte(r.Project)); err != nil {
 		return err
 	}
+	clusters, err := r.planClusters(ctx, m, bootstrap)
+	if err != nil {
+		return err
+	}
+	if bootstrap {
+		if err = r.bootstrapCleared(ctx, m, clusters); err != nil {
+			return err
+		}
+	}
 	if err = saveFile(filepath.Join(r.dir, "daemon"), []byte(r.Daemon)); err != nil {
 		return err
 	}
 	r.progress.report("Resolving stack images…", "正在解析 stack 镜像…")
 	l, err := lockImages(ctx, r.root, m)
-	if err != nil {
-		return err
-	}
-	clusters, err := r.planClusters(ctx, m, bootstrap)
 	if err != nil {
 		return err
 	}
@@ -849,7 +873,7 @@ func Down(ctx context.Context, root string, lang locale.Language, out io.Writer)
 	defer cancel()
 	progress := lifecycleProgress{lang: lang, out: out}
 	progress.report("Preparing to stop stack…", "正在准备停止 stack…")
-	return withRuntime(ctx, root, func(r *runtimeState) error {
+	return withRuntime(ctx, root, false, func(r *runtimeState) error {
 		r.progress = progress
 		if err := r.stopUnused(ctx, map[string]bool{}); err != nil {
 			return err

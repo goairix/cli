@@ -31,7 +31,7 @@ description: 用 goairix CLI 创建 Go 服务、追加组件和 DDD 模块，或
 
 非交互运行 `stack service new` 时，CLI 在 stack 根目录的 `.go/` 安装并复用所需的最低 Go 版本。交互运行时可以选择已有的同版本或更高版本 SDK。网络需要代理时，把 `HTTPS_PROXY` 传给本次命令。
 
-首次分配托管 etcd 数据卷时使用 `goairix stack up --bootstrap`。日常启动用 `goairix stack up`，`goairix stack down` 会保留数据卷。终端会显示启停进度。脚本重定向标准输出时以退出码判断成功，失败原因见标准错误。要读取部署报告，使用 `goairix stack status`。
+首次分配托管 etcd 卷，或明确要在已清空的 Docker 引擎上重新部署时，使用 `goairix stack up --bootstrap`。重新初始化要求当前引擎上该 stack 的容器和托管卷都已清空。只丢失部分卷时应恢复原卷。新集群从项目配置初始化，旧 etcd 中单独修改的值需从备份恢复。日常启动用 `goairix stack up`，`goairix stack down` 会保留数据卷。终端会显示启停进度。脚本重定向标准输出时以退出码判断成功，失败原因见标准错误。要读取部署报告，使用 `goairix stack status`。
 
 ## 让改动生效
 

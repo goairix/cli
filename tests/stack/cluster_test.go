@@ -81,14 +81,23 @@ func TestStackManagedCluster(t *testing.T) {
 				t.Fatal(err)
 			}
 			f.run("docker", "volume", "rm", vol)
-			for _, flags := range [][]string{{}, {"--bootstrap"}} {
-				out, err := localRun(f.root, nil, f.cli, append([]string{"stack", "up"}, flags...)...)
-				if err == nil || !strings.Contains(out, "missing") {
-					t.Fatalf("missing volume accepted: %v %s", err, out)
+			if out, err := localRun(f.root, nil, f.cli, "stack", "up"); err == nil || !strings.Contains(out, "missing") {
+				t.Fatalf("missing volume accepted without bootstrap: %v %s", err, out)
+			}
+			if members == 3 {
+				if out, err := localRun(f.root, nil, f.cli, "stack", "up", "--bootstrap"); err == nil || !strings.Contains(out, "remains") {
+					t.Fatalf("partial cluster reset: %v %s", err, out)
 				}
-				if _, err = localRun("", nil, "docker", "volume", "inspect", vol); err == nil {
-					t.Fatal("missing volume was recreated")
+				if _, err := localRun("", nil, "docker", "volume", "inspect", vol); err == nil {
+					t.Fatal("missing member recreated beside surviving members")
 				}
+			} else {
+				f.run(f.cli, "stack", "up", "--bootstrap")
+				if got := ctl("get", "/test/preserved", "--print-value-only"); got != "" || ctl("member", "list") == ids {
+					t.Fatal("cleared cluster did not get a fresh identity and keyspace")
+				}
+				f.run(f.cli, "stack", "down")
+				f.run("docker", "volume", "rm", vol)
 			}
 			f.run("docker", "volume", "create", "--label", "io.goairix.stack.owner="+f.owner, vol)
 			for _, flags := range [][]string{{}, {"--bootstrap"}} {
@@ -186,4 +195,43 @@ case "$PHASE:$1:$*" in bootstrapping:compose:*" up --no-start "*) kill -KILL "$P
 			}
 		})
 	}
+}
+
+// A changed daemon must stay rejected until explicit bootstrap and an empty target
+// are both proved. Use a stopped stack and a disposable labeled volume.
+func TestBootstrapAfterDaemonChange(t *testing.T) {
+	f := newRuntimeFixture(t)
+	marker := filepath.Join(f.root, ".goairix", "daemon")
+	dir := filepath.Dir(marker)
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(marker, []byte("cleared-engine"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		// Restore only our injected marker so the fixture can also clean up a failed test.
+		if data, err := os.ReadFile(marker); err == nil && string(data) == "cleared-engine" {
+			if err := os.Remove(marker); err != nil {
+				t.Error(err)
+			}
+		}
+	})
+	if out, err := localRun(f.root, nil, f.cli, "stack", "up"); err == nil || !strings.Contains(out, "--bootstrap") {
+		t.Fatalf("ordinary up after engine change: %v %s", err, out)
+	}
+	volume := f.project + "-leftover"
+	f.run("docker", "volume", "create", "--label", "io.goairix.stack.owner="+f.owner, volume)
+	if out, err := localRun(f.root, nil, f.cli, "stack", "up", "--bootstrap"); err == nil || !strings.Contains(out, volume) {
+		t.Fatalf("bootstrap with a surviving volume: %v %s", err, out)
+	}
+	if b, err := os.ReadFile(marker); err != nil || string(b) != "cleared-engine" {
+		t.Fatalf("rejected bootstrap changed daemon: %v %q", err, b)
+	}
+	f.run("docker", "volume", "rm", volume)
+	f.run(f.cli, "stack", "up", "--bootstrap")
+	if b, err := os.ReadFile(marker); err != nil || string(b) != f.run("docker", "info", "--format", "{{.ID}}") {
+		t.Fatalf("daemon after bootstrap: %v %q", err, b)
+	}
+	f.run(f.cli, "stack", "up")
 }
