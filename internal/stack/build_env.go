@@ -5,13 +5,14 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 )
 
 // buildEnvRules also protects runtime files bound to another service in the same stack.
 func buildEnvRules(root, contextDir string, services map[string]Service) ([]string, error) {
-	contextInfo, err := os.Stat(contextDir)
+	contextInfo, err := buildDirectoryInfo(contextDir)
 	if err != nil {
 		return nil, err
 	}
@@ -39,10 +40,24 @@ func buildEnvRules(root, contextDir string, services map[string]Service) ([]stri
 	return rules, nil
 }
 
+// On Windows, Stat(path) may defer the identity lookup until SameFile, where
+// a sharing error is indistinguishable from two different directories.
+func buildDirectoryInfo(dir string) (os.FileInfo, error) {
+	if runtime.GOOS != "windows" {
+		return os.Stat(dir)
+	}
+	f, err := os.Open(dir)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = f.Close() }()
+	return f.Stat()
+}
+
 func envRuleForContext(contextInfo os.FileInfo, path string) (string, error) {
 	// Compare directory identities so case aliases and symlinks cannot hide an in-context file.
 	for dir := filepath.Dir(path); ; dir = filepath.Dir(dir) {
-		info, err := os.Stat(dir)
+		info, err := buildDirectoryInfo(dir)
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
 			return "", err
 		}

@@ -1,7 +1,7 @@
 {
   "format": 3,
-  "version": "v0.7.2",
-  "app_commit": "324538fb1bd7300a8465741fec04c6d3ad7e3d22",
+  "version": "v0.8.0-beta.2",
+  "app_commit": "48f8afc67c670f680a5e0dab9fe91ceaed7cb1c8",
   "catalog": {
     "components": {
       "config-center": {
@@ -197,7 +197,7 @@
       "mode": 420
     },
     {
-      "source": "base/.gitattributes",
+      "source": "base/.gitattributes.tmpl",
       "target": ".gitattributes",
       "component": "base",
       "mode": 420
@@ -699,6 +699,12 @@
       "target": "scripts/hooks/pre-commit",
       "component": "base",
       "mode": 493
+    },
+    {
+      "source": "base/scripts/install-hooks.cmd",
+      "target": "scripts/install-hooks.cmd",
+      "component": "base",
+      "mode": 420
     },
     {
       "source": "base/scripts/install-hooks.sh",

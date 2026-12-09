@@ -23,17 +23,19 @@ type composeFile struct {
 }
 
 func privateDir(path string) error {
-	if err := os.Mkdir(path, 0700); err != nil && !errors.Is(err, os.ErrExist) {
+	parent, err := os.OpenRoot(filepath.Dir(path))
+	if err != nil {
+		return err
+	}
+	defer func() { _ = parent.Close() }()
+	if err := mkdirPrivateAt(parent, filepath.Base(path)); err != nil && !errors.Is(err, os.ErrExist) {
 		return err
 	}
 	fi, err := os.Lstat(path)
 	if err != nil {
 		return err
 	}
-	if !fi.IsDir() || fi.Mode().Perm()&0077 != 0 {
-		return fmt.Errorf("expected a private directory at %s", path)
-	}
-	return nil
+	return checkPrivateDir(path, fi)
 }
 
 func immutableConfig(dir, alias string, data []byte) (string, error) {

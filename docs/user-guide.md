@@ -6,7 +6,7 @@
 
 ## 安装与命令速查
 
-生成服务需要 macOS 或 Linux、Git，以及能下载 Go 模块和生成工具的网络或缓存。服务模板要求 Go 1.26.11 或更高版本。启动 stack 还需要运行中的 Docker 和支持现代 Compose Specification 的 `docker compose` 插件。单独创建、开发或测试 HTTP 服务时可以直接使用 Go。
+生成服务需要 macOS、Linux 或 Windows x64、Git，以及能下载 Go 模块和生成工具的网络或缓存。服务模板要求 Go 1.26.11 或更高版本。启动 stack 还需要运行中的 Docker 和支持现代 Compose Specification 的 `docker compose` 插件。单独创建、开发或测试 HTTP 服务时可以直接使用 Go。
 
 ```sh
 go install github.com/goairix/cli/cmd/goairix@latest
@@ -34,11 +34,28 @@ goairix help
 
 交互模式按回车接受方括号中的默认值，可用退格键修改输入，按 Ctrl+C 退出向导。自动化脚本使用完整参数。表中 `[ ]` 表示可选参数，执行时省略方括号。
 
+### 在 Windows PowerShell 中运行
+
+在本地 NTFS 工作目录使用 Go 1.26.11 或更高版本及 Git for Windows。确保 PowerShell 能找到 `git.exe` 和 `go.exe`。CLI 会调用 Git 自带的 shell 运行模板生成器。
+
+```powershell
+goairix new greeter --go-module example.com/team/greeter --components http
+Set-Location greeter
+$env:GOWORK = 'off'
+go run .
+```
+
+在另一个 PowerShell 窗口执行 `Invoke-RestMethod 'http://127.0.0.1:8080/v1/hello?name=Windows'`。维护已有项目时，可从项目目录运行 `goairix add health` 和 `goairix module add orders`。
+
+旧项目若在检出后提示 shell 脚本含有 `\r`，在项目的 `.gitattributes` 中为 `*.sh` 和 `scripts/hooks/*` 设置 `text eol=lf`，将对应脚本保存为 LF 后再运行。
+
+Windows x64 上运行 Stack 时，将 Docker Desktop 切换为 Linux 容器模式。Windows 11 上已实测服务部署、HTTP 访问、按需重载和故障恢复。[Windows 验证范围](windows-support.md)
+
 ### 选择 stack 的 Go 工具链
 
 交互运行 `goairix stack service new` 时，CLI 列出本机满足最低版本的 Go SDK，显示版本和安装路径。输入对应编号即可使用该版本。生成工具、Wire 和最终构建都使用所选 SDK，终端默认的 Go 版本保持原样。
 
-直接回车或输入 `0`、没有合适的本机版本，或使用非交互命令时，CLI 使用 stack 私有的 SDK。内置下载支持 macOS 和 Linux 的 amd64、arm64。首次从 Go 官方下载最低版本，校验后安装到 `goairix.stack.yaml` 同级的 `.go/go1.26.11.<系统>-<架构>/`。同一 stack 后续创建服务时会校验并复用这份 SDK。`.go/` 由 Git 忽略，`--dry-run` 可以离线预览。
+直接回车或输入 `0`、没有合适的本机版本，或使用非交互命令时，CLI 使用 stack 私有的 SDK。内置下载支持 macOS 和 Linux 的 amd64、arm64，以及 Windows x64。首次从 Go 官方下载最低版本，校验后安装到 `goairix.stack.yaml` 同级的 `.go/go1.26.11.<系统>-<架构>/`。同一 stack 后续创建服务时会校验并复用这份 SDK。`.go/` 由 Git 忽略，`--dry-run` 可以离线预览。
 
 如果需要代理，在 stack 根目录只为本次命令传入代理地址。下面的端口按本机代理调整。
 
@@ -382,6 +399,8 @@ goairix stack dev catalog
 ```
 
 重载使用当前工作区的代码（含未提交的修改）及绑定的 `envFile`，沿用已部署的端口和网络。只重载选中的服务，输入相同时复用运行中的容器。
+
+从旧版 CLI 升级后，首次 `stack up` 或 `stack dev` 会按新的镜像比对方式重建相应的本地构建容器。后续构建若仅更新了 BuildKit 的构建证明，运行中的服务会继续复用。
 
 | 改了什么 | 怎样生效 |
 | --- | --- |

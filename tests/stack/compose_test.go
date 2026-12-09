@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -56,6 +57,9 @@ func newRuntimeFixture(t *testing.T) runtimeFixture {
 	base := t.TempDir()
 	name := "e2e-" + strings.ToLower(rand.Text()[:12])
 	cli := filepath.Join(base, "goairix")
+	if runtime.GOOS == "windows" {
+		cli += ".exe"
+	}
 	if out, err := localRun("../..", []string{"GOWORK=off"}, "go", "build", "-o", cli, "./cmd/goairix"); err != nil {
 		t.Fatalf("build: %v %s", err, out)
 	}

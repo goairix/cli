@@ -15,11 +15,7 @@ import (
 )
 
 func syncDirectory(r *os.Root, path string) error {
-	f, err := r.Open(path)
-	if err != nil {
-		return err
-	}
-	return errors.Join(f.Sync(), f.Close())
+	return scaffold.SyncDirectory(r, path)
 }
 
 // replaceFile syncs contents before rename and the directory afterwards.

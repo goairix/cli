@@ -713,7 +713,12 @@ func (r *runtimeState) serviceInput(ctx context.Context, body map[string]any) (s
 	if !ok {
 		return "", errors.New("runtime service needs an explicit image")
 	}
-	id, err := docker(ctx, "image", "inspect", "--format", "{{.Id}}", image)
+	format := "{{.Id}}"
+	if body["build"] != nil {
+		// BuildKit can change the provenance digest on a cached build with identical runtime contents.
+		format = "{{.Os}}/{{.Architecture}} {{json .RootFS}} {{json .Config}}"
+	}
+	id, err := docker(ctx, "image", "inspect", "--format", format, image)
 	if err != nil {
 		return "", err
 	}

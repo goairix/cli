@@ -13,6 +13,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 
@@ -32,7 +33,18 @@ type fileState struct {
 }
 
 func (s fileState) equal(o fileState) bool {
-	return s.Present == o.Present && s.Mode == o.Mode && bytes.Equal(s.Data, o.Data)
+	return s.Present == o.Present && diskMode(s.Mode) == diskMode(o.Mode) && bytes.Equal(s.Data, o.Data)
+}
+
+// Windows reports regular-file permissions from the read-only attribute alone.
+func diskMode(mode fs.FileMode) fs.FileMode {
+	if runtime.GOOS == "windows" {
+		if mode&0200 != 0 {
+			return 0666
+		}
+		return 0444
+	}
+	return mode
 }
 
 type replacement struct {
@@ -56,9 +68,18 @@ type ChangeSet struct {
 
 func (c ChangeSet) Paths() []string { return slices.Sorted(maps.Keys(c.files)) }
 
+// Plan and journal names use slash-separated paths even on Windows.
+func projectFilePath(name string) bool {
+	if name == "." {
+		return false
+	}
+	_, err := filepath.Localize(name)
+	return err == nil
+}
+
 // Reject links in every component, even a dangling link at the intended destination.
 func readState(root *os.Root, name string) (fileState, error) {
-	if !fs.ValidPath(name) || name == "." {
+	if !projectFilePath(name) {
 		return fileState{}, fmt.Errorf("invalid project path %q", name)
 	}
 	parts := strings.Split(name, "/")
@@ -228,7 +249,7 @@ func PlanAdd(ctx context.Context, root string, requested []string) (ChangeSet, e
 		if err != nil {
 			return c, err
 		}
-		if !bytes.Equal(f.Data, original.Data) {
+		if !sameTemplateText(f.Data, original.Data) {
 			helloChanged = true
 			if !declaresType(f.Data, core.declaration) {
 				helloUnavailable = true
@@ -317,7 +338,7 @@ func PlanAdd(ctx context.Context, root string, requested []string) (ChangeSet, e
 			conflicts = append(conflicts, fmt.Errorf("%s: locally removed; component needs this file", k))
 			continue
 		case bok && !aok:
-			if !bytes.Equal(actual.Data, before.Data) {
+			if !sameTemplateText(actual.Data, before.Data) {
 				conflicts = append(conflicts, fmt.Errorf("%s: locally edited file would be removed", k))
 				continue
 			}
@@ -325,10 +346,15 @@ func PlanAdd(ctx context.Context, root string, requested []string) (ChangeSet, e
 			if bok || strings.HasPrefix(k, "configs/") && path.Ext(k) == ".yaml" {
 				var data []byte
 				var keys []string
+				local, crlf := checkoutText(actual.Data)
+				if crlf {
+					before.Data, _ = checkoutText(before.Data)
+					after.Data, _ = checkoutText(after.Data)
+				}
 				if disableNewPublication && k == "configs/config.yaml" {
-					data, keys, err = mergeYAML(k, before.Data, actual.Data, after.Data, true)
+					data, keys, err = mergeYAML(k, before.Data, local, after.Data, true)
 				} else {
-					data, keys, err = mergeContent(k, before.Data, actual.Data, after.Data)
+					data, keys, err = mergeContent(k, before.Data, local, after.Data)
 				}
 				if k == "README.md" && errors.Is(err, errOverlappingEdits) {
 					c.Notes = append(c.Notes, readmeNote)
@@ -337,6 +363,9 @@ func PlanAdd(ctx context.Context, root string, requested []string) (ChangeSet, e
 				if err != nil {
 					conflicts = append(conflicts, err)
 					continue
+				}
+				if crlf {
+					data = bytes.ReplaceAll(data, []byte("\n"), []byte("\r\n"))
 				}
 				next.Data = data
 				for _, key := range keys {

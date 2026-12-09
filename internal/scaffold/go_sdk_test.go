@@ -1,29 +1,50 @@
 package scaffold
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
 
 func TestSelectedGoSDKReachesDirectAndNestedCommands(t *testing.T) {
-	sdk, dir := t.TempDir(), t.TempDir()
+	if os.Getenv("GOAIRIX_TEST_SDK_CHILD") == "1" {
+		log, err := os.OpenFile("sdk.log", os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0600)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = fmt.Fprintln(log, os.Getenv("GOROOT"), os.Getenv("GOTOOLCHAIN"), os.Getenv("GOWORK"))
+		if closeErr := log.Close(); err != nil || closeErr != nil {
+			t.Fatal(err, closeErr)
+		}
+		return
+	}
+	sdk, dir := filepath.Join(t.TempDir(), "测试 SDK"), t.TempDir()
 	bin := filepath.Join(sdk, "bin")
-	if err := os.Mkdir(bin, 0700); err != nil {
+	self, err := os.Executable()
+	if err != nil {
 		t.Fatal(err)
 	}
-	script := "#!/bin/sh\nprintf '%s\\n' \"$GOROOT $GOTOOLCHAIN $GOWORK\" >> sdk.log\n"
-	if err := os.WriteFile(filepath.Join(bin, "go"), []byte(script), 0700); err != nil {
+	program, err := os.ReadFile(self)
+	if err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("PATH", t.TempDir())
+	goName := "go"
+	if runtime.GOOS == "windows" {
+		goName += ".exe"
+	}
+	writeFixture(t, bin, goName, program, 0700)
+	const child = "-test.run=^TestSelectedGoSDKReachesDirectAndNestedCommands$"
+	writeFixture(t, dir, "nested script.sh", []byte("#!/bin/sh\nexec go '"+child+"'\n"), 0700)
+	t.Setenv("GOAIRIX_TEST_SDK_CHILD", "1")
 	t.Setenv("GOROOT", "/default/sdk")
 	t.Setenv("GOTOOLCHAIN", "go1.25.6")
-	if err := goSDK(sdk).run(t.Context(), dir, "go"); err != nil {
+	if err := goSDK(sdk).run(t.Context(), dir, "go", child); err != nil {
 		t.Fatal(err)
 	}
-	if err := goSDK(sdk).run(t.Context(), dir, "/bin/sh", "-c", "go"); err != nil {
+	if err := goSDK(sdk).script(t.Context(), dir, filepath.Join(dir, "nested script.sh")); err != nil {
 		t.Fatal(err)
 	}
 	log, err := os.ReadFile(filepath.Join(dir, "sdk.log"))

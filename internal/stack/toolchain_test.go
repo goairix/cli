@@ -2,6 +2,7 @@ package stack
 
 import (
 	"archive/tar"
+	"archive/zip"
 	"bytes"
 	"compress/gzip"
 	"crypto/sha256"
@@ -13,6 +14,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -42,6 +44,22 @@ func TestStackGoMinimumMatchesGeneratedModule(t *testing.T) {
 	}
 }
 
+// The discovery fixture runs as a native executable on each supported host.
+func TestMain(m *testing.M) {
+	if os.Getenv("GOAIRIX_TEST_GO_ENV") == "1" {
+		if os.Getenv("GOTOOLCHAIN") != "local" || os.Getenv("GOWORK") != "off" {
+			os.Exit(1)
+		}
+		data, err := os.ReadFile(os.Args[0] + ".json")
+		if err != nil {
+			os.Exit(1)
+		}
+		_, _ = os.Stdout.Write(data)
+		return
+	}
+	os.Exit(m.Run())
+}
+
 func TestLocalGoSelectionIsOfflineAndRespectsMinimum(t *testing.T) {
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
@@ -52,15 +70,33 @@ func TestLocalGoSelectionIsOfflineAndRespectsMinimum(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("GOAIRIX_TEST_GO_ENV", "1")
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Windows holds the running test image open, including any hard links to it.
+	image, err := os.ReadFile(executable)
+	if err != nil {
+		t.Fatal(err)
+	}
+	binary := "go"
+	if runtime.GOOS == "windows" {
+		binary += ".exe"
+	}
 	t.Setenv("GOROOT", "")
 	t.Setenv("GOMODCACHE", "")
 	t.Setenv("GOTOOLCHAIN", "go1.25.6")
 	fake := func(root, version string) string {
 		t.Helper()
-		file := filepath.Join(root, "bin", "go")
-		env, _ := json.Marshal(map[string]string{"GOVERSION": version, "GOROOT": root})
-		writeTestFile(t, file, "#!/bin/sh\n[ \"$GOTOOLCHAIN\" = local ] && [ \"$GOWORK\" = off ] || exit 1\necho '"+string(env)+"'\n")
-		if err := os.Chmod(file, 0700); err != nil {
+		file := filepath.Join(root, "bin", binary)
+		env, err := json.Marshal(map[string]string{"GOVERSION": version, "GOROOT": root})
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeTestFile(t, file+".json", string(env))
+		if err := os.WriteFile(file, image, 0700); err != nil {
 			t.Fatal(err)
 		}
 		return filepath.Dir(file)
@@ -85,19 +121,39 @@ func TestLocalGoSelectionIsOfflineAndRespectsMinimum(t *testing.T) {
 }
 
 func TestStackSDKDownloadAndOfflineReuse(t *testing.T) {
+	for _, ext := range []string{".tar.gz", ".zip"} {
+		t.Run(ext, func(t *testing.T) { testStackSDKDownloadAndOfflineReuse(t, ext) })
+	}
+}
+
+func testStackSDKDownloadAndOfflineReuse(t *testing.T, ext string) {
 	cache := t.TempDir()
 	data := "fixture go"
 	var buf bytes.Buffer
-	gz := gzip.NewWriter(&buf)
-	w := tar.NewWriter(gz)
-	if err := w.WriteHeader(&tar.Header{Name: "go/bin/go", Mode: 0755, Size: int64(len(data))}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := io.WriteString(w, data); err != nil {
-		t.Fatal(err)
-	}
-	if err := errors.Join(w.Close(), gz.Close()); err != nil {
-		t.Fatal(err)
+	if ext == ".zip" {
+		w := zip.NewWriter(&buf)
+		f, err := w.Create("go/bin/go")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := io.WriteString(f, data); err != nil {
+			t.Fatal(err)
+		}
+		if err := w.Close(); err != nil {
+			t.Fatal(err)
+		}
+	} else {
+		gz := gzip.NewWriter(&buf)
+		w := tar.NewWriter(gz)
+		if err := w.WriteHeader(&tar.Header{Name: "go/bin/go", Mode: 0755, Size: int64(len(data))}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := io.WriteString(w, data); err != nil {
+			t.Fatal(err)
+		}
+		if err := errors.Join(w.Close(), gz.Close()); err != nil {
+			t.Fatal(err)
+		}
 	}
 	tree, err := dirhash.Hash1([]string{"go/bin/go"}, func(string) (io.ReadCloser, error) { return io.NopCloser(strings.NewReader(data)), nil })
 	if err != nil {
@@ -106,24 +162,25 @@ func TestStackSDKDownloadAndOfflineReuse(t *testing.T) {
 	release := goRelease{fmt.Sprintf("%x", sha256.Sum256(buf.Bytes())), tree}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(buf.Bytes()) }))
 	defer srv.Close()
+	url := srv.URL + "/test" + ext
 	bad := goRelease{"invalid", tree}
-	if _, err := bad.install(t.Context(), cache, "test", srv.URL); err == nil {
+	if _, err := bad.install(t.Context(), cache, "test", url); err == nil {
 		t.Fatal("accepted corrupt download")
 	}
 	entries, err := os.ReadDir(cache)
 	if err != nil || len(entries) != 0 {
 		t.Fatalf("partial installation: %v, %v", entries, err)
 	}
-	sdk, err := release.install(t.Context(), cache, "test", srv.URL)
+	sdk, err := release.install(t.Context(), cache, "test", url)
 	if err != nil {
 		t.Fatal(err)
 	}
 	srv.Close()
-	if reused, err := release.install(t.Context(), cache, "test", srv.URL); err != nil || reused != sdk {
+	if reused, err := release.install(t.Context(), cache, "test", url); err != nil || reused != sdk {
 		t.Fatalf("offline reuse: %s, %v", reused, err)
 	}
 	writeTestFile(t, filepath.Join(sdk, "bin", "go"), "changed")
-	if _, err := release.install(t.Context(), cache, "test", srv.URL); err == nil {
+	if _, err := release.install(t.Context(), cache, "test", url); err == nil {
 		t.Fatal("accepted altered cached SDK")
 	}
 }
