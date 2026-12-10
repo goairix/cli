@@ -201,7 +201,11 @@ func (r *runtimeState) renderGateway(p Plan, services map[string]map[string]any,
 }
 
 func etcdRuntime(ctx context.Context, m Manifest, network, builder string, managed map[string]Backend) (EtcdRuntime, error) {
-	r := EtcdRuntime{Network: network, Backends: managed, Networks: map[string]string{}}
+	return etcdRuntimeWithHelper(ctx, m, network, builder, "", managed)
+}
+
+func etcdRuntimeWithHelper(ctx context.Context, m Manifest, network, builder, helperImage string, managed map[string]Backend) (EtcdRuntime, error) {
+	r := EtcdRuntime{Network: network, HelperImage: helperImage, Backends: managed, Networks: map[string]string{}}
 	if g := m.Gateway; g != nil && g.Mode == "external" && m.Network != nil {
 		if m.Registry != nil && m.Registry.HTTP != nil {
 			r.Networks["gateway http discovery"] = m.Network.External
@@ -213,27 +217,36 @@ func etcdRuntime(ctx context.Context, m Manifest, network, builder string, manag
 		}
 		r.Networks[gatewayConfigRead] = m.Network.External
 	}
-	var err error
-	r.HelperImage, err = BuildEtcdHelper(ctx, builder)
-	return r, err
+	if r.HelperImage == "" {
+		var err error
+		r.HelperImage, err = BuildEtcdHelper(ctx, builder)
+		if err != nil {
+			return r, err
+		}
+	}
+	return r, nil
 }
 
-func prepareStackRuntime(ctx context.Context, root string, p Plan, network, builder string, managed map[string]Backend) error {
+func prepareStackRuntime(ctx context.Context, root string, p Plan, network, builder string, managed map[string]Backend) (EtcdRuntime, error) {
+	return prepareStackRuntimeWithHelper(ctx, root, p, network, builder, "", managed)
+}
+
+func prepareStackRuntimeWithHelper(ctx context.Context, root string, p Plan, network, builder, helperImage string, managed map[string]Backend) (EtcdRuntime, error) {
 	m := p.Manifest
 	if len(m.Backends) == 0 {
-		return checkExternalRoutes(ctx, root, p, EtcdRuntime{})
+		return EtcdRuntime{}, checkExternalRoutes(ctx, root, p, EtcdRuntime{})
 	}
-	r, err := etcdRuntime(ctx, m, network, builder, managed)
+	r, err := etcdRuntimeWithHelper(ctx, m, network, builder, helperImage, managed)
 	if err != nil {
-		return err
+		return EtcdRuntime{}, err
 	}
 	if m.Gateway != nil && m.Gateway.Mode == "external" {
 		// Reject incompatible operator routes before writing any service configuration.
 		if err := checkExternalRoutes(ctx, root, p, r); err != nil {
-			return err
+			return EtcdRuntime{}, err
 		}
 	}
-	return SeedStackDocuments(ctx, root, p, r)
+	return r, SeedStackDocuments(ctx, root, p, r)
 }
 
 func Publish(ctx context.Context, root, alias, file string, lang locale.Language, preview func(string) error) error {

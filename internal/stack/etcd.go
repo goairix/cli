@@ -83,10 +83,29 @@ func extractEtcdHelper(dir string) error {
 	})
 }
 
-// BuildEtcdHelper builds exclusively from embedded inputs and a locked builder.
+const helperKeyLabel = "io.goairix.helper.key"
+
+func etcdHelperKey(builder string) string {
+	return digest([]byte(EtcdHelperDigest() + "\n" + builder))
+}
+
+func etcdHelperImageTag(key string) string {
+	return "goairix-local/etcd-helper:" + key[:16]
+}
+
+// BuildEtcdHelper builds exclusively from embedded inputs and a locked builder,
+// reusing a previously built local image whose inputs and builder digest match.
 func BuildEtcdHelper(ctx context.Context, builder string) (string, error) {
 	if !lockedDigest.MatchString(builder) {
 		return "", errors.New("etcd helper requires a locked builder digest")
+	}
+	key := etcdHelperKey(builder)
+	tag := etcdHelperImageTag(key)
+	if raw, err := docker(ctx, "image", "inspect", "--format", `{{.Id}} {{index .Config.Labels "`+helperKeyLabel+`"}}`, tag); err == nil {
+		id, label, ok := strings.Cut(raw, " ")
+		if ok && id != "" && label == key {
+			return id, nil
+		}
 	}
 	dir, err := os.MkdirTemp("", "goairix-etcd-helper-*")
 	if err != nil {
@@ -97,7 +116,7 @@ func BuildEtcdHelper(ctx context.Context, builder string) (string, error) {
 		return "", err
 	}
 	idFile := filepath.Join(dir, ".image-id")
-	cmd := exec.CommandContext(ctx, "docker", "build", "--iidfile", idFile, "--build-arg", "BUILDER="+builder, dir)
+	cmd := exec.CommandContext(ctx, "docker", "build", "--iidfile", idFile, "--label", helperKeyLabel+"="+key, "-t", tag, "--build-arg", "BUILDER="+builder, dir)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return "", fmt.Errorf("build etcd helper: %w: %s", err, strings.TrimSpace(string(out)))
 	}

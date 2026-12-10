@@ -282,3 +282,23 @@ func TestConditionalGoSourceRequiresFormatTwo(t *testing.T) {
 		t.Fatal("format 1 must retain its original empty file")
 	}
 }
+
+func TestEmbeddedPackCached(t *testing.T) {
+	first, err := EmbeddedPack()
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := EmbeddedPack()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.Lock != second.Lock {
+		t.Fatalf("lock mismatch: %+v vs %+v", first.Lock, second.Lock)
+	}
+	if first.FS != second.FS {
+		t.Fatal("expected EmbeddedPack to reuse cached zip.Reader")
+	}
+	if first == second {
+		t.Fatal("expected EmbeddedPack to return distinct shallow copies")
+	}
+}

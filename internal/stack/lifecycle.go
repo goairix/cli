@@ -527,13 +527,15 @@ func (r *runtimeState) apply(ctx context.Context, bootstrap bool) error {
 		}
 		r.Networks[key] = net.ID
 	}
+	var helperImage string
 	if len(clusters) > 0 {
 		for _, b := range m.Backends {
 			if b.Mode == "external" {
-				runtime, err := etcdRuntime(ctx, m, r.Network, l.Builder, nil)
+				runtime, err := etcdRuntimeWithHelper(ctx, m, r.Network, l.Builder, helperImage, nil)
 				if err != nil {
 					return err
 				}
+				helperImage = runtime.HelperImage
 				if err = VerifyExternalStackEtcd(ctx, r.root, m, runtime); err != nil {
 					return err
 				}
@@ -596,7 +598,8 @@ func (r *runtimeState) apply(ctx context.Context, bootstrap bool) error {
 		}
 	}
 	r.progress.report("Checking runtime configuration…", "正在检查运行配置…")
-	if err = prepareStackRuntime(ctx, r.root, p, r.Network, l.Builder, managed); err != nil {
+	observer, err := prepareStackRuntimeWithHelper(ctx, r.root, p, r.Network, l.Builder, helperImage, managed)
+	if err != nil {
 		return err
 	}
 	if _, ok := doc.Services["gateway"]; ok && m.Gateway != nil && m.Gateway.Mode == "managed" {
@@ -606,11 +609,7 @@ func (r *runtimeState) apply(ctx context.Context, bootstrap bool) error {
 	}
 	r.Services = observations(p)
 	if len(m.Backends) > 0 {
-		rt, e := etcdRuntime(ctx, m, r.Network, l.Builder, managed)
-		if e != nil {
-			return e
-		}
-		r.Observer = rt
+		r.Observer = observer
 	}
 	r.ObservedManifest = m
 	for i := range p.Services {

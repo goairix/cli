@@ -12,6 +12,7 @@ import (
 	"path"
 	"slices"
 	"strings"
+	"sync"
 
 	"golang.org/x/mod/module"
 	"golang.org/x/mod/semver"
@@ -333,7 +334,7 @@ func readPack(data []byte, lock TemplateLock) (*Pack, error) {
 	return &Pack{Manifest: m, FS: z, Lock: TemplateLock{Version: m.Version, SHA256: sum, AppCommit: m.AppCommit}}, nil
 }
 
-func EmbeddedPack() (*Pack, error) {
+var loadEmbeddedPack = sync.OnceValues(func() (*Pack, error) {
 	src, err := fs.Sub(templateFiles, "templates")
 	if err != nil {
 		return nil, err
@@ -343,6 +344,15 @@ func EmbeddedPack() (*Pack, error) {
 		return nil, err
 	}
 	return readPack(data.Bytes(), TemplateLock{})
+})
+
+func EmbeddedPack() (*Pack, error) {
+	p, err := loadEmbeddedPack()
+	if err != nil {
+		return nil, err
+	}
+	copy := *p
+	return &copy, nil
 }
 
 // EmbeddedCatalog reads the component choices without building the template archive.
