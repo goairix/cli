@@ -1,6 +1,7 @@
 package main
 
 import (
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -28,5 +29,16 @@ func TestTCPProbeValidation(t *testing.T) {
 		if err := challenge(t.Context(), "tcp", tc.addr, tc.timeout); err == nil {
 			t.Errorf("expected tcp probe validation error for %q %q", tc.addr, tc.timeout)
 		}
+	}
+}
+
+func TestTCPProbeConnect(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = ln.Close() }()
+	if err := challenge(t.Context(), "tcp", ln.Addr().String(), "2000"); err != nil {
+		t.Fatalf("expected tcp probe to connect to listening socket: %v", err)
 	}
 }
