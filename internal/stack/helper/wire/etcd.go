@@ -43,6 +43,7 @@ type Result struct {
 	Routes      map[string]RouteTarget
 	Instances   []PoolInstance
 	Endpoints   []Endpoint
+	Document    []byte `json:",omitempty"`
 	Revision    int64
 	Diff        string
 	Error       string
@@ -57,7 +58,7 @@ func validate(r Request) (uint64, error) {
 		return 0, errors.New("incomplete etcd credentials")
 	}
 	switch r.Operation {
-	case "routes", "route-prefix", "instances", "pool", "verify", "preview", "publish", "seed", "create", "inspect-config":
+	case "routes", "route-prefix", "instances", "pool", "verify", "preview", "publish", "seed", "create", "inspect-config", "get":
 	default:
 		return 0, errors.New("unknown etcd operation")
 	}
@@ -123,7 +124,7 @@ func Execute(ctx context.Context, r Request) (Result, error) {
 		if r.Prefix {
 			opts = append(opts, clientv3.WithPrefix(), clientv3.WithLimit(1))
 		}
-		if r.Operation != "preview" && r.Operation != "routes" && r.Operation != "route-prefix" && r.Operation != "inspect-config" {
+		if r.Operation != "preview" && r.Operation != "routes" && r.Operation != "route-prefix" && r.Operation != "inspect-config" && r.Operation != "get" {
 			opts = append(opts, clientv3.WithKeysOnly())
 		}
 		reply, err := c.Get(check, r.Key, opts...)
@@ -201,6 +202,10 @@ func Execute(ctx context.Context, r Request) (Result, error) {
 		}
 	case "preview":
 		result.Diff = redactedDiff(current, r.Document)
+	case "get":
+		if result.Revision != 0 {
+			result.Document = current
+		}
 	case "inspect-config":
 		if result.Revision != 0 {
 			err = r.CheckConfig(current)

@@ -21,7 +21,7 @@ func TestStackSeedBoundaries(t *testing.T) {
 			t.Fatalf("invalid seed %q", doc)
 		}
 	}
-	if !compatibleHelper(legacySeedHelper) || !compatibleHelper(legacyRouteHelper) || !compatibleHelper(legacyDiscoveryHelper) || compatibleHelper("unknown") {
+	if !compatibleHelper(legacySeedHelper) || !compatibleHelper(legacyRouteHelper) || !compatibleHelper(legacyDiscoveryHelper) || !compatibleHelper(legacyV081Helper) || compatibleHelper("unknown") {
 		t.Fatal("only a known helper lock may be upgraded")
 	}
 }
@@ -151,5 +151,67 @@ func TestManagedGatewayChecksOnlyStackBindings(t *testing.T) {
 	}
 	if err := req.CheckConfig([]byte(strings.Replace(reg, "type: etcd", "type: etcd, etcd: {endpoints: [http://etcd:2379], prefix: /http}", 1))); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestStackConfigGetAndDiff(t *testing.T) {
+	root := t.TempDir()
+	bin := t.TempDir()
+	script := `#!/bin/sh
+printf '%s\n' '{"Revision":7,"Document":"YXBwOgogIG5hbWU6IGNhdGFsb2cKaGVsbG86CiAgbWF4X25hbWVfcnVuZXM6IDMyCg==","Diff":"1 top-level fields added, 0 changed, 0 removed (44 -> 60 bytes)","Endpoints":[{"URL":"http://etcd-shared-1:2379","ClusterID":"1234","Key":"/shop/config/catalog","Found":true}]}'
+`
+	if err := os.WriteFile(filepath.Join(bin, "docker"), []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin)
+
+	m := Manifest{
+		SchemaVersion: 1,
+		Name:          "shop",
+		Backends:      map[string]Backend{"shared": {Driver: "etcd", Mode: "managed", Members: 1}},
+		ConfigCenter:  &ConfigCenter{Backend: "shared", KeyPrefix: "/shop/config"},
+		Services:      map[string]Service{"catalog": {Path: "catalog", ConfigKey: "/shop/config/catalog"}},
+	}
+	rt := EtcdRuntime{
+		Network:     "goairix-shop-net",
+		HelperImage: "helper",
+		Backends:    map[string]Backend{"shared": {Driver: "etcd", Mode: "managed", ClusterID: "1234", Endpoints: []string{"http://etcd-shared-1:2379"}}},
+	}
+
+	var stdout bytes.Buffer
+	if err := getStackConfig(t.Context(), root, "catalog", "", false, m, rt, &stdout); err != nil {
+		t.Fatalf("getStackConfig stdout: %v", err)
+	}
+	wantDoc := "app:\n  name: catalog\nhello:\n  max_name_runes: 32\n"
+	if stdout.String() != wantDoc {
+		t.Fatalf("got %q, want %q", stdout.String(), wantDoc)
+	}
+
+	outFile := filepath.Join(root, "catalog.yaml")
+	if err := getStackConfig(t.Context(), root, "catalog", "catalog.yaml", false, m, rt, &stdout); err != nil {
+		t.Fatalf("getStackConfig --out: %v", err)
+	}
+	gotBytes, err := os.ReadFile(outFile)
+	if err != nil || string(gotBytes) != wantDoc {
+		t.Fatalf("written file = %q, err = %v", gotBytes, err)
+	}
+	if err := getStackConfig(t.Context(), root, "catalog", "catalog.yaml", false, m, rt, &stdout); err == nil {
+		t.Fatal("expected refusal to overwrite existing file without --force")
+	}
+	if err := getStackConfig(t.Context(), root, "catalog", "catalog.yaml", true, m, rt, &stdout); err != nil {
+		t.Fatalf("getStackConfig --force: %v", err)
+	}
+
+	var diffOut bytes.Buffer
+	target := ServicePlan{
+		Alias:   "catalog",
+		Config:  []byte(wantDoc),
+		Binding: m.Services["catalog"],
+	}.remoteConfig(m.ConfigCenter)
+	if err := target.diffFile(t.Context(), root, "catalog", outFile, m, rt, locale.Chinese, &diffOut); err != nil {
+		t.Fatalf("diffFile: %v", err)
+	}
+	if !strings.Contains(diffOut.String(), "远端修订号 7") || !strings.Contains(diffOut.String(), "顶层字段新增 1 个") {
+		t.Fatalf("unexpected diff output: %q", diffOut.String())
 	}
 }

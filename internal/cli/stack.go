@@ -24,12 +24,15 @@ const stackHelpZH = `用法：goairix stack <命令>
   plan               预览部署计划
   up [--bootstrap]   启动部署环境
   dev <服务别名>      构建并重载指定服务
+  logs <目标>         查看容器日志
   status             查看运行状态
   config render      将服务或托管网关的完整配置写入新文件
+  config get         读取服务或网关在 etcd 中的当前配置
+  config diff        预览本地配置与 etcd 中远端配置的差异
   config publish     发布服务或托管网关配置
   down               停止部署环境`
 
-const stackUsage = "goairix stack init <name> | service add|new | plan | up [--bootstrap] | dev <alias> | status | config render|publish | down"
+const stackUsage = "goairix stack init <name> | service add|new | plan | up [--bootstrap] | dev <alias> | logs <target> | status | config render|get|diff|publish | down"
 
 func terminalOutput(out io.Writer) io.Writer {
 	if f, ok := out.(*os.File); ok && term.IsTerminal(int(f.Fd())) {
@@ -160,6 +163,24 @@ func stackCommand(ctx context.Context, lang locale.Language, root string, args [
 			return errors.New(commandUsage(lang, "stack dev"))
 		}
 		return stack.Dev(ctx, root, args[1], lang, out)
+	case "logs":
+		if len(args) < 2 || strings.HasPrefix(args[1], "-") {
+			return errors.New(commandUsage(lang, "stack logs"))
+		}
+		f := flag.NewFlagSet("stack logs", flag.ContinueOnError)
+		var opts stack.LogOptions
+		f.BoolVar(&opts.Follow, "f", false, lang.Text("follow log output", "持续跟踪日志输出"))
+		f.BoolVar(&opts.Follow, "follow", false, lang.Text("follow log output", "持续跟踪日志输出"))
+		f.BoolVar(&opts.Timestamps, "timestamps", false, lang.Text("show timestamps", "显示时间戳"))
+		f.StringVar(&opts.Tail, "tail", "", lang.Text("number of lines to show from the end of the logs", "从末尾显示的日志行数"))
+		f.StringVar(&opts.Since, "since", "", lang.Text("show logs since timestamp or relative duration", "显示指定时间点或时长之后的日志"))
+		if err := parseFlags(f, args[2:], lang, out); err != nil {
+			return err
+		}
+		if f.NArg() != 0 {
+			return errors.New(commandUsage(lang, "stack logs"))
+		}
+		return stack.Logs(ctx, root, args[1], opts, out, out)
 	case "up":
 		if len(args) > 2 || len(args) == 2 && args[1] != "--bootstrap" {
 			return errors.New(commandUsage(lang, "stack up"))
@@ -181,26 +202,42 @@ func stackCommand(ctx context.Context, lang locale.Language, root string, args [
 		}
 		return stack.Status(ctx, root, lang, out)
 	case "config":
-		if len(args) < 3 || (args[1] != "publish" && args[1] != "render") {
+		if len(args) < 3 {
+			return errors.New(commandUsage(lang, "stack config"))
+		}
+		switch args[1] {
+		case "render", "publish", "diff", "get":
+		default:
 			return errors.New(commandUsage(lang, "stack config"))
 		}
 		f := flag.NewFlagSet("stack config "+args[1], flag.ContinueOnError)
 		var file string
-		if args[1] == "render" {
+		var force bool
+		switch args[1] {
+		case "render":
 			f.StringVar(&file, "out", "", lang.Text("new output YAML file", "新的输出配置文件"))
-		} else {
+		case "get":
+			f.StringVar(&file, "out", "", lang.Text("optional output YAML file", "可选的输出配置文件路径"))
+			f.BoolVar(&force, "force", false, lang.Text("overwrite an existing --out file", "覆盖已存在的 --out 文件"))
+		case "publish", "diff":
 			f.StringVar(&file, "file", "", lang.Text("YAML document", "YAML 配置文件"))
 		}
 		if err := parseFlags(f, args[3:], lang, out); err != nil {
 			return err
 		}
-		if file == "" || f.NArg() != 0 {
+		if f.NArg() != 0 || (args[1] != "get" && file == "") || (force && file == "") {
 			return errors.New(commandUsage(lang, f.Name()))
 		}
-		if args[1] == "render" {
+		switch args[1] {
+		case "render":
 			return stack.RenderConfig(root, args[2], file)
+		case "get":
+			return stack.GetConfig(ctx, root, args[2], file, force, out)
+		case "diff":
+			return stack.DiffConfig(ctx, root, args[2], file, lang, out)
+		default:
+			return stack.Publish(ctx, root, args[2], file, lang, func(message string) error { _, err := fmt.Fprintln(out, message); return err })
 		}
-		return stack.Publish(ctx, root, args[2], file, lang, func(message string) error { _, err := fmt.Fprintln(out, message); return err })
 	case "plan":
 		if len(args) != 1 {
 			return errors.New(commandUsage(lang, "stack plan"))

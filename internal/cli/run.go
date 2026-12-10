@@ -56,7 +56,7 @@ func Run(ctx context.Context, root string, args []string, in io.Reader, out io.W
 		return err
 	}
 	help := lang.Text(usage, helpZH) + "\n\n" +
-		lang.Text("--lang=en|zh  Prompt language (default: en)", "--lang=en|zh  提示语言（默认为英文）")
+		lang.Text("--lang=en|zh  Prompt language (default: en, or GOAIRIX_LANG)", "--lang=en|zh  提示语言（默认为英文，也可用 GOAIRIX_LANG 设置）")
 	if len(args) == 0 {
 		return errors.New(help)
 	}

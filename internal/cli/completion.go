@@ -69,7 +69,10 @@ var commandOptions = map[string][]string{
 	"stack service add":    {"-as", "-repo", "-branch", "-dry-run"},
 	"stack service new":    {"-go-module", "-components", "-dir", "-repo", "-branch", "-dry-run"},
 	"stack up":             {"--bootstrap"},
+	"stack logs":           {"-f", "-follow", "-tail", "-since", "-timestamps"},
 	"stack config publish": {"-file"},
+	"stack config diff":    {"-file"},
+	"stack config get":     {"-out", "-force"},
 	"stack config render":  {"-out"},
 }
 
@@ -83,7 +86,7 @@ func longOption(key string) string {
 // Flags on these commands follow a required service, module, or project argument.
 func optionsAt(path string, positional []string, word string) []string {
 	switch path {
-	case "new", "module add", "stack init", "stack service new", "stack service add", "stack config publish", "stack config render":
+	case "new", "module add", "stack init", "stack service new", "stack service add", "stack logs", "stack config publish", "stack config diff", "stack config get", "stack config render":
 		if len(positional) == 0 {
 			return nil
 		}
@@ -186,7 +189,7 @@ func writeCompletions(root string, words []string, out io.Writer) error {
 			if len(c.positional) == 0 {
 				candidates = []string{":directories"}
 			}
-		case "stack dev", "stack config publish", "stack config render":
+		case "stack dev", "stack logs", "stack config publish", "stack config diff", "stack config get", "stack config render":
 			if len(c.positional) == 0 {
 				candidates = serviceChoices(root, c.path)
 			}
@@ -229,14 +232,19 @@ func serviceChoices(root, path string) []string {
 	if err != nil {
 		return nil
 	}
+	needsConfigKey := path == "stack config publish" || path == "stack config diff" || path == "stack config get"
 	var names []string
 	for name, service := range m.Services {
-		if path != "stack config publish" || service.ConfigKey != "" {
+		if !needsConfigKey || service.ConfigKey != "" {
 			names = append(names, name)
 		}
 	}
-	if g := m.Gateway; g != nil && g.Mode == "managed" && (path != "stack config publish" || g.ConfigFrom.Type == "etcd") {
-		names = append(names, "gateway")
+	if g := m.Gateway; g != nil {
+		if g.Mode == "managed" && (!needsConfigKey || g.ConfigFrom.Type == "etcd") {
+			names = append(names, "gateway")
+		} else if path == "stack config get" && g.Mode == "external" && g.ConfigFrom.Type == "etcd" {
+			names = append(names, "gateway")
+		}
 	}
 	return names
 }

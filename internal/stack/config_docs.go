@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -265,6 +266,101 @@ func (p Plan) publishTarget(alias string) (remoteConfig, error) {
 		return remoteConfig{}, fmt.Errorf("cannot publish %q outside configCenter.keyPrefix %q", key, c.KeyPrefix)
 	}
 	return s.remoteConfig(c), nil
+}
+
+func (target remoteConfig) diffFile(ctx context.Context, root, alias, file string, m Manifest, r EtcdRuntime, lang locale.Language, out io.Writer) error {
+	doc, err := os.ReadFile(file)
+	if err != nil {
+		return err
+	}
+	if err := target.request.CheckConfig(doc); err != nil {
+		return err
+	}
+	if err := VerifyStackEtcd(ctx, root, m, r); err != nil {
+		return err
+	}
+	binding, err := target.reader(root, m, r)
+	if err != nil {
+		return err
+	}
+	binding.Purpose = alias + " config diff"
+	resp, err := binding.execute(ctx, wire.Request{Operation: "preview", Document: doc})
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintf(out, lang.Text("cluster %s, key %q, remote revision %d, %s\n", "集群 %s，配置键 %q，远端修订号 %d，%s\n"),
+		binding.Backend.ClusterID, binding.Key, resp.Revision, diffSummary(lang, resp.Diff))
+	return err
+}
+
+func readRemoteConfigTarget(m Manifest, alias string) (remoteConfig, error) {
+	if alias == "gateway" {
+		g := m.Gateway
+		if g == nil || g.ConfigFrom.Type != "etcd" {
+			return remoteConfig{}, locale.Errorf("gateway has no etcd configuration key", "网关未绑定 etcd 配置键")
+		}
+		b := g.ConfigFrom
+		return remoteConfig{
+			backend: b.Backend,
+			purpose: gatewayConfigRead,
+			read:    b.Auth,
+			request: wire.Request{Key: b.Key, ConfigKind: "gateway"},
+		}, nil
+	}
+	svc, ok := m.Services[alias]
+	if !ok {
+		return remoteConfig{}, locale.Errorf("unknown stack service %q", "stack 中没有服务 %q", alias)
+	}
+	c := m.ConfigCenter
+	if c == nil || svc.ConfigKey == "" {
+		return remoteConfig{}, locale.Errorf("service %s has no matching configKey", "服务 %s 未绑定匹配的 configKey", alias)
+	}
+	return remoteConfig{
+		backend: c.Backend,
+		purpose: alias + " config read",
+		read:    c.Auth,
+		request: wire.Request{Key: svc.ConfigKey, ConfigKind: "service"},
+	}, nil
+}
+
+func getStackConfig(ctx context.Context, root, alias, outFile string, force bool, m Manifest, r EtcdRuntime, out io.Writer) error {
+	target, err := readRemoteConfigTarget(m, alias)
+	if err != nil {
+		return err
+	}
+	binding, err := target.reader(root, m, r)
+	if err != nil {
+		return err
+	}
+	resp, err := binding.execute(ctx, wire.Request{Operation: "get"})
+	if err != nil {
+		return err
+	}
+	if resp.Revision == 0 {
+		return locale.Errorf("%s configuration key %q is absent in etcd", "%s 的配置键 %q 在 etcd 中不存在", alias, binding.Key)
+	}
+	if outFile == "" {
+		_, err = out.Write(resp.Document)
+		return err
+	}
+	path := servicePath(root, outFile)
+	dir, err := os.OpenRoot(filepath.Dir(path))
+	if err != nil {
+		return err
+	}
+	defer func() { _ = dir.Close() }()
+	base := filepath.Base(path)
+	var before []byte
+	if force {
+		existing, err := regularFile(dir, base)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		if err == nil {
+			before = existing
+		}
+	}
+	return replaceFile(dir, base, before, resp.Document, 0600)
 }
 
 func PublishStackConfig(ctx context.Context, root, alias, file string, p Plan, r EtcdRuntime, lang locale.Language, preview func(string) error) error {

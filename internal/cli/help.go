@@ -27,10 +27,13 @@ var syntax = map[string]locale.Message{
 	"stack service":        {En: "goairix stack service add <path> [--as alias] | new <name> [--go-module <module>] [--components <list>] [--dir path] [--dry-run]", Zh: "goairix stack service add <路径> 或 goairix stack service new <名称>，使用 --help 查看选项"},
 	"stack service add":    {En: "goairix stack service add <path> [--as alias] [--repo <url> --branch <branch>] [--dry-run]", Zh: "goairix stack service add <路径> [--as <别名>] [--repo <仓库地址> --branch <分支>] [--dry-run]"},
 	"stack service new":    {En: "goairix stack service new <name> [--go-module <module>] [--components <list>] [--dir path] [--repo <url> --branch <branch>] [--dry-run] (default components: base)", Zh: "goairix stack service new <名称> [--go-module <模块路径>] [--components <组件列表>] [--dir <目录>] [--repo <仓库地址> --branch <分支>] [--dry-run]（默认组件：base）"},
-	"stack config":         {En: "goairix stack config render <alias|gateway> --out <new-file> | publish <alias|gateway> --file <yaml>", Zh: "goairix stack config render <服务别名|gateway> --out <新文件> 或 publish <服务别名|gateway> --file <配置文件>"},
+	"stack config":         {En: "goairix stack config render|get|diff|publish <alias|gateway> ...", Zh: "goairix stack config render|get|diff|publish <服务别名|gateway> ..."},
 	"stack config publish": {En: "goairix stack config publish <alias|gateway> --file <yaml>", Zh: "goairix stack config publish <服务别名|gateway> --file <配置文件>"},
+	"stack config diff":    {En: "goairix stack config diff <alias|gateway> --file <yaml>", Zh: "goairix stack config diff <服务别名|gateway> --file <配置文件>"},
+	"stack config get":     {En: "goairix stack config get <alias|gateway> [--out <file>] [--force]", Zh: "goairix stack config get <服务别名|gateway> [--out <输出文件>] [--force]"},
 	"stack config render":  {En: "goairix stack config render <alias|gateway> --out <new-file>", Zh: "goairix stack config render <服务别名|gateway> --out <新文件>"},
 	"stack dev":            {En: "goairix stack dev <alias>", Zh: "goairix stack dev <服务别名>"},
+	"stack logs":           {En: "goairix stack logs <target> [-f|--follow] [--tail <n>] [--since <duration>] [--timestamps]", Zh: "goairix stack logs <目标> [-f|--follow] [--tail <行数>] [--since <时长>] [--timestamps]"},
 	"stack up":             {En: "goairix stack up [--bootstrap]", Zh: "goairix stack up [--bootstrap]"},
 	"stack down":           {En: "goairix stack down", Zh: "goairix stack down"},
 	"stack status":         {En: "goairix stack status", Zh: "goairix stack status"},
@@ -102,10 +105,10 @@ func parseFlags(f *flag.FlagSet, args []string, lang locale.Language, out io.Wri
 			return errors.New(p.label + value)
 		}
 	}
-	// Only --dry-run is boolean. All other registered flag values are strings.
-	var value string
-	if _, scanErr := fmt.Sscanf(msg, "invalid boolean value %q for -dry-run:", &value); scanErr == nil {
-		return fmt.Errorf("--dry-run 的值 %q 无效，请输入 true 或 false", value)
+	var value, name string
+	if _, scanErr := fmt.Sscanf(msg, "invalid boolean value %q for -%s", &value, &name); scanErr == nil {
+		name = strings.TrimSuffix(name, ":")
+		return fmt.Errorf("--%s 的值 %q 无效，请输入 true 或 false", name, value)
 	}
 	return fmt.Errorf("选项无效：%w", err)
 }

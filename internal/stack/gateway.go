@@ -3,6 +3,7 @@ package stack
 import (
 	"context"
 	"errors"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
@@ -273,4 +274,49 @@ func Publish(ctx context.Context, root, alias, file string, lang locale.Language
 		}
 		return target.publishFile(ctx, root, alias, file, m, runtime, lang, preview)
 	})
+}
+
+// GetConfig fetches the current remote YAML document from etcd for a service or gateway.
+func GetConfig(ctx context.Context, root, alias, outFile string, force bool, out io.Writer) error {
+	m, err := Load(root)
+	if err != nil {
+		return err
+	}
+	if _, err := readRemoteConfigTarget(m, alias); err != nil {
+		return err
+	}
+	network, builder, managed, err := RuntimeInputs(ctx, root)
+	if err != nil {
+		return err
+	}
+	runtime, err := etcdRuntime(ctx, m, network, builder, managed)
+	if err != nil {
+		return err
+	}
+	return getStackConfig(ctx, root, alias, outFile, force, m, runtime, out)
+}
+
+// DiffConfig validates file against the stack contract and previews differences against etcd without writing.
+func DiffConfig(ctx context.Context, root, alias, file string, lang locale.Language, out io.Writer) error {
+	m, err := Load(root)
+	if err != nil {
+		return err
+	}
+	p, err := BuildPlan(root, m)
+	if err != nil {
+		return err
+	}
+	target, err := p.publishTarget(alias)
+	if err != nil {
+		return err
+	}
+	network, builder, managed, err := RuntimeInputs(ctx, root)
+	if err != nil {
+		return err
+	}
+	runtime, err := etcdRuntime(ctx, m, network, builder, managed)
+	if err != nil {
+		return err
+	}
+	return target.diffFile(ctx, root, alias, file, m, runtime, lang, out)
 }

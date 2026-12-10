@@ -78,6 +78,7 @@ func TestStackLanguagePreservesBindings(t *testing.T) {
 }
 
 func TestLanguageFlag(t *testing.T) {
+	t.Setenv("GOAIRIX_LANG", "")
 	for _, args := range [][]string{{"--lang"}, {"--lang=", "help"}, {"--lang=fr", "help"}} {
 		if err := Run(t.Context(), t.TempDir(), args, nil, &bytes.Buffer{}, false); err == nil || !strings.Contains(err.Error(), "--lang") {
 			t.Fatalf("%v: %v", args, err)
@@ -89,6 +90,29 @@ func TestLanguageFlag(t *testing.T) {
 			t.Fatalf("%v: %s, %v", args, &out, err)
 		}
 	}
+}
+
+func TestLanguageEnv(t *testing.T) {
+	t.Run("default_zh_from_env", func(t *testing.T) {
+		t.Setenv("GOAIRIX_LANG", "zh")
+		var out bytes.Buffer
+		if err := Run(t.Context(), t.TempDir(), []string{"help"}, nil, &out, false); err != nil || !strings.Contains(out.String(), "用法") {
+			t.Fatalf("expected Chinese help from GOAIRIX_LANG=zh: %q, %v", out.String(), err)
+		}
+	})
+	t.Run("flag_overrides_env", func(t *testing.T) {
+		t.Setenv("GOAIRIX_LANG", "zh")
+		var out bytes.Buffer
+		if err := Run(t.Context(), t.TempDir(), []string{"--lang=en", "help"}, nil, &out, false); err != nil || strings.Contains(out.String(), "用法") {
+			t.Fatalf("expected --lang=en to override GOAIRIX_LANG: %q, %v", out.String(), err)
+		}
+	})
+	t.Run("invalid_env", func(t *testing.T) {
+		t.Setenv("GOAIRIX_LANG", "fr")
+		if err := Run(t.Context(), t.TempDir(), []string{"help"}, nil, &bytes.Buffer{}, false); err == nil || !strings.Contains(err.Error(), "GOAIRIX_LANG") {
+			t.Fatalf("expected GOAIRIX_LANG validation error, got %v", err)
+		}
+	})
 }
 
 func TestLanguageFlagLeavesLiteralArgumentsAlone(t *testing.T) {

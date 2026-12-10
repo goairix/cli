@@ -2,14 +2,26 @@ package cli
 
 import (
 	"fmt"
+	"os"
 	"strings"
 
 	"github.com/goairix/cli/internal/locale"
 )
 
+const langEnvVar = "GOAIRIX_LANG"
+
 // splitLanguage leaves subcommand arguments, option values and everything after -- intact.
+// GOAIRIX_LANG sets the default language when --lang is not explicitly provided.
 func splitLanguage(args []string) (locale.Language, []string, error) {
 	lang := locale.English
+	if env := strings.TrimSpace(os.Getenv(langEnvVar)); env != "" {
+		switch locale.Language(env) {
+		case locale.English, locale.Chinese:
+			lang = locale.Language(env)
+		default:
+			return lang, nil, fmt.Errorf("invalid %s %q (en, zh)", langEnvVar, env)
+		}
+	}
 	var command []string
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
@@ -46,7 +58,7 @@ func takesOptionValue(key string) bool {
 		return false
 	}
 	switch strings.TrimPrefix(name, "-") {
-	case "go-module", "go-module-prefix", "components", "as", "dir", "repo", "branch", "file", "out":
+	case "go-module", "go-module-prefix", "components", "as", "dir", "repo", "branch", "file", "out", "tail", "since":
 		return true
 	}
 	return false

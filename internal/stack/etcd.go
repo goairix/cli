@@ -32,8 +32,11 @@ const legacyRouteHelper = "3f1524a84b36eb6bd06406fd43f41714170a5f11f86baec522618
 // This helper validated gateway documents without checking the external discovery mode.
 const legacyDiscoveryHelper = "f2c28e3a9de772c7b8c35eaa0bc1284f2a6d7219975141625503c7042677eb8d"
 
+// v0.8.1 helper before adding config get, batch queries, and lightweight TCP probing.
+const legacyV081Helper = "cbb178c519755725a5a8c3c69810441af280e69ea3edfbe65a98d4ad12d31a09"
+
 func compatibleHelper(locked string) bool {
-	return locked == "" || locked == legacySeedHelper || locked == legacyRouteHelper || locked == legacyDiscoveryHelper || locked == EtcdHelperDigest()
+	return locked == "" || locked == legacySeedHelper || locked == legacyRouteHelper || locked == legacyDiscoveryHelper || locked == legacyV081Helper || locked == EtcdHelperDigest()
 }
 
 // EtcdHelperDigest identifies the complete embedded build context for the stack lock.
