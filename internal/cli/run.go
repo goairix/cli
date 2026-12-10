@@ -3,6 +3,7 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -73,12 +74,24 @@ func Run(ctx context.Context, root string, args []string, in io.Reader, out io.W
 	case "skill":
 		return installSkill(lang, root, args[1:], out)
 	case "version":
-		if len(args) != 1 {
-			return errors.New(lang.Text("usage: goairix version", "用法：goairix version"))
+		asJSON := len(args) == 2 && args[1] == "--json"
+		if len(args) > 2 || (len(args) == 2 && !asJSON) {
+			return errors.New(commandUsage(lang, "version"))
 		}
 		p, err := scaffold.EmbeddedPack()
 		if err != nil {
 			return err
+		}
+		if asJSON {
+			enc := json.NewEncoder(out)
+			enc.SetIndent("", "  ")
+			return enc.Encode(struct {
+				CLIVersion string                `json:"cli_version"`
+				Template   scaffold.TemplateLock `json:"template"`
+			}{
+				CLIVersion: scaffold.Version,
+				Template:   p.Lock,
+			})
 		}
 		if _, err := fmt.Fprintf(out, lang.Text("goairix %s\ntemplates %s sha256=%s\napp %s\n", "goairix %s\n模板 %s sha256=%s\napp %s\n"), scaffold.Version, p.Lock.Version, p.Lock.SHA256, p.Lock.AppCommit); err != nil {
 			return err

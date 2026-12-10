@@ -70,7 +70,11 @@ var commandSpecs = map[string]commandSpec{
 		},
 	},
 	"version": {
-		usage: locale.Message{En: "goairix version", Zh: "goairix version"},
+		usage:        locale.Message{En: "goairix version [--json]", Zh: "goairix version [--json]"},
+		trailingHelp: true,
+		options: []optionSpec{
+			{name: "--json"},
+		},
 	},
 	"stack init": {
 		usage:           locale.Message{En: "goairix stack init <name> [--go-module-prefix <prefix>]", Zh: "goairix stack init <名称> [--go-module-prefix <前缀>]"},
@@ -162,10 +166,18 @@ var commandSpecs = map[string]commandSpec{
 		usage: locale.Message{En: "goairix stack down", Zh: "goairix stack down"},
 	},
 	"stack status": {
-		usage: locale.Message{En: "goairix stack status", Zh: "goairix stack status"},
+		usage:        locale.Message{En: "goairix stack status [--json]", Zh: "goairix stack status [--json]"},
+		trailingHelp: true,
+		options: []optionSpec{
+			{name: "--json"},
+		},
 	},
 	"stack plan": {
-		usage: locale.Message{En: "goairix stack plan", Zh: "goairix stack plan"},
+		usage:        locale.Message{En: "goairix stack plan [--json]", Zh: "goairix stack plan [--json]"},
+		trailingHelp: true,
+		options: []optionSpec{
+			{name: "--json"},
+		},
 	},
 }
 

@@ -286,31 +286,54 @@ func (report *statusReport) write(ctx context.Context, out io.Writer) error {
 }
 
 func Status(ctx context.Context, root string, lang locale.Language, out io.Writer) error {
+	_, err := collectStatus(ctx, root, lang, out)
+	return err
+}
+
+func collectStatus(ctx context.Context, root string, lang locale.Language, out io.Writer) (statusJSON, error) {
+	var snap statusJSON
 	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
 	real, err := checkStackDirectory(root)
 	if err != nil {
-		return err
+		return snap, err
 	}
 	project, err := runtimeProject(real)
 	if err != nil {
-		return err
+		return snap, err
 	}
 	r, err := readRuntime(ctx, real, project)
 	if err != nil {
-		return err
+		return snap, err
 	}
 	if err = r.load(); err != nil {
-		return err
+		return snap, err
 	}
 	observed := make(map[[2]string]actualResource)
 	if err = r.checkProject(ctx, observed); err != nil {
-		return err
+		return snap, err
+	}
+	snap.Project = r.Project
+	snap.Stage = r.Stage
+	if snap.Stage == "" {
+		snap.Stage = "not applied"
+	}
+	snap.PendingDev = keys(r.PendingDev)
+	for _, s := range r.Services {
+		snap.Services = append(snap.Services, statusServiceJSON{
+			Alias:        s.Alias,
+			HTTPPort:     s.HTTP,
+			GRPCPort:     s.GRPC,
+			HTTPRegistry: s.HTTPRegistry,
+			GRPCRegistry: s.GRPCRegistry,
+			OutboundGRPC: s.Outbound,
+			RemoteConfig: s.RemoteConfig,
+		})
 	}
 	var report statusReport
 	stage := statusStage(lang, r.Stage)
 	if _, err := fmt.Fprintf(out, lang.Text("Project %s: %s\n", "项目 %s：%s\n"), r.Project, stage); err != nil {
-		return err
+		return snap, err
 	}
 	for _, alias := range keys(r.PendingDev) {
 		fmt.Fprintf(&report.pending, lang.Text("  Pending reload: goairix stack dev %s\n", "  重载待完成：goairix stack dev %s\n"), alias)
@@ -331,15 +354,25 @@ func Status(ctx context.Context, root string, lang locale.Language, out io.Write
 		if !seen {
 			a, err = r.owned(ctx, rec.Kind, name)
 			if err != nil {
-				return err
+				return snap, err
 			}
 		}
+		rawState := a.State
 		state := a.State
 		if a.ID == "" {
+			rawState = "absent"
 			state = lang.Text("absent", "不存在")
 		} else if rec.Kind == "network" {
+			rawState = "present"
 			state = lang.Text("present", "已存在")
 		}
+		snap.Resources = append(snap.Resources, statusResourceJSON{
+			Kind:    rec.Kind,
+			Name:    name,
+			Service: rec.Service,
+			State:   rawState,
+			ID:      a.ID,
+		})
 		fmt.Fprintf(&report.pending, "%s %s: %s (%s)\n", rec.Kind, name, state, a.ID)
 		if rec.Kind != "container" {
 			continue
@@ -417,7 +450,7 @@ func Status(ctx context.Context, root string, lang locale.Language, out io.Write
 		})
 		return prefix, known
 	})
-	return report.write(ctx, out)
+	return snap, report.write(ctx, out)
 }
 
 func (report *statusReport) serviceChecks(r *runtimeState, s serviceObservation, a actualResource, builder string, lang locale.Language) {

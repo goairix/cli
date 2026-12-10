@@ -192,8 +192,12 @@ func stackCommand(ctx context.Context, lang locale.Language, root string, args [
 		}
 		return stack.Down(ctx, root, lang, terminalOutput(out))
 	case "status":
-		if len(args) != 1 {
+		asJSON := len(args) == 2 && args[1] == "--json"
+		if len(args) > 2 || (len(args) == 2 && !asJSON) {
 			return errors.New(commandUsage(lang, "stack status"))
+		}
+		if asJSON {
+			return stack.StatusJSON(ctx, root, lang, out)
 		}
 		if terminalOutput(out) != nil {
 			if _, err := fmt.Fprintln(out, lang.Text("Checking Docker and stack status…", "正在查询 Docker 和 stack 状态…")); err != nil {
@@ -239,7 +243,8 @@ func stackCommand(ctx context.Context, lang locale.Language, root string, args [
 			return stack.Publish(ctx, root, args[2], file, lang, func(message string) error { _, err := fmt.Fprintln(out, message); return err })
 		}
 	case "plan":
-		if len(args) != 1 {
+		asJSON := len(args) == 2 && args[1] == "--json"
+		if len(args) > 2 || (len(args) == 2 && !asJSON) {
 			return errors.New(commandUsage(lang, "stack plan"))
 		}
 		m, err := stack.Load(root)
@@ -249,6 +254,9 @@ func stackCommand(ctx context.Context, lang locale.Language, root string, args [
 		p, err := stack.PreviewPlan(root, m)
 		if err != nil {
 			return err
+		}
+		if asJSON {
+			return p.WriteJSON(out)
 		}
 		_, err = fmt.Fprint(out, p.Description(lang))
 		return err
