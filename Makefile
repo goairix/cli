@@ -1,8 +1,17 @@
 GO ?= go
+GO_VERSION := $(shell awk '/^go / {print $$2; exit}' go.mod)
+GOTOOLCHAIN ?= go$(GO_VERSION)
 GOWORK := off
-export GOWORK
+export GOTOOLCHAIN GOWORK
 
-.PHONY: test test-race test-all vet lint build pack check-baseline
+GOLANGCI_LINT_VERSION := v2.11.3
+TOOL_BIN := $(CURDIR)/.cache/tools/go$(GO_VERSION)/bin
+GOLANGCI_LINT := $(TOOL_BIN)/golangci-lint
+
+.PHONY: test test-race test-all vet lint build pack check-baseline go-version
+
+go-version:
+	@$(GO) version
 
 test:
 	$(GO) test ./internal/... ./cmd/...
@@ -16,8 +25,12 @@ test-all:
 vet:
 	$(GO) vet ./...
 
-lint:
-	golangci-lint run ./...
+$(GOLANGCI_LINT):
+	@mkdir -p $(TOOL_BIN)
+	GOBIN=$(TOOL_BIN) $(GO) install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(GOLANGCI_LINT_VERSION)
+
+lint: $(GOLANGCI_LINT)
+	$(GOLANGCI_LINT) run ./...
 
 build:
 	@mkdir -p dist
