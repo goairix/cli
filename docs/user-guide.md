@@ -53,7 +53,7 @@ if ((Get-Content -LiteralPath .\SHA256SUMS) -notcontains "$hash  $file") {
 .\goairix-windows-amd64.exe version
 ```
 
-确认 CLI 和模板版本都与所选发布标签一致（例如 `v0.8.1`）。将校验过的文件改名为 `goairix.exe` 并放入 `PATH` 中的目录，然后到准备存放服务源码的目录运行：
+确认 CLI 和模板版本都与所选发布标签一致（例如 `v0.9.0`）。将校验过的文件改名为 `goairix.exe` 并放入 `PATH` 中的目录，然后到准备存放服务源码的目录运行：
 
 ```powershell
 goairix new greeter --go-module example.com/team/greeter --components http

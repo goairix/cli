@@ -40,7 +40,7 @@ go install github.com/goairix/cli/cmd/goairix@latest
 goairix help
 ```
 
-要安装指定版本，例如 `v0.8.1`，在该版本发布后将上面的 `@latest` 换成 `@v0.8.1`。Windows x64 也可以从同一版本的发布页下载可执行文件并校验。[GitHub Releases](https://github.com/goairix/cli/releases) · [PowerShell 安装和启动步骤](docs/user-guide.md#在-windows-powershell-中运行)
+要安装指定版本，例如 `v0.9.0`，在该版本发布后将上面的 `@latest` 换成 `@v0.9.0`。Windows x64 也可以从同一版本的发布页下载可执行文件并校验。[GitHub Releases](https://github.com/goairix/cli/releases) · [PowerShell 安装和启动步骤](docs/user-guide.md#在-windows-powershell-中运行)
 
 在 stack 中创建服务时，可以选择本机 Go 1.26.11 或更高版本，也可以让 CLI 将工具链下载到当前 stack 的 `.go/`。[工具链选择与代理](docs/user-guide.md#选择-stack-的-go-工具链)
 
