@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/goairix/cli/internal/locale"
@@ -58,15 +59,21 @@ type runtimeState struct {
 	root, dir, history, composeOverride    string
 	progress                               lifecycleProgress
 	changedDaemon                          bool
+	mu                                     sync.Mutex
 }
 
 type lifecycleProgress struct {
+	mu   *sync.Mutex
 	lang locale.Language
 	out  io.Writer
 }
 
 func (p lifecycleProgress) report(en, zh string, args ...any) {
 	if p.out != nil {
+		if p.mu != nil {
+			p.mu.Lock()
+			defer p.mu.Unlock()
+		}
 		// Losing the progress display must not interrupt an ongoing deployment or cleanup.
 		_, _ = fmt.Fprintf(p.out, p.lang.Text(en, zh)+"\n", args...)
 	}
@@ -396,7 +403,7 @@ func (r *runtimeState) stopUnused(ctx context.Context, wanted map[string]bool) e
 func Up(ctx context.Context, root string, bootstrap bool, lang locale.Language, out io.Writer) error {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Minute)
 	defer cancel()
-	progress := lifecycleProgress{lang: lang, out: out}
+	progress := lifecycleProgress{mu: &sync.Mutex{}, lang: lang, out: out}
 	progress.report("Preparing stack deployment…", "正在准备部署 stack…")
 	return withRuntime(ctx, root, bootstrap, func(r *runtimeState) error {
 		r.progress = progress
@@ -612,11 +619,8 @@ func (r *runtimeState) apply(ctx context.Context, bootstrap bool) error {
 	}
 	r.Services = observations(p)
 	r.ObservedManifest = m
-	for i := range p.Services {
-		s := &p.Services[i]
-		if err := r.startBusiness(ctx, doc, p, s, l); err != nil {
-			return err
-		}
+	if err := r.startBusinessServices(ctx, doc, p, l); err != nil {
+		return err
 	}
 	wanted := map[string]bool{}
 	if !external {
@@ -654,29 +658,111 @@ func (r *runtimeState) startGateway(ctx context.Context, doc *composeFile, build
 	return waitListening(ctx, r.Observer.HelperImage, builder, r.Resources[r.Project+"-gateway"][0].ID, serviceObservation{Alias: "gateway", HTTP: 8080})
 }
 
-// startBusiness uses the same listener and registration checks for deployment and local reloads.
-func (r *runtimeState) startBusiness(ctx context.Context, doc *composeFile, p Plan, s *ServicePlan, l imageLock) error {
+type startedBusiness struct {
+	service *ServicePlan
+	id      string
+	nsID    string
+	obs     serviceObservation
+}
+
+func (r *runtimeState) launchBusiness(ctx context.Context, doc *composeFile, p Plan, s *ServicePlan, l imageLock) (startedBusiness, error) {
 	var err error
 	nsID := ""
 	if dynamicPublisher(p.Manifest, *s) {
 		nsID, err = r.admitPublisher(ctx, doc, p, s, l)
 		if err != nil {
-			return err
+			return startedBusiness{}, err
 		}
 	}
 	if _, err = r.start(ctx, doc, s.Alias); err != nil {
-		return err
+		return startedBusiness{}, err
 	}
 	id := r.Resources[r.Project+"-"+s.Alias][0].ID
 	obs := observations(Plan{Manifest: p.Manifest, Services: []ServicePlan{*s}})[0]
-	r.progress.report("Checking readiness of %s…", "正在检查服务 %s 是否就绪…", s.Alias)
-	if err = waitListening(ctx, r.Observer.HelperImage, l.Builder, id, obs); err != nil {
+	return startedBusiness{service: s, id: id, nsID: nsID, obs: obs}, nil
+}
+
+func (r *runtimeState) awaitBusiness(ctx context.Context, p Plan, launched startedBusiness, l imageLock) error {
+	r.progress.report("Checking readiness of %s…", "正在检查服务 %s 是否就绪…", launched.service.Alias)
+	if err := waitListening(ctx, r.Observer.HelperImage, l.Builder, launched.id, launched.obs); err != nil {
 		return err
 	}
-	if err = waitStackPublisher(ctx, r.root, p, *s, r.Network, l.Builder, nsID); err != nil {
+	if err := waitStackPublisher(ctx, r.root, p, *launched.service, r.Network, l.Builder, launched.nsID); err != nil {
 		return err
 	}
-	return r.captureRegistrations(ctx, p.Manifest, obs, id)
+	return r.captureRegistrations(ctx, p.Manifest, launched.obs, launched.id)
+}
+
+// startBusiness uses the same listener and registration checks for deployment and local reloads.
+func (r *runtimeState) startBusiness(ctx context.Context, doc *composeFile, p Plan, s *ServicePlan, l imageLock) error {
+	launched, err := r.launchBusiness(ctx, doc, p, s, l)
+	if err != nil {
+		return err
+	}
+	return r.awaitBusiness(ctx, p, launched, l)
+}
+
+const maxConcurrentServiceChecks = 4
+
+// startBusinessServices launches containers serially (to serialize compose.yaml and runtime.json updates)
+// and then awaits listener readiness and registry publication concurrently with bounded parallelism.
+func (r *runtimeState) startBusinessServices(ctx context.Context, doc *composeFile, p Plan, l imageLock) error {
+	if len(p.Services) == 0 {
+		return nil
+	}
+	if len(p.Services) == 1 {
+		return r.startBusiness(ctx, doc, p, &p.Services[0], l)
+	}
+	launched := make([]startedBusiness, 0, len(p.Services))
+	for i := range p.Services {
+		item, err := r.launchBusiness(ctx, doc, p, &p.Services[i], l)
+		if err != nil {
+			return err
+		}
+		launched = append(launched, item)
+	}
+	return runBounded(ctx, maxConcurrentServiceChecks, len(launched), func(ctx context.Context, i int) error {
+		return r.awaitBusiness(ctx, p, launched[i], l)
+	})
+}
+
+func runBounded(ctx context.Context, limit, total int, fn func(context.Context, int) error) error {
+	if total == 0 {
+		return nil
+	}
+	if limit <= 0 || limit > total {
+		limit = total
+	}
+	runCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	var firstErr error
+	var errOnce sync.Once
+	fail := func(err error) {
+		errOnce.Do(func() {
+			firstErr = err
+			cancel()
+		})
+	}
+	sem := make(chan struct{}, limit)
+	var wg sync.WaitGroup
+	for i := range total {
+		select {
+		case sem <- struct{}{}:
+		case <-runCtx.Done():
+			fail(runCtx.Err())
+			continue
+		}
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			defer func() { <-sem }()
+			if err := fn(runCtx, idx); err != nil {
+				fail(err)
+			}
+		}(i)
+	}
+	wg.Wait()
+	return firstErr
 }
 
 func (r *runtimeState) admitPublisher(ctx context.Context, doc *composeFile, p Plan, s *ServicePlan, l imageLock) (string, error) {
@@ -870,7 +956,7 @@ func (r *runtimeState) start(ctx context.Context, doc *composeFile, service stri
 func Down(ctx context.Context, root string, lang locale.Language, out io.Writer) error {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
-	progress := lifecycleProgress{lang: lang, out: out}
+	progress := lifecycleProgress{mu: &sync.Mutex{}, lang: lang, out: out}
 	progress.report("Preparing to stop stack…", "正在准备停止 stack…")
 	return withRuntime(ctx, root, false, func(r *runtimeState) error {
 		r.progress = progress

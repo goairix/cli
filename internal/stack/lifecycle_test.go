@@ -1,9 +1,13 @@
 package stack
 
 import (
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func TestStackLifecycle(t *testing.T) {
@@ -59,5 +63,47 @@ func TestRuntimeFingerprint(t *testing.T) {
 	}
 	if hash() == moved {
 		t.Fatal("CA change reused old process")
+	}
+}
+
+func TestRunBoundedConcurrencyAndCancel(t *testing.T) {
+	var current, peak, done atomic.Int32
+	err := runBounded(t.Context(), 2, 6, func(ctx context.Context, i int) error {
+		n := current.Add(1)
+		for {
+			old := peak.Load()
+			if n <= old || peak.CompareAndSwap(old, n) {
+				break
+			}
+		}
+		time.Sleep(15 * time.Millisecond)
+		current.Add(-1)
+		done.Add(1)
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("runBounded success case: %v", err)
+	}
+	if done.Load() != 6 {
+		t.Fatalf("expected 6 tasks completed, got %d", done.Load())
+	}
+	if peak.Load() > 2 || peak.Load() < 2 {
+		t.Fatalf("expected peak concurrency 2, got %d", peak.Load())
+	}
+
+	boom := errors.New("boom")
+	err = runBounded(t.Context(), 2, 5, func(ctx context.Context, i int) error {
+		if i == 1 {
+			return boom
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(2 * time.Second):
+			return nil
+		}
+	})
+	if !errors.Is(err, boom) {
+		t.Fatalf("expected boom error, got %v", err)
 	}
 }

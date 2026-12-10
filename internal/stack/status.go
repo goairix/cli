@@ -595,6 +595,7 @@ func (r *runtimeState) captureRegistrations(ctx context.Context, m Manifest, s s
 				return err
 			}
 			if len(records) > 0 {
+				r.mu.Lock()
 				if r.Leases == nil {
 					r.Leases = map[string][]registrationEvidence{}
 				}
@@ -605,8 +606,10 @@ func (r *runtimeState) captureRegistrations(ctx context.Context, m Manifest, s s
 					}
 				}
 				r.Leases[s.Alias] = append(keep, records...)
-				if err := r.save("verified " + s.Alias + " " + proto + " registration"); err != nil {
-					return err
+				saveErr := r.save("verified " + s.Alias + " " + proto + " registration")
+				r.mu.Unlock()
+				if saveErr != nil {
+					return saveErr
 				}
 				break
 			}
