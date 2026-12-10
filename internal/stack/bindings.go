@@ -461,7 +461,7 @@ func (s *ServicePlan) setConfig(doc map[string]any) error {
 	return err
 }
 
-func (s ServicePlan) mountedConfig() []byte {
+func (s *ServicePlan) mountedConfig() []byte {
 	if s.Bootstrap != nil {
 		return s.Bootstrap
 	}

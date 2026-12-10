@@ -406,7 +406,7 @@ func (p *stackPrompts) initStack(m *stack.Manifest) error {
 	if err := m.Validate(); err != nil {
 		return err
 	}
-	_, err := fmt.Fprint(p.output, (stack.Plan{Manifest: *m}).Description(p.lang))
+	_, err := fmt.Fprint(p.output, (&stack.Plan{Manifest: *m}).Description(p.lang))
 	return err
 }
 

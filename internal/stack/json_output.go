@@ -94,7 +94,7 @@ type servicePlanJSON struct {
 }
 
 // WriteJSON encodes the redacted offline deployment plan as indented JSON.
-func (p Plan) WriteJSON(out io.Writer) error {
+func (p *Plan) WriteJSON(out io.Writer) error {
 	doc := planJSON{
 		Stack:           p.Manifest.Name,
 		LockPresent:     p.lockPresent,

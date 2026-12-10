@@ -102,7 +102,7 @@ func (p *Plan) addService(s ServicePlan) error {
 	return nil
 }
 
-func (p Plan) String() string {
+func (p *Plan) String() string {
 	return p.Description(locale.English)
 }
 
@@ -115,7 +115,7 @@ func (h *HTTPBinding) PortDescription(port int, lang locale.Language) string {
 }
 
 // Description renders the offline plan in the requested language.
-func (p Plan) Description(lang locale.Language) string {
+func (p *Plan) Description(lang locale.Language) string {
 	var out strings.Builder
 	fmt.Fprintf(&out, lang.Text("Stack: %s\n", "部署环境：%s\n"), p.Manifest.Name)
 	if p.lockPresent {

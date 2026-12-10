@@ -203,11 +203,11 @@ printf '%s\n' '{"Revision":7,"Document":"YXBwOgogIG5hbWU6IGNhdGFsb2cKaGVsbG86CiA
 	}
 
 	var diffOut bytes.Buffer
-	target := ServicePlan{
+	target := (&ServicePlan{
 		Alias:   "catalog",
 		Config:  []byte(wantDoc),
 		Binding: m.Services["catalog"],
-	}.remoteConfig(m.ConfigCenter)
+	}).remoteConfig(m.ConfigCenter)
 	if err := target.diffFile(t.Context(), root, "catalog", outFile, m, rt, locale.Chinese, &diffOut); err != nil {
 		t.Fatalf("diffFile: %v", err)
 	}

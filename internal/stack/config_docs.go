@@ -20,7 +20,7 @@ type remoteConfig struct {
 	request          wire.Request
 }
 
-func (s ServicePlan) remoteConfig(c *ConfigCenter) remoteConfig {
+func (s *ServicePlan) remoteConfig(c *ConfigCenter) remoteConfig {
 	return remoteConfig{
 		backend: c.Backend,
 		purpose: s.Alias + " config read",
@@ -30,7 +30,7 @@ func (s ServicePlan) remoteConfig(c *ConfigCenter) remoteConfig {
 	}
 }
 
-func (p Plan) remoteGateway() remoteConfig {
+func (p *Plan) remoteGateway() remoteConfig {
 	g := p.Manifest.Gateway
 	b := g.ConfigFrom
 	req := wire.Request{Key: b.Key, ConfigKind: "gateway", Discovery: g.discoveryType()}
@@ -155,7 +155,7 @@ func SeedStackDocuments(ctx context.Context, root string, p Plan, r EtcdRuntime)
 	return nil
 }
 
-func (p Plan) configService(alias string) (ServicePlan, error) {
+func (p *Plan) configService(alias string) (ServicePlan, error) {
 	for _, s := range p.Services {
 		if s.Alias == alias {
 			if s.PendingClone {
@@ -240,7 +240,7 @@ func RenderConfig(root, alias, file string) error {
 	return replaceFile(dir, filepath.Base(path), nil, doc, 0600)
 }
 
-func (p Plan) publishTarget(alias string) (remoteConfig, error) {
+func (p *Plan) publishTarget(alias string) (remoteConfig, error) {
 	m := p.Manifest
 	if g := m.Gateway; alias == "gateway" && g != nil && g.Mode == "managed" {
 		if g.ConfigFrom.Type != "etcd" {
@@ -268,18 +268,18 @@ func (p Plan) publishTarget(alias string) (remoteConfig, error) {
 	return s.remoteConfig(c), nil
 }
 
-func (target remoteConfig) diffFile(ctx context.Context, root, alias, file string, m Manifest, r EtcdRuntime, lang locale.Language, out io.Writer) error {
+func (c remoteConfig) diffFile(ctx context.Context, root, alias, file string, m Manifest, r EtcdRuntime, lang locale.Language, out io.Writer) error {
 	doc, err := os.ReadFile(file)
 	if err != nil {
 		return err
 	}
-	if err := target.request.CheckConfig(doc); err != nil {
+	if err := c.request.CheckConfig(doc); err != nil {
 		return err
 	}
 	if err := VerifyStackEtcd(ctx, root, m, r); err != nil {
 		return err
 	}
-	binding, err := target.reader(root, m, r)
+	binding, err := c.reader(root, m, r)
 	if err != nil {
 		return err
 	}
@@ -371,7 +371,7 @@ func PublishStackConfig(ctx context.Context, root, alias, file string, p Plan, r
 	return target.publishFile(ctx, root, alias, file, p.Manifest, r, lang, preview)
 }
 
-func (target remoteConfig) publishFile(ctx context.Context, root, alias, file string, m Manifest, r EtcdRuntime, lang locale.Language, preview func(string) error) error {
+func (c remoteConfig) publishFile(ctx context.Context, root, alias, file string, m Manifest, r EtcdRuntime, lang locale.Language, preview func(string) error) error {
 	if preview == nil {
 		return errors.New("publish requires a preview")
 	}
@@ -379,17 +379,17 @@ func (target remoteConfig) publishFile(ctx context.Context, root, alias, file st
 	if err != nil {
 		return err
 	}
-	if err := target.request.CheckConfig(doc); err != nil {
+	if err := c.request.CheckConfig(doc); err != nil {
 		return err
 	}
 	if err := VerifyStackEtcd(ctx, root, m, r); err != nil {
 		return err
 	}
-	binding, err := target.reader(root, m, r)
+	binding, err := c.reader(root, m, r)
 	if err != nil {
 		return err
 	}
-	binding.Auth = target.publish
+	binding.Auth = c.publish
 	binding.Purpose = alias + " config publish"
 	resp, err := binding.execute(ctx, wire.Request{Operation: "preview", Document: doc})
 	if err != nil {
