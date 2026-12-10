@@ -25,7 +25,7 @@ const helpZH = `用法：goairix [--lang=zh] <命令>
   module add <名称>  添加 DDD 业务模块
   stack              管理多个服务的部署，运行 goairix --lang=zh stack help 查看子命令
   skill install      在指定目录安装项目级 CLI 使用技能
-  completion <shell>  输出 zsh 或 Bash 补全脚本
+  completion <shell>  输出 zsh、Bash 或 PowerShell 补全脚本
   version            查看 CLI 和模板版本`
 
 const skillUsage = "goairix skill install [--dir <path>]"

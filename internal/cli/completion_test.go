@@ -32,7 +32,7 @@ services:
 		{"stack --lang zh config ", "diff get publish render"},
 		{"module ", "add"},
 		{"skill ", "install"},
-		{"completion ", "bash zsh"},
+		{"completion ", "bash powershell zsh"},
 		{"stack dev ", "gateway order user"},
 		{"stack logs ", "gateway order user"},
 		{"stack config publish ", "order"},
@@ -78,5 +78,18 @@ services:
 				t.Errorf("got %q; want %q", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestPowerShellCompletionScript(t *testing.T) {
+	var out bytes.Buffer
+	if err := Run(t.Context(), t.TempDir(), []string{"completion", "powershell"}, nil, &out, false); err != nil {
+		t.Fatal(err)
+	}
+	script := out.String()
+	for _, want := range []string{"Register-ArgumentCompleter", "-CommandName 'goairix'", "'__complete'", ":directories", ":files"} {
+		if !strings.Contains(script, want) {
+			t.Errorf("powershell completion missing %q", want)
+		}
 	}
 }

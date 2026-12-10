@@ -14,13 +14,16 @@ import (
 	"github.com/goairix/cli/internal/stack"
 )
 
-const completionUsage = "goairix completion <zsh|bash>"
+const completionUsage = "goairix completion <zsh|bash|powershell>"
 
 //go:embed completion.bash
 var bashCompletion string
 
 //go:embed completion.zsh
 var zshCompletion string
+
+//go:embed completion.ps1
+var powershellCompletion string
 
 func printCompletionScript(lang locale.Language, args []string, out io.Writer) error {
 	if len(args) != 1 {
@@ -32,6 +35,8 @@ func printCompletionScript(lang locale.Language, args []string, out io.Writer) e
 		script = bashCompletion
 	case "zsh":
 		script = zshCompletion
+	case "powershell":
+		script = powershellCompletion
 	default:
 		return errors.New(commandUsage(lang, "completion"))
 	}
@@ -39,7 +44,7 @@ func printCompletionScript(lang locale.Language, args []string, out io.Writer) e
 	return err
 }
 
-// Derive each command level from the same paths used for command help.
+// Derive each command level from commandSpecs.
 func childCommands(path string) []string {
 	var children []string
 	if path == "" || path == "stack" {
@@ -49,7 +54,7 @@ func childCommands(path string) []string {
 	if path != "" {
 		prefix += " "
 	}
-	for cmd := range syntax {
+	for cmd := range commandSpecs {
 		if rest, ok := strings.CutPrefix(cmd, prefix); ok {
 			child, _, _ := strings.Cut(rest, " ")
 			children = append(children, child)
@@ -59,23 +64,6 @@ func childCommands(path string) []string {
 	return slices.Compact(children)
 }
 
-// FlagSet accepts both dash spellings. Commands that parse an exact switch store it with two dashes.
-var commandOptions = map[string][]string{
-	"new":                  {"-components", "-go-module", "-dry-run"},
-	"add":                  {"--dry-run"},
-	"module add":           {"--dry-run"},
-	"skill install":        {"-dir"},
-	"stack init":           {"-go-module-prefix"},
-	"stack service add":    {"-as", "-repo", "-branch", "-dry-run"},
-	"stack service new":    {"-go-module", "-components", "-dir", "-repo", "-branch", "-dry-run"},
-	"stack up":             {"--bootstrap"},
-	"stack logs":           {"-f", "-follow", "-tail", "-since", "-timestamps"},
-	"stack config publish": {"-file"},
-	"stack config diff":    {"-file"},
-	"stack config get":     {"-out", "-force"},
-	"stack config render":  {"-out"},
-}
-
 func longOption(key string) string {
 	if len(key) > 1 && key[0] == '-' && key[1] != '-' {
 		return "-" + key
@@ -83,17 +71,19 @@ func longOption(key string) string {
 	return key
 }
 
-// Flags on these commands follow a required service, module, or project argument.
+// Flags on commands marked optionsAfterPos follow a required service, module, or project argument.
 func optionsAt(path string, positional []string, word string) []string {
-	switch path {
-	case "new", "module add", "stack init", "stack service new", "stack service add", "stack logs", "stack config publish", "stack config diff", "stack config get", "stack config render":
-		if len(positional) == 0 {
-			return nil
-		}
+	spec, ok := commandSpecs[path]
+	if !ok {
+		return nil
+	}
+	if spec.optionsAfterPos && len(positional) == 0 {
+		return nil
 	}
 	var options []string
 	short := longOption(word) != word
-	for _, option := range commandOptions[path] {
+	for _, opt := range spec.options {
+		option := opt.name
 		if !short {
 			options = append(options, longOption(option))
 		} else if !strings.HasPrefix(option, "--") {
