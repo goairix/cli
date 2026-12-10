@@ -18,7 +18,8 @@ goairix help
 
 | 工作目录 | 命令 | 作用 |
 | --- | --- | --- |
-| 任意目录 | `goairix completion <zsh\|bash>` | 输出对应 shell 的 Tab 补全脚本 |
+| 任意目录 | `goairix completion <zsh\|bash\|powershell>` | 输出对应 shell 的 Tab 补全脚本 |
+| 任意目录 | `goairix version [--json]` | 查看 CLI 和模板版本（可选 JSON 输出） |
 | 任意已有目录 | `goairix skill install [--dir <path>]` | 安装项目级 AI 技能，默认写入当前目录 |
 | 服务的父目录 | `goairix new <name> --go-module <path> [--components <list>] [--dry-run]` | 创建一个独立服务 |
 | 服务根目录 | `goairix add <component...> [--dry-run]` | 追加一个或多个组件 |
@@ -26,10 +27,13 @@ goairix help
 | stack 的父目录 | `goairix stack init <name> [--go-module-prefix <prefix>]` | 创建部署清单 |
 | stack 根目录 | `goairix stack service add <path> [--as <alias>] [--dry-run]` | 登记已有服务，可用 `--repo` 与 `--branch` 记录源码来源 |
 | stack 根目录 | `goairix stack service new <name> [--go-module <path>] [--components <list>] [--dir <path>] [--dry-run]` | 生成服务并登记，可用 `--repo` 与 `--branch` 记录源码来源 |
-| stack 根目录 | `goairix stack plan` | 离线检查清单并查看部署计划 |
-| stack 根目录 | `goairix stack up [--bootstrap]`、`goairix stack status`、`goairix stack down` | 启动、检查和停止部署 |
+| stack 根目录 | `goairix stack plan [--json]` | 离线检查清单并查看部署计划 |
+| stack 根目录 | `goairix stack up [--bootstrap]`、`goairix stack status [--json]`、`goairix stack down` | 启动、检查和停止部署 |
 | stack 根目录 | `goairix stack dev <alias>` | 按需构建并重载一个已部署的开发服务 |
+| stack 根目录 | `goairix stack logs <target> [-f\|--follow] [--tail <n>] [--since <duration>] [--timestamps]` | 查看业务服务、托管网关或托管 etcd 容器日志 |
 | stack 根目录 | `goairix stack config render <目标> --out <新文件>` | 离线导出按当前清单装配的完整配置 |
+| stack 根目录 | `goairix stack config get <目标> [--out <文件>] [--force]` | 从 etcd 读取业务服务或网关的当前远端配置 |
+| stack 根目录 | `goairix stack config diff <目标> --file <yaml>` | 校验本地配置并预览与 etcd 远端文档的脱敏差异 |
 | stack 根目录 | `goairix stack config publish <目标> --file <yaml>` | 将完整配置发布到业务服务或托管网关绑定的 etcd key |
 
 交互模式按回车接受方括号中的默认值，可用退格键修改输入，按 Ctrl+C 退出向导。自动化脚本使用完整参数。表中 `[ ]` 表示可选参数，执行时省略方括号。
@@ -72,6 +76,8 @@ Windows x64 上运行 Stack 时，将 Docker Desktop 切换为 Linux 容器模�
 
 直接回车或输入 `0`、没有合适的本机版本，或使用非交互命令时，CLI 使用 stack 私有的 SDK。内置下载支持 macOS 和 Linux 的 amd64、arm64，以及 Windows x64。首次从 Go 官方下载最低版本，校验后安装到 `goairix.stack.yaml` 同级的 `.go/go1.26.11.<系统>-<架构>/`。同一 stack 后续创建服务时会校验并复用这份 SDK。`.go/` 由 Git 忽略，`--dry-run` 可以离线预览。
 
+`stack service new` 还会将本次选用的本机或 stack 私有 SDK 路径写入服务根目录被 Git 忽略的 `.goairix.local.mk`。后续在服务根目录执行 `make test`、`make init` 等命令时，`Makefile` 按“命令行 `GO`/`GO_ROOT` 覆盖 → `.goairix.local.mk` → `../.go/` 私有 SDK → `GOTOOLCHAIN=auto`”的优先级自动选用对应 Go 版本，不会修改终端默认的 Go 配置。
+
 如果需要代理，在 stack 根目录只为本次命令传入代理地址。下面的端口按本机代理调整。
 
 ```sh
@@ -95,6 +101,12 @@ eval "$(goairix completion bash)"
 bind 'set show-all-if-ambiguous on'
 ```
 
+**PowerShell** 用户在当前终端执行下面一行即可启用，持久启用时写入 `$PROFILE`：
+
+```powershell
+goairix completion powershell | Out-String | Invoke-Expression
+```
+
 输入完整命令后留一个空格，再按 **Tab**。例如，`goairix stack ` 会列出 `config`、`dev`、`down`、`help`、`init`、`plan`、`service`、`status` 和 `up`，继续输入 `goairix stack service ` 会列出 `add` 和 `new`。只有一个匹配项时，Tab 会直接补齐。
 
 - `goairix new user --go-` 可补全为 `--go-module`。在 `--components http,gr` 后按 Tab，只补全逗号后的组件名。
@@ -116,7 +128,7 @@ goairix skill install --dir ./catalog
 
 ### 中文提示
 
-`--lang=zh` 只对本次命令生效，可放在子命令前或末尾。省略该选项或传入 `--lang=en` 时使用英文。
+`--lang=zh` 只对本次命令生效，可放在子命令前或末尾。也可设置环境变量 `GOAIRIX_LANG=zh`（或 `en`）作为默认语言，命令行传入 `--lang` 会覆盖环境变量。省略两者时使用英文。
 
 ```sh
 goairix --lang=zh new greeter
@@ -356,9 +368,13 @@ goairix stack config publish catalog --file local/catalog.yaml
 
 ```sh
 mkdir -p local
+goairix stack config get catalog --out local/catalog.yaml
+goairix stack config diff catalog --file local/catalog.yaml
 goairix stack config render catalog --out local/catalog.base.yaml
 goairix stack config render gateway --out local/gateway.base.yaml
 ```
+
+`get` 直接从 etcd 拉取当前远端文档（省略 `--out` 输出到标准输出，覆盖已有文件需加 `--force`）。`diff` 校验本地文档完整性并预览与远端文档的脱敏差异，不写入 etcd。
 
 如果启动提示服务配置缺少 `app.name`，或提示网关配置不完整，先运行 `goairix stack status` 找到 etcd-manager 地址。在管理页面查看报错 key 的现有值，把需要保留的远程修改合入刚生成的 YAML，再发布对应目标并重试启动。修复托管网关时可以运行以下两条命令。
 

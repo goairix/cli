@@ -5,7 +5,7 @@ description: 用 goairix CLI 创建 Go 服务、追加组件和 DDD 模块，或
 
 # 使用 Goairix CLI
 
-先看工作目录中的清单。在有 `.goairix.yaml` 的服务根目录追加组件和业务模块。在有 `goairix.stack.yaml` 的 stack 根目录登记服务、部署和排查运行状态。即使服务位于 stack 子目录，二者也是独立仓库。用 `goairix version` 核对本机 CLI 和内置模板版本，用 `goairix <子命令> --help` 查参数。中文提示使用 `--lang=zh`。
+先看工作目录中的清单。在有 `.goairix.yaml` 的服务根目录追加组件和业务模块。在有 `goairix.stack.yaml` 的 stack 根目录登记服务、部署和排查运行状态。即使服务位于 stack 子目录，二者也是独立仓库。用 `goairix version [--json]` 核对本机 CLI 和内置模板版本，用 `goairix <子命令> --help` 查参数。中文提示使用 `--lang=zh` 或设置 `GOAIRIX_LANG=zh`。
 
 ## 创建或扩展服务
 
@@ -24,8 +24,8 @@ description: 用 goairix CLI 创建 Go 服务、追加组件和 DDD 模块，或
 | --- | --- |
 | 复用本机已检出的外部服务 | `goairix stack service add ../greeter --as greeter --dry-run` |
 | 在 stack 中创建供团队检出的服务 | `goairix stack service new catalog --go-module example.com/team/catalog --components http,grpc-server,config-center --repo https://github.com/YOUR-ORG/catalog.git --branch main --dry-run` |
-| 查看清单、源码位置和绑定 | `goairix stack plan` |
-| 部署、查看状态、停止 | `goairix stack up`、`goairix stack status`、`goairix stack down` |
+| 查看清单、源码位置和绑定 | `goairix stack plan [--json]` |
+| 部署、查看状态、查看日志、停止 | `goairix stack up`、`goairix stack status [--json]`、`goairix stack logs <目标>`、`goairix stack down` |
 
 `service add` 和 `service new` 会根据现有 stack 与服务组件推导配置 key、HTTP 路由和 gRPC 注册绑定。核对预览后去掉 `--dry-run`。再次登记已有服务会沿用原绑定。要调整绑定，编辑 stack 清单并运行 `goairix stack plan`。业务 HTTP 默认仅在容器网络内访问。本机直连调试或接入外部静态网关时，用 `services.<别名>.http.publish` 发布调用方可达的地址。托管网关的宿主机入口由 `gateway.listen` 控制。
 
@@ -47,8 +47,8 @@ description: 用 goairix CLI 创建 Go 服务、追加组件和 DDD 模块，或
 ### 发布配置并验证
 
 1. 用 `goairix stack plan` 核对服务的 `configKey` 或托管网关的 `gateway.configFrom.key`。首次部署会初始化缺失的配置，后续以远端文档为准。网关 key 保存整份 `gateway.yaml`。改动 stack 路由时同步该文档的 `routes` 并保留鉴权策略。采用静态上游时，服务容器端口变更也要同步。外部网关由其维护方发布，stack 只读校验。
-2. 日常修改以该 key 当前的完整 YAML 为底稿。启动提示配置不完整时，可用 `goairix stack config render catalog --out local/catalog.base.yaml` 离线生成本地装配结果。父目录须已存在，目标文件须为新文件。对照远端现值合并业务字段和网关策略，保留远端定制。
-3. 准备好整份文档后执行 `goairix stack config publish catalog --file local/catalog.yaml`。托管网关使用 `goairix stack config publish gateway --file local/gateway.yaml`。命令打印预览后直接按修订号写入，整份替换该 key。只需查看本地配置时用 `render`。若遇并发修改，重新读取远端现值并合并后再发布。
+2. 日常修改以该 key 当前的完整 YAML 为底稿，可直接运行 `goairix stack config get catalog --out local/catalog.yaml` 拉取远端现值。启动提示配置不完整时，可用 `goairix stack config render catalog --out local/catalog.base.yaml` 离线生成本地装配结果。父目录须已存在，目标文件须为新文件（`get` 覆盖已有文件需加 `--force`）。对照远端现值合并业务字段和网关策略，保留远端定制。
+3. 准备好整份文档后可先运行 `goairix stack config diff catalog --file local/catalog.yaml` 预览差异，再执行 `goairix stack config publish catalog --file local/catalog.yaml`。托管网关使用 `goairix stack config publish gateway --file local/gateway.yaml`。命令打印预览后直接按修订号写入，整份替换该 key。只需查看本地配置时用 `render`。若遇并发修改，重新读取远端现值并合并后再发布。
 4. 用 `goairix stack status --lang=zh` 检查进程配置。显示“已采纳最新版本”才确认进程已应用当前 key 的修订。“待采纳”可稍后复查。“更新被拒绝”需检查目标服务日志并修正配置。“需要重启”则安排目标进程重启后复查。若只有启动配置来源，或无法读取 key 的当前修订号，报告里应注明最新版本仍待验证。
 
 排查网关转发时，监听端口和注册记录只能验证各自环节。要验证请求确实到了目标服务，在该服务的 `http.probe` 中用 `path` 指定真实的只读接口，用 `contains` 指定可识别上游的响应内容。应用清单后查看 `stack status` 的转发结果。托管网关的探测路径从服务路由前缀写起，全局 `server.route_prefix` 由 CLI 拼接。

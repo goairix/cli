@@ -13,6 +13,8 @@
 | 添加业务模块，生成接口层、应用层、领域层代码和 Wire provider | `goairix module add` |
 | 组织多个服务，接入或启动网关和 etcd，管理部署 | `goairix stack` |
 | 开发中按需构建并重载一个业务服务或托管网关 | `goairix stack dev <alias>` |
+| 查看 stack 中服务或托管网关的容器日志 | `goairix stack logs <target>` |
+| 拉取、对比或发布 etcd 中的服务与网关配置 | `goairix stack config get\|diff\|publish` |
 | 给已有项目安装供 AI agent 使用的 [CLI 技能](skills/goairix-cli/SKILL.md) | `goairix skill install` |
 
 ## 单体服务
@@ -42,7 +44,7 @@ goairix help
 
 在 stack 中创建服务时，可以选择本机 Go 1.26.11 或更高版本，也可以让 CLI 将工具链下载到当前 stack 的 `.go/`。[工具链选择与代理](docs/user-guide.md#选择-stack-的-go-工具链)
 
-默认使用英文提示。运行 `goairix --lang=zh new greeter` 可用中文向导选择组件，`goairix --lang=zh stack init shop` 可用中文配置部署环境。
+默认使用英文提示。运行 `goairix --lang=zh new greeter` 可用中文向导选择组件，`goairix --lang=zh stack init shop` 可用中文配置部署环境，也可通过环境变量 `GOAIRIX_LANG=zh` 设为默认中文。`version`、`stack plan` 与 `stack status` 支持 `--json` 输出。
 
 ## 快速开始
 
@@ -66,7 +68,7 @@ curl -sS 'http://127.0.0.1:8080/v1/hello?name=Goairix'
 
 ## 文档与示例
 
-- [zsh 和 Bash 命令补全](docs/user-guide.md#命令补全) · 启用 Tab 补全，列出子命令、组件和 stack 服务。
+- [zsh、Bash 和 PowerShell 命令补全](docs/user-guide.md#命令补全) · 启用 Tab 补全，列出子命令、组件和 stack 服务。
 - [CLI 使用手册](docs/user-guide.md) · 组件选择、已有项目扩展、DDD 模块、网关与 etcd 接入、Compose 部署和故障排查。
 - [example-order](https://github.com/goairix/example-order) · 从 HTTP 接收请求，通过 gRPC 调用下游服务。
 - [example-user](https://github.com/goairix/example-user) · 提供 gRPC 服务，演示实例注册和健康检查。
