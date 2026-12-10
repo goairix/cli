@@ -602,15 +602,15 @@ func (r *runtimeState) apply(ctx context.Context, bootstrap bool) error {
 	if err != nil {
 		return err
 	}
+	if len(m.Backends) > 0 {
+		r.Observer = observer
+	}
 	if _, ok := doc.Services["gateway"]; ok && m.Gateway != nil && m.Gateway.Mode == "managed" {
 		if err = r.startGateway(ctx, doc, l.Builder); err != nil {
 			return err
 		}
 	}
 	r.Services = observations(p)
-	if len(m.Backends) > 0 {
-		r.Observer = observer
-	}
 	r.ObservedManifest = m
 	for i := range p.Services {
 		s := &p.Services[i]
@@ -651,7 +651,7 @@ func (r *runtimeState) startGateway(ctx context.Context, doc *composeFile, build
 		return err
 	}
 	r.progress.report("Waiting for gateway to be ready…", "正在等待网关就绪…")
-	return waitListening(ctx, builder, r.Resources[r.Project+"-gateway"][0].ID, serviceObservation{Alias: "gateway", HTTP: 8080})
+	return waitListening(ctx, r.Observer.HelperImage, builder, r.Resources[r.Project+"-gateway"][0].ID, serviceObservation{Alias: "gateway", HTTP: 8080})
 }
 
 // startBusiness uses the same listener and registration checks for deployment and local reloads.
@@ -670,7 +670,7 @@ func (r *runtimeState) startBusiness(ctx context.Context, doc *composeFile, p Pl
 	id := r.Resources[r.Project+"-"+s.Alias][0].ID
 	obs := observations(Plan{Manifest: p.Manifest, Services: []ServicePlan{*s}})[0]
 	r.progress.report("Checking readiness of %s…", "正在检查服务 %s 是否就绪…", s.Alias)
-	if err = waitListening(ctx, l.Builder, id, obs); err != nil {
+	if err = waitListening(ctx, r.Observer.HelperImage, l.Builder, id, obs); err != nil {
 		return err
 	}
 	if err = waitStackPublisher(ctx, r.root, p, *s, r.Network, l.Builder, nsID); err != nil {

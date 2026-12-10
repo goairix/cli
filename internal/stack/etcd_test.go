@@ -127,3 +127,62 @@ exit 1
 		t.Fatalf("expected docker build with tag and key label, log:\n%s", logData)
 	}
 }
+
+func TestExecuteBatchSingleContainer(t *testing.T) {
+	bin := t.TempDir()
+	countFile := filepath.Join(bin, "calls.log")
+	script := `#!/bin/sh
+echo "call" >> "` + countFile + `"
+printf '%s\n' '{"Batch":[{"Endpoints":[{"URL":"http://etcd:2379","ClusterID":"abcd","Key":"/cfg/a","Found":true}]},{"Endpoints":[{"URL":"http://etcd:2379","ClusterID":"abcd","Key":"/cfg/b","Found":true}]}]}'
+`
+	if err := os.WriteFile(filepath.Join(bin, "docker"), []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin)
+
+	rt := EtcdRuntime{Network: "goairix-shop-net", HelperImage: "helper-img"}
+	backend := Backend{Endpoints: []string{"http://etcd:2379"}, ClusterID: "abcd"}
+	bindings := []EndpointBinding{
+		{BackendName: "shared", Purpose: "a config read", Key: "/cfg/a", Backend: backend, Runtime: rt},
+		{BackendName: "shared", Purpose: "b config read", Key: "/cfg/b", Backend: backend, Runtime: rt},
+	}
+	reqs := []wire.Request{{Operation: "verify"}, {Operation: "verify"}}
+	results, err := executeBatch(t.Context(), bindings, reqs)
+	if err != nil {
+		t.Fatalf("executeBatch: %v", err)
+	}
+	if len(results) != 2 || len(results[0].Endpoints) != 1 || len(results[1].Endpoints) != 1 {
+		t.Fatalf("unexpected batch results: %+v", results)
+	}
+	raw, err := os.ReadFile(countFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if calls := len(strings.Fields(string(raw))); calls != 1 {
+		t.Fatalf("expected 1 docker run call for batched same-network queries, got %d", calls)
+	}
+}
+
+func TestCheckListenUsesLightweightHelper(t *testing.T) {
+	bin := t.TempDir()
+	argsFile := filepath.Join(bin, "args.log")
+	script := `#!/bin/sh
+echo "$@" >> "` + argsFile + `"
+exit 0
+`
+	if err := os.WriteFile(filepath.Join(bin, "docker"), []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin)
+
+	if err := checkListen(t.Context(), "helper-img", "golang-builder", "cid-1", "0.0.0.0", 8080); err != nil {
+		t.Fatalf("checkListen with helper: %v", err)
+	}
+	raw, err := os.ReadFile(argsFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), "helper-img tcp 127.0.0.1:8080 2000") || strings.Contains(string(raw), "golang-builder") {
+		t.Fatalf("expected lightweight helper tcp probe, got:\n%s", raw)
+	}
+}

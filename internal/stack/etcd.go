@@ -162,8 +162,7 @@ func (r EtcdRuntime) backend(m Manifest, name string) (Backend, error) {
 	return b, nil
 }
 
-func (b EndpointBinding) execute(ctx context.Context, req wire.Request) (wire.Result, error) {
-	var res wire.Result
+func (b EndpointBinding) prepareRequest(req wire.Request) (string, string, wire.Request, error) {
 	r := b.Runtime
 	net := r.Network
 	if v := r.Networks[b.Purpose]; v != "" {
@@ -175,7 +174,7 @@ func (b EndpointBinding) execute(ctx context.Context, req wire.Request) (wire.Re
 		net = v
 	}
 	if net == "" || r.HelperImage == "" {
-		return res, fmt.Errorf("%s requires a verified Docker network and helper image", b.Purpose)
+		return "", "", req, fmt.Errorf("%s requires a verified Docker network and helper image", b.Purpose)
 	}
 	req.Endpoints, req.ClusterID, req.Key, req.Prefix, req.CheckWrite = b.Backend.Endpoints, b.Backend.ClusterID, b.Key, b.Prefix, b.CheckWrite
 	a := b.Auth
@@ -183,16 +182,16 @@ func (b EndpointBinding) execute(ctx context.Context, req wire.Request) (wire.Re
 		a = b.Backend.Auth
 	}
 	if err := wire.ValidateEndpointURLs(b.Backend.Endpoints, a != (Auth{}) || b.Backend.TLS.CAFile != ""); err != nil {
-		return res, fmt.Errorf("%s: %w", b.Purpose, err)
+		return "", "", req, fmt.Errorf("%s: %w", b.Purpose, err)
 	}
 	if a != (Auth{}) {
 		req.Username = os.Getenv(a.UsernameEnv)
 		req.Password = os.Getenv(a.PasswordEnv)
 		if req.Username == "" {
-			return res, fmt.Errorf("%s: missing credential %s", b.Purpose, a.UsernameEnv)
+			return "", "", req, fmt.Errorf("%s: missing credential %s", b.Purpose, a.UsernameEnv)
 		}
 		if req.Password == "" {
-			return res, fmt.Errorf("%s: missing credential %s", b.Purpose, a.PasswordEnv)
+			return "", "", req, fmt.Errorf("%s: missing credential %s", b.Purpose, a.PasswordEnv)
 		}
 	}
 	if file := b.Backend.TLS.CAFile; file != "" {
@@ -201,30 +200,102 @@ func (b EndpointBinding) execute(ctx context.Context, req wire.Request) (wire.Re
 		}
 		data, err := os.ReadFile(file)
 		if err != nil {
-			return res, fmt.Errorf("%s CA: %w", b.Purpose, err)
+			return "", "", req, fmt.Errorf("%s CA: %w", b.Purpose, err)
 		}
 		if len(bytes.TrimSpace(data)) == 0 {
-			return res, fmt.Errorf("%s: empty CA file", b.Purpose)
+			return "", "", req, fmt.Errorf("%s: empty CA file", b.Purpose)
 		}
 		req.CA = data
 	}
+	return net, r.HelperImage, req, nil
+}
+
+func runHelperRequest(ctx context.Context, net, helperImage, purpose string, req wire.Request) (wire.Result, error) {
+	var res wire.Result
 	data, err := json.Marshal(req)
 	if err != nil {
 		return res, err
 	}
-	cmd := exec.CommandContext(ctx, "docker", "run", "--rm", "-i", "--network", net, "--read-only", "--cap-drop=ALL", "--security-opt=no-new-privileges", r.HelperImage)
+	cmd := exec.CommandContext(ctx, "docker", "run", "--rm", "-i", "--network", net, "--read-only", "--cap-drop=ALL", "--security-opt=no-new-privileges", helperImage)
 	cmd.Stdin = bytes.NewReader(data)
 	out, err := cmd.Output()
 	if err != nil {
-		return res, fmt.Errorf("%s: Docker network helper failed: %w", b.Purpose, err)
+		return res, fmt.Errorf("%s: Docker network helper failed: %w", purpose, err)
 	}
 	if err := json.Unmarshal(out, &res); err != nil {
-		return res, fmt.Errorf("%s: invalid helper reply", b.Purpose)
+		return res, fmt.Errorf("%s: invalid helper reply", purpose)
 	}
 	if res.Error != "" {
-		return res, fmt.Errorf("%s: %s", b.Purpose, res.Error)
+		return res, fmt.Errorf("%s: %s", purpose, res.Error)
 	}
 	return res, nil
+}
+
+func (b EndpointBinding) execute(ctx context.Context, req wire.Request) (wire.Result, error) {
+	net, helperImage, prepared, err := b.prepareRequest(req)
+	if err != nil {
+		return wire.Result{}, err
+	}
+	return runHelperRequest(ctx, net, helperImage, b.Purpose, prepared)
+}
+
+func executeBatch(ctx context.Context, bindings []EndpointBinding, reqs []wire.Request) ([]wire.Result, error) {
+	if len(bindings) != len(reqs) {
+		return nil, errors.New("mismatched batch bindings and requests")
+	}
+	results := make([]wire.Result, len(bindings))
+	if len(bindings) == 0 {
+		return results, nil
+	}
+	type groupKey struct{ net, image string }
+	type item struct {
+		index   int
+		purpose string
+		req     wire.Request
+	}
+	var order []groupKey
+	groups := map[groupKey][]item{}
+	for i, b := range bindings {
+		net, img, prepared, err := b.prepareRequest(reqs[i])
+		if err != nil {
+			return nil, err
+		}
+		k := groupKey{net, img}
+		if _, exists := groups[k]; !exists {
+			order = append(order, k)
+		}
+		groups[k] = append(groups[k], item{index: i, purpose: b.Purpose, req: prepared})
+	}
+	for _, k := range order {
+		items := groups[k]
+		if len(items) == 1 {
+			res, err := runHelperRequest(ctx, k.net, k.image, items[0].purpose, items[0].req)
+			if err != nil {
+				return nil, err
+			}
+			results[items[0].index] = res
+			continue
+		}
+		batchReqs := make([]wire.Request, len(items))
+		for i, it := range items {
+			batchReqs[i] = it.req
+		}
+		resp, err := runHelperRequest(ctx, k.net, k.image, items[0].purpose, wire.Request{Operation: "batch", Batch: batchReqs})
+		if err != nil {
+			return nil, err
+		}
+		if len(resp.Batch) != len(items) {
+			return nil, fmt.Errorf("%s: incomplete batch helper reply", items[0].purpose)
+		}
+		for i, it := range items {
+			sub := resp.Batch[i]
+			if sub.Error != "" {
+				return nil, fmt.Errorf("%s: %s", it.purpose, sub.Error)
+			}
+			results[it.index] = sub
+		}
+	}
+	return results, nil
 }
 
 func VerifyEndpoints(ctx context.Context, b EndpointBinding) ([]wire.Endpoint, error) {
@@ -252,7 +323,9 @@ func verifyStackEtcd(ctx context.Context, root string, m Manifest, r EtcdRuntime
 			}
 		}
 	}
-	verify := func(backend, purpose, key string, a Auth, prefix, write bool) error {
+	var bindings []EndpointBinding
+	var reqs []wire.Request
+	enqueue := func(backend, purpose, key string, a Auth, prefix, write bool) error {
 		if externalOnly && m.Backends[backend].Mode == "managed" {
 			return nil
 		}
@@ -260,29 +333,21 @@ func verifyStackEtcd(ctx context.Context, root string, m Manifest, r EtcdRuntime
 		if err != nil {
 			return err
 		}
-		binding := EndpointBinding{Root: root, BackendName: backend, Purpose: purpose, Key: key, Backend: b, Auth: a, Prefix: prefix, CheckWrite: write, Runtime: r}
-		result, err := VerifyEndpoints(ctx, binding)
-		if err != nil {
-			return err
-		}
-		if len(result) == 0 {
-			return fmt.Errorf("%s: no verified endpoint", purpose)
-		}
-		ids[backend] = result[0].ClusterID
-
+		bindings = append(bindings, EndpointBinding{Root: root, BackendName: backend, Purpose: purpose, Key: key, Backend: b, Auth: a, Prefix: prefix, CheckWrite: write, Runtime: r})
+		reqs = append(reqs, wire.Request{Operation: "verify"})
 		return nil
 	}
 	for _, alias := range keys(m.Services) {
 		s := m.Services[alias]
 		if c := m.ConfigCenter; c != nil && s.ConfigKey != "" {
-			if err := verify(c.Backend, alias+" config read", s.ConfigKey, c.Auth, false, false); err != nil {
+			if err := enqueue(c.Backend, alias+" config read", s.ConfigKey, c.Auth, false, false); err != nil {
 				return err
 			}
 		}
 	}
 	if g := m.Gateway; g != nil && g.ConfigFrom.Type == "etcd" {
 		source := g.ConfigFrom
-		if err := verify(source.Backend, gatewayConfigRead, source.Key, source.Auth, false, false); err != nil {
+		if err := enqueue(source.Backend, gatewayConfigRead, source.Key, source.Auth, false, false); err != nil {
 			return err
 		}
 	}
@@ -323,11 +388,21 @@ func verifyStackEtcd(ctx context.Context, root string, m Manifest, r EtcdRuntime
 				if !write && b.ReadAuth != (Auth{}) {
 					auth = b.ReadAuth
 				}
-				if err := verify(b.Backend, purpose, key, auth, true, write); err != nil {
+				if err := enqueue(b.Backend, purpose, key, auth, true, write); err != nil {
 					return err
 				}
 			}
 		}
+	}
+	results, err := executeBatch(ctx, bindings, reqs)
+	if err != nil {
+		return err
+	}
+	for i, res := range results {
+		if len(res.Endpoints) == 0 {
+			return fmt.Errorf("%s: no verified endpoint", bindings[i].Purpose)
+		}
+		ids[bindings[i].BackendName] = res.Endpoints[0].ClusterID
 	}
 	return ValidateKeyUses(keyUses(m, ids))
 }

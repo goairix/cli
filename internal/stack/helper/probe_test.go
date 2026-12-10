@@ -16,3 +16,17 @@ func TestChallengeProbe(t *testing.T) {
 		t.Fatal("accepted another challenge")
 	}
 }
+
+func TestTCPProbeValidation(t *testing.T) {
+	for _, tc := range []struct{ addr, timeout string }{
+		{"example.com:8080", "1000"},
+		{"127.0.0.1:0", "1000"},
+		{"127.0.0.1:8080", "50"},
+		{"127.0.0.1:8080", "70000"},
+		{"bad-addr", "1000"},
+	} {
+		if err := challenge(t.Context(), "tcp", tc.addr, tc.timeout); err == nil {
+			t.Errorf("expected tcp probe validation error for %q %q", tc.addr, tc.timeout)
+		}
+	}
+}

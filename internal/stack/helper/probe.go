@@ -13,7 +13,7 @@ import (
 
 // challenge uses the same socket that the candidate will own after admission.
 func challenge(ctx context.Context, mode, address, token string) error {
-	if len(token) < 16 || len(token) > 128 {
+	if mode != "tcp" && (len(token) < 16 || len(token) > 128) {
 		return errors.New("invalid challenge length")
 	}
 	switch mode {
@@ -60,6 +60,47 @@ func challenge(ctx context.Context, mode, address, token string) error {
 			return errors.New("challenge did not match")
 		}
 		return nil
+	case "tcp":
+		host, p, err := net.SplitHostPort(address)
+		if err != nil {
+			return errors.New("expected host:port for tcp probe")
+		}
+		if ip := net.ParseIP(host); ip == nil && host != "localhost" {
+			return errors.New("tcp probe host must be an IP or localhost")
+		}
+		port, err := strconv.ParseUint(p, 10, 16)
+		if err != nil || port == 0 {
+			return errors.New("invalid tcp probe port")
+		}
+		timeoutMs, err := strconv.Atoi(token)
+		if err != nil || timeoutMs < 100 || timeoutMs > 60000 {
+			return errors.New("invalid tcp probe timeout")
+		}
+		deadline := time.Now().Add(time.Duration(timeoutMs) * time.Millisecond)
+		for {
+			remaining := time.Until(deadline)
+			if remaining <= 0 {
+				return errors.New("tcp probe timed out")
+			}
+			dialTimeout := min(2*time.Second, remaining)
+			conn, dialErr := (&net.Dialer{Timeout: dialTimeout}).DialContext(ctx, "tcp", address)
+			if dialErr == nil {
+				_ = conn.Close()
+				return nil
+			}
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			sleep := min(200*time.Millisecond, time.Until(deadline))
+			if sleep <= 0 {
+				return dialErr
+			}
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(sleep):
+			}
+		}
 	default:
 		return errors.New("unknown helper mode")
 	}

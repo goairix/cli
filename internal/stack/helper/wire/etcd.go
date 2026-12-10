@@ -32,6 +32,7 @@ type Request struct {
 	GatewayBindings                                        []GatewayBinding
 	Discovery                                              string
 	RegistryAuth                                           bool
+	Batch                                                  []Request `json:",omitempty"`
 }
 
 type Endpoint struct {
@@ -47,6 +48,7 @@ type Result struct {
 	Revision    int64
 	Diff        string
 	Error       string
+	Batch       []Result `json:",omitempty"`
 }
 
 func validate(r Request) (uint64, error) {
@@ -90,6 +92,27 @@ func ValidateEndpointURLs(endpoints []string, requireTLS bool) error {
 }
 
 func Execute(ctx context.Context, r Request) (Result, error) {
+	if len(r.Batch) > 0 {
+		if r.Operation != "" && r.Operation != "batch" {
+			return Result{}, errors.New("batch request cannot specify a single operation")
+		}
+		if len(r.Batch) > 128 {
+			return Result{}, errors.New("batch request exceeds limit")
+		}
+		out := Result{Batch: make([]Result, len(r.Batch))}
+		for i, item := range r.Batch {
+			if len(item.Batch) > 0 {
+				out.Batch[i] = Result{Error: "nested batch requests are not allowed"}
+				continue
+			}
+			res, err := Execute(ctx, item)
+			if err != nil {
+				res.Error = err.Error()
+			}
+			out.Batch[i] = res
+		}
+		return out, nil
+	}
 	var result Result
 	expected, err := validate(r)
 	if err != nil {

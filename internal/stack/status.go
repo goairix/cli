@@ -53,18 +53,28 @@ func observations(p Plan) []serviceObservation {
 	return out
 }
 
-func checkListen(ctx context.Context, builder, id, host string, port int) error {
+func checkListen(ctx context.Context, probeImage, builder, id, host string, port int) error {
+	return checkListenTimeout(ctx, probeImage, builder, id, host, port, 2000)
+}
+
+func checkListenTimeout(ctx context.Context, probeImage, builder, id, host string, port, timeoutMs int) error {
 	if host == "" || host == "0.0.0.0" || host == "::" {
 		host = "127.0.0.1"
 	}
 	if ip := net.ParseIP(host); ip == nil && host != "localhost" {
 		return fmt.Errorf("listener host %q is not a local address", host)
 	}
+	if probeImage != "" {
+		addr := net.JoinHostPort(host, strconv.Itoa(port))
+		_, err := docker(ctx, "run", "--rm", "--read-only", "--cap-drop=ALL", "--security-opt=no-new-privileges",
+			"--network", "container:"+id, probeImage, "tcp", addr, strconv.Itoa(timeoutMs))
+		return err
+	}
 	_, err := docker(ctx, "run", "--rm", "--read-only", "--network", "container:"+id, builder, "timeout", "2", "bash", "-c", `exec 3<>"/dev/tcp/$1/$2"`, "bash", host, strconv.Itoa(port))
 	return err
 }
 
-func waitListening(ctx context.Context, builder, id string, o serviceObservation) error {
+func waitListening(ctx context.Context, probeImage, builder, id string, o serviceObservation) error {
 	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
 	for _, p := range []struct {
@@ -75,7 +85,13 @@ func waitListening(ctx context.Context, builder, id string, o serviceObservation
 			continue
 		}
 		for {
-			if err := checkListen(ctx, builder, id, p.host, p.port); err == nil {
+			// When using the lightweight helper image, push retries inside the container for 5s
+			// to avoid repeatedly spawning Docker containers every 400ms.
+			timeoutMs := 2000
+			if probeImage != "" {
+				timeoutMs = 5000
+			}
+			if err := checkListenTimeout(ctx, probeImage, builder, id, p.host, p.port, timeoutMs); err == nil {
 				break
 			}
 			a, err := inspectResource(ctx, "container", id)
@@ -418,8 +434,8 @@ func (report *statusReport) serviceChecks(r *runtimeState, s serviceObservation,
 			state := lang.Text("disabled", "已关闭")
 			if p.port > 0 {
 				state = lang.Text("unverified", "尚未验证")
-				if a.State == "running" && builder != "" {
-					if err := checkListen(ctx, builder, a.ID, p.host, p.port); err == nil {
+				if a.State == "running" && (r.Observer.HelperImage != "" || builder != "") {
+					if err := checkListen(ctx, r.Observer.HelperImage, builder, a.ID, p.host, p.port); err == nil {
 						state = lang.Text("listening", "正在监听")
 					} else {
 						state = lang.Text("TCP probe failed", "TCP 探测失败")
