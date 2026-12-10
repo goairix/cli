@@ -1,6 +1,41 @@
 SHELL := /bin/bash
 export GOWORK := off
-export GOTOOLCHAIN := auto
+
+# Toolchain resolution priority (without mutating global Go defaults):
+# 1) Explicit override: make GO=/path/to/go ... or make GO_ROOT=/path/to/sdk ...
+# 2) Machine-local SDK recorded at service creation: .goairix.local.mk (gitignored)
+# 3) Stack-private SDK downloaded by CLI: ../.go/go<ver>.<os>-<arch>
+# 4) Fallback: system go with GOTOOLCHAIN=auto
+-include .goairix.local.mk
+
+GO_MIN_VERSION := $(shell [ -f go.mod ] && awk '/^go / {print $$2; exit}' go.mod)
+
+ifneq ($(filter-out undefined default,$(origin GO)),)
+  _GO_ROOT_RESOLVED := $(shell GOTOOLCHAIN=local "$(GO)" env GOROOT 2>/dev/null)
+else
+  ifneq ($(strip $(GO_ROOT)),)
+    _GO_ROOT_RESOLVED := $(shell { [ -x "$(GO_ROOT)/bin/go" ] || [ -x "$(GO_ROOT)/bin/go.exe" ]; } && printf '%s' "$(GO_ROOT)")
+  endif
+  ifeq ($(strip $(_GO_ROOT_RESOLVED)),)
+    ifneq ($(strip $(GO_MIN_VERSION)),)
+      _STACK_GO_BIN := $(firstword $(wildcard ../.go/go$(GO_MIN_VERSION).*/bin/go ../.go/go$(GO_MIN_VERSION).*/bin/go.exe .go/go$(GO_MIN_VERSION).*/bin/go .go/go$(GO_MIN_VERSION).*/bin/go.exe))
+      ifneq ($(strip $(_STACK_GO_BIN)),)
+        _GO_ROOT_RESOLVED := $(patsubst %/bin/go,%,$(patsubst %/bin/go.exe,%,$(_STACK_GO_BIN)))
+      endif
+    endif
+  endif
+endif
+
+ifneq ($(strip $(_GO_ROOT_RESOLVED)),)
+  _GO_ROOT_ABS := $(abspath $(_GO_ROOT_RESOLVED))
+  export GOROOT := $(_GO_ROOT_ABS)
+  export PATH := $(_GO_ROOT_ABS)/bin:$(PATH)
+  export GOTOOLCHAIN := local
+  GO := $(_GO_ROOT_ABS)/bin/go
+else
+  GO ?= go
+  export GOTOOLCHAIN := auto
+endif
 
 .PHONY: run test lint wire wire-show gen-di init install-hooks clean-ide clean
 run: wire .env
@@ -9,8 +44,8 @@ run: wire .env
 	fresh -c dev-run.conf
 
 test:
-{{if .Has "grpc-server"}}	cd api && go test -v ./...
-{{end}}	go test -v ./...
+{{if .Has "grpc-server"}}	cd api && "$(GO)" test -v ./...
+{{end}}	"$(GO)" test -v ./...
 
 lint:
 	golangci-lint run ./...
@@ -27,23 +62,23 @@ gen-di: wire
 	cp .env.example .env
 
 init: install-hooks .env
-	go install github.com/pilu/fresh@v0.0.0-20240621171608-8d1fef547a99
+	"$(GO)" install github.com/pilu/fresh@v0.0.0-20240621171608-8d1fef547a99
 	# Build Wire with a Go 1.26-compatible x/tools outside the service module.
 	@set -e; tools=$$(mktemp -d); trap 'rm -rf "$$tools"' EXIT; \
-		cd "$$tools"; go mod init tools; \
-		go get github.com/google/wire/cmd/wire@v0.7.0 golang.org/x/tools@v0.47.0; \
-		go install github.com/google/wire/cmd/wire
-	go install golang.org/x/tools/cmd/goimports@v0.47.0
-	go install golang.org/x/tools/go/analysis/passes/shadow/cmd/shadow@v0.47.0
-	go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.11.3
-{{if .Has "grpc-server"}}	go install github.com/bufbuild/buf/cmd/buf@v1.60.0
-	go install google.golang.org/protobuf/cmd/protoc-gen-go@v1.36.10
-	go install google.golang.org/grpc/cmd/protoc-gen-go-grpc@v1.5.1
+		cd "$$tools"; "$(GO)" mod init tools; \
+		"$(GO)" get github.com/google/wire/cmd/wire@v0.7.0 golang.org/x/tools@v0.47.0; \
+		"$(GO)" install github.com/google/wire/cmd/wire
+	"$(GO)" install golang.org/x/tools/cmd/goimports@v0.47.0
+	"$(GO)" install golang.org/x/tools/go/analysis/passes/shadow/cmd/shadow@v0.47.0
+	"$(GO)" install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.11.3
+{{if .Has "grpc-server"}}	"$(GO)" install github.com/bufbuild/buf/cmd/buf@v1.60.0
+	"$(GO)" install google.golang.org/protobuf/cmd/protoc-gen-go@v1.36.10
+	"$(GO)" install google.golang.org/grpc/cmd/protoc-gen-go-grpc@v1.5.1
 	@test -e proto || ln -s api/proto proto
 	@if test -d .idea && ! test -e .idea/protobuf.xml; then cp scripts/setting/protobuf.xml .idea/protobuf.xml; fi
-	cd api && go mod tidy && go mod download
-{{end}}	go mod tidy
-	go mod download
+	cd api && "$(GO)" mod tidy && "$(GO)" mod download
+{{end}}	"$(GO)" mod tidy
+	"$(GO)" mod download
 
 install-hooks:
 	./scripts/install-hooks.sh

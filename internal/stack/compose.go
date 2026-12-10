@@ -48,6 +48,7 @@ func immutableConfig(dir, alias string, data []byte) (string, error) {
 
 const buildExclusions = `
 **/.git
+**/.goairix.local.mk
 **/.env
 **/.env.*
 **/*.env

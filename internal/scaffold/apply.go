@@ -34,7 +34,7 @@ func privateInput(name string) bool {
 	name = strings.ToLower(name)
 	for _, part := range strings.Split(name, "/") {
 		switch part {
-		case ".git", ".hg", ".svn", ".idea", journalPath, ".env", "var", "uploads", "secrets":
+		case ".git", ".hg", ".svn", ".idea", journalPath, localToolchainFile, ".env", "var", "uploads", "secrets":
 			return true
 		}
 		if strings.HasPrefix(part, ".env.") && part != ".env.example" {
