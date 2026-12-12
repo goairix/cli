@@ -151,3 +151,62 @@ func TestManifestGoProxyValidation(t *testing.T) {
 		}
 	}
 }
+
+func TestManifestInfraMiddlewaresValidation(t *testing.T) {
+	validYAML := `schemaVersion: 2
+name: demo
+infra:
+  postgres:
+    enabled: true
+    image: postgres:17-alpine
+    port: 15432
+  mysql:
+    enabled: true
+    external: true
+    host: 10.0.0.10
+    port: 3306
+  redis:
+    enabled: true
+    port: 16379
+    password: secret
+  rabbitmq:
+    enabled: true
+    port: 15672
+    uiPort: 25672
+  minio:
+    enabled: true
+    port: 19000
+    uiPort: 19001
+services:
+  passport:
+    path: ./passport
+    database: passport_db
+`
+	m, err := ParseManifest([]byte(validYAML))
+	if err != nil {
+		t.Fatalf("expected valid infra manifest, got: %v", err)
+	}
+	if !m.PostgresLocal() || m.MySQLLocal() || !m.MySQLEnabled() || !m.RedisLocal() || !m.RabbitMQLocal() || !m.MinIOLocal() || !m.HasLocalDockerInfra() {
+		t.Fatalf("unexpected infra flags: %+v", m.Infra)
+	}
+	if m.Services["passport"].Database != "passport_db" {
+		t.Fatalf("unexpected service database: %+v", m.Services["passport"])
+	}
+
+	for _, tc := range []struct {
+		name string
+		yaml string
+	}{
+		{"host without external", "schemaVersion: 2\nname: demo\ninfra:\n  postgres:\n    enabled: true\n    host: 10.0.0.1\n"},
+		{"whitespace in image", "schemaVersion: 2\nname: demo\ninfra:\n  redis:\n    enabled: true\n    image: \"bad image\"\n"},
+		{"duplicate infra port", "schemaVersion: 2\nname: demo\ninfra:\n  postgres:\n    enabled: true\n    port: 5432\n  redis:\n    enabled: true\n    port: 5432\n"},
+		{"reserved alias postgres", "schemaVersion: 2\nname: demo\nservices:\n  postgres:\n    path: ./pg\n"},
+		{"invalid database name", "schemaVersion: 2\nname: demo\nservices:\n  passport:\n    path: ./passport\n    database: \"bad db;drop\"\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := ParseManifest([]byte(tc.yaml)); err == nil {
+				t.Fatalf("expected error for %s", tc.name)
+			}
+		})
+	}
+}

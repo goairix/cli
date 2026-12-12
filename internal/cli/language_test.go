@@ -43,8 +43,8 @@ func TestWizardLanguage(t *testing.T) {
 func TestStackLanguagePreservesBindings(t *testing.T) {
 	var first []byte
 	for _, tc := range []struct{ lang, answers, prompt string }{
-		{"en", "no\nyes\nno\n\n\n", "Enable local single-node etcd?"},
-		{"zh", "否\n是\n否\n\n\n", "启用本地单节点 etcd"},
+		{"en", "no\nyes\nno\n\n\n\n", "Enable local single-node etcd?"},
+		{"zh", "否\n是\n否\n\n\n\n", "启用本地单节点 etcd"},
 	} {
 		root := t.TempDir()
 		var out bytes.Buffer
@@ -174,7 +174,7 @@ func TestInitSelectsManagedGatewaySource(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
 			var out bytes.Buffer
-			in := "是\n" + tc.inputs + "否\n\n\n"
+			in := "是\n" + tc.inputs + "否\n\n\n\n"
 			if err := Run(t.Context(), root, []string{"--lang=zh", "stack", "init", "shop"}, strings.NewReader(in), &out, true); err != nil {
 				t.Fatal(err)
 			}

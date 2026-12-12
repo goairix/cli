@@ -23,13 +23,27 @@ type WorkspaceStatus struct {
 	Services []ServiceStatus `json:"services"`
 }
 
-// InfraStatus describes the optional local single-node etcd and optional etcd-manager UI.
+// MiddlewareStatus describes one enabled local or external middleware.
+type MiddlewareStatus struct {
+	Endpoint string `json:"endpoint"`
+	UIURL    string `json:"ui_url,omitempty"`
+	External bool   `json:"external,omitempty"`
+	Ready    bool   `json:"ready"`
+	UIReady  bool   `json:"ui_ready,omitempty"`
+}
+
+// InfraStatus describes the optional local single-node infra containers and external middlewares.
 type InfraStatus struct {
-	EtcdEndpoint string `json:"etcd_endpoint"`
-	EtcdReady    bool   `json:"etcd_ready"`
-	UIEnabled    bool   `json:"ui_enabled"`
-	UIURL        string `json:"ui_url,omitempty"`
-	UIReady      bool   `json:"ui_ready,omitempty"`
+	EtcdEndpoint string            `json:"etcd_endpoint,omitempty"`
+	EtcdReady    bool              `json:"etcd_ready,omitempty"`
+	UIEnabled    bool              `json:"ui_enabled,omitempty"`
+	UIURL        string            `json:"ui_url,omitempty"`
+	UIReady      bool              `json:"ui_ready,omitempty"`
+	Postgres     *MiddlewareStatus `json:"postgres,omitempty"`
+	MySQL        *MiddlewareStatus `json:"mysql,omitempty"`
+	Redis        *MiddlewareStatus `json:"redis,omitempty"`
+	RabbitMQ     *MiddlewareStatus `json:"rabbitmq,omitempty"`
+	MinIO        *MiddlewareStatus `json:"minio,omitempty"`
 }
 
 // GatewayStatus describes the host-native local gateway.
@@ -92,17 +106,50 @@ func CollectStatus(ctx context.Context, root string) (WorkspaceStatus, error) {
 		Root:     root,
 		Services: make([]ServiceStatus, 0, len(plan.Services)),
 	}
-	if m.EtcdEnabled() {
-		endpoint := fmt.Sprintf("127.0.0.1:%d", ports.Etcd)
-		is := &InfraStatus{
-			EtcdEndpoint: endpoint,
-			EtcdReady:    pingEtcd(ctx, endpoint) == nil,
-			UIEnabled:    m.EtcdUIEnabled(),
+	if m.HasAnyInfra() {
+		is := &InfraStatus{}
+		if m.EtcdEnabled() {
+			endpoint := fmt.Sprintf("127.0.0.1:%d", ports.Etcd)
+			is.EtcdEndpoint = endpoint
+			is.EtcdReady = pingEtcd(ctx, endpoint) == nil
+			is.UIEnabled = m.EtcdUIEnabled()
+			if m.EtcdUIEnabled() {
+				uiAddr := fmt.Sprintf("127.0.0.1:%d", ports.EtcdUI)
+				is.UIURL = "http://" + uiAddr
+				is.UIReady = tcpReachable(uiAddr)
+			}
 		}
-		if m.EtcdUIEnabled() {
-			uiAddr := fmt.Sprintf("127.0.0.1:%d", ports.EtcdUI)
-			is.UIURL = "http://" + uiAddr
-			is.UIReady = tcpReachable(uiAddr)
+		if m.PostgresEnabled() {
+			addr := net.JoinHostPort(m.Infra.Postgres.EffectiveHost(), strconv.Itoa(ports.Postgres))
+			is.Postgres = &MiddlewareStatus{Endpoint: addr, External: m.Infra.Postgres.External, Ready: tcpReachable(addr)}
+		}
+		if m.MySQLEnabled() {
+			addr := net.JoinHostPort(m.Infra.MySQL.EffectiveHost(), strconv.Itoa(ports.MySQL))
+			is.MySQL = &MiddlewareStatus{Endpoint: addr, External: m.Infra.MySQL.External, Ready: tcpReachable(addr)}
+		}
+		if m.RedisEnabled() {
+			addr := net.JoinHostPort(m.Infra.Redis.EffectiveHost(), strconv.Itoa(ports.Redis))
+			is.Redis = &MiddlewareStatus{Endpoint: addr, External: m.Infra.Redis.External, Ready: tcpReachable(addr)}
+		}
+		if m.RabbitMQEnabled() {
+			addr := net.JoinHostPort(m.Infra.RabbitMQ.EffectiveHost(), strconv.Itoa(ports.RabbitMQ))
+			ms := &MiddlewareStatus{Endpoint: addr, External: m.Infra.RabbitMQ.External, Ready: tcpReachable(addr)}
+			if !m.Infra.RabbitMQ.External && ports.RabbitMQUI > 0 {
+				uiAddr := fmt.Sprintf("127.0.0.1:%d", ports.RabbitMQUI)
+				ms.UIURL = "http://" + uiAddr
+				ms.UIReady = tcpReachable(uiAddr)
+			}
+			is.RabbitMQ = ms
+		}
+		if m.MinIOEnabled() {
+			addr := net.JoinHostPort(m.Infra.MinIO.EffectiveHost(), strconv.Itoa(ports.MinIO))
+			ms := &MiddlewareStatus{Endpoint: "http://" + addr, External: m.Infra.MinIO.External, Ready: tcpReachable(addr)}
+			if !m.Infra.MinIO.External && ports.MinIOUI > 0 {
+				uiAddr := fmt.Sprintf("127.0.0.1:%d", ports.MinIOUI)
+				ms.UIURL = "http://" + uiAddr
+				ms.UIReady = tcpReachable(uiAddr)
+			}
+			is.MinIO = ms
 		}
 		report.Infra = is
 	}
@@ -169,19 +216,54 @@ func Status(ctx context.Context, root string, lang locale.Language, out io.Write
 		return err
 	}
 	if report.Infra != nil {
-		state := lang.Text("stopped", "未运行")
-		if report.Infra.EtcdReady {
-			state = lang.Text("ready", "运行中")
+		if report.Infra.EtcdEndpoint != "" {
+			state := lang.Text("stopped", "未运行")
+			if report.Infra.EtcdReady {
+				state = lang.Text("ready", "运行中")
+			}
+			if _, err := fmt.Fprintf(out, lang.Text("Infra etcd: %s (%s)\n", "本地 etcd：%s（%s）\n"), report.Infra.EtcdEndpoint, state); err != nil {
+				return err
+			}
+			if report.Infra.UIEnabled {
+				uiState := lang.Text("stopped", "未运行")
+				if report.Infra.UIReady {
+					uiState = lang.Text("ready", "运行中")
+				}
+				if _, err := fmt.Fprintf(out, lang.Text("Infra etcd-manager: %s (%s)\n", "etcd-manager：%s（%s）\n"), report.Infra.UIURL, uiState); err != nil {
+					return err
+				}
+			}
 		}
-		if _, err := fmt.Fprintf(out, lang.Text("Infra etcd: %s (%s)\n", "本地 etcd：%s（%s）\n"), report.Infra.EtcdEndpoint, state); err != nil {
+		printMW := func(name string, ms *MiddlewareStatus) error {
+			if ms == nil {
+				return nil
+			}
+			state := lang.Text("stopped", "未运行")
+			if ms.Ready {
+				state = lang.Text("ready", "运行中")
+			}
+			mode := ""
+			if ms.External {
+				mode = lang.Text(", external", "，外部实例")
+			}
+			ui := ""
+			if ms.UIURL != "" {
+				ui = fmt.Sprintf(lang.Text(" ui=%s", " 管理页面=%s"), ms.UIURL)
+			}
+			_, err := fmt.Fprintf(out, lang.Text("Infra %s: %s (%s%s)%s\n", "中间件 %s：%s（%s%s）%s\n"), name, ms.Endpoint, state, mode, ui)
 			return err
 		}
-		if report.Infra.UIEnabled {
-			uiState := lang.Text("stopped", "未运行")
-			if report.Infra.UIReady {
-				uiState = lang.Text("ready", "运行中")
-			}
-			if _, err := fmt.Fprintf(out, lang.Text("Infra etcd-manager: %s (%s)\n", "etcd-manager：%s（%s）\n"), report.Infra.UIURL, uiState); err != nil {
+		for _, item := range []struct {
+			name string
+			ms   *MiddlewareStatus
+		}{
+			{"postgres", report.Infra.Postgres},
+			{"mysql", report.Infra.MySQL},
+			{"redis", report.Infra.Redis},
+			{"rabbitmq", report.Infra.RabbitMQ},
+			{"minio", report.Infra.MinIO},
+		} {
+			if err := printMW(item.name, item.ms); err != nil {
 				return err
 			}
 		}

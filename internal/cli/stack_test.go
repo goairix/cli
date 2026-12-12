@@ -50,7 +50,7 @@ func TestStackGoModulePrefix(t *testing.T) {
 			initArgs := []string{"stack", "init", "demo"}
 			var answers string
 			if tc.wizard {
-				answers = "no\nno\n" + tc.prefix + "\n\n"
+				answers = "no\nno\n\n" + tc.prefix + "\n\n"
 			} else {
 				initArgs = append(initArgs, "--go-module-prefix", tc.prefix)
 			}
@@ -107,8 +107,8 @@ func TestStackInitPortableGatewayPath(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			var out bytes.Buffer
-			// yes (gateway) -> path -> default listen -> no (etcd) -> empty prefix -> empty goproxy
-			answers := "yes\n" + input + "\n\nno\n\n\n"
+			// yes (gateway) -> path -> default listen -> no (etcd) -> empty middlewares -> empty prefix -> empty goproxy
+			answers := "yes\n" + input + "\n\nno\n\n\n\n"
 			if err := Run(t.Context(), parent, []string{"stack", "init", name}, strings.NewReader(answers), &out, true); err != nil {
 				t.Fatal(err)
 			}
@@ -140,8 +140,8 @@ func TestStackInitWizardSetsGatewayConfigMode(t *testing.T) {
 			var out bytes.Buffer
 			// gateway: yes -> default path -> default listen
 			// etcd: yes -> ui: no
-			// gateway discovery: registry -> configMode: tc.answer -> prefix: empty -> goproxy: empty
-			answers := "yes\n\n\nyes\nno\nregistry\n" + tc.answer + "\n\n\n"
+			// gateway discovery: registry -> configMode: tc.answer -> middlewares: empty -> prefix: empty -> goproxy: empty
+			answers := "yes\n\n\nyes\nno\nregistry\n" + tc.answer + "\n\n\n\n"
 			if err := Run(t.Context(), parent, []string{"stack", "init", "shop"}, strings.NewReader(answers), &out, true); err != nil {
 				t.Fatal(err)
 			}
@@ -172,8 +172,8 @@ func TestStackInitGoProxyFlagAndWizard(t *testing.T) {
 	t.Run("wizard", func(t *testing.T) {
 		parent := t.TempDir()
 		var out bytes.Buffer
-		// gateway: no -> etcd: no -> prefix: empty -> goproxy: gp
-		answers := "no\nno\n\n" + gp + "\n"
+		// gateway: no -> etcd: no -> middlewares: empty -> prefix: empty -> goproxy: gp
+		answers := "no\nno\n\n\n" + gp + "\n"
 		if err := Run(t.Context(), parent, []string{"stack", "init", "shop"}, strings.NewReader(answers), &out, true); err != nil {
 			t.Fatal(err)
 		}
@@ -516,8 +516,8 @@ func TestInteractivePromptsRetryInvalidInputs(t *testing.T) {
 		// gateway: maybe (invalid) -> yes -> path: default -> listen: bad (invalid) -> 127.0.0.1:8080
 		// etcd: yes -> ui: no
 		// discovery: nope (invalid) -> registry -> configMode: nope (invalid) -> etcd
-		// prefix: "" -> goproxy: ftp://bad (invalid) -> https://goproxy.cn,direct
-		answers := "maybe\nyes\n\nbad\n127.0.0.1:8080\nyes\nno\nnope\nregistry\nnope\netcd\n\nftp://bad\nhttps://goproxy.cn,direct\n"
+		// middlewares: badmw (invalid) -> postgres,redis -> prefix: "" -> goproxy: ftp://bad (invalid) -> https://goproxy.cn,direct
+		answers := "maybe\nyes\n\nbad\n127.0.0.1:8080\nyes\nno\nnope\nregistry\nnope\netcd\nbadmw\npostgres,redis\n\nftp://bad\nhttps://goproxy.cn,direct\n"
 		if err := Run(t.Context(), parent, []string{"stack", "init", "shop", "--lang=zh"}, strings.NewReader(answers), &out, true); err != nil {
 			t.Fatalf("expected recovery in stack init, got err=%v\nout=%s", err, out.String())
 		}
@@ -525,8 +525,23 @@ func TestInteractivePromptsRetryInvalidInputs(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if m.Gateway == nil || m.Gateway.Listen != "127.0.0.1:8080" || m.Gateway.Discovery != "registry" || m.Gateway.ConfigMode != "etcd" || m.GoProxy != "https://goproxy.cn,direct" {
+		if m.Gateway == nil || m.Gateway.Listen != "127.0.0.1:8080" || m.Gateway.Discovery != "registry" || m.Gateway.ConfigMode != "etcd" || m.GoProxy != "https://goproxy.cn,direct" || !m.PostgresLocal() || !m.RedisLocal() {
 			t.Fatalf("unexpected manifest: %+v", m)
+		}
+	})
+
+	t.Run("stack-init-infra-flag", func(t *testing.T) {
+		parent := t.TempDir()
+		var out bytes.Buffer
+		if err := Run(t.Context(), parent, []string{"stack", "init", "agent", "--infra", "etcd,postgres,redis,rabbitmq"}, nil, &out, false); err != nil {
+			t.Fatal(err)
+		}
+		m, err := stack.Load(filepath.Join(parent, "agent"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !m.EtcdEnabled() || !m.PostgresLocal() || !m.RedisLocal() || !m.RabbitMQLocal() || m.MySQLEnabled() || m.MinIOEnabled() {
+			t.Fatalf("unexpected infra from --infra flag: %+v", m.Infra)
 		}
 	})
 }

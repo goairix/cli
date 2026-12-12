@@ -1,7 +1,10 @@
 package stack
 
 import (
+	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/goairix/cli/internal/scaffold"
@@ -119,5 +122,111 @@ func TestResolvePortsAndSynthesizeServiceConfig(t *testing.T) {
 	}
 	if env["FOO"] != "bar" || env["QUOTED"] != "hello world" {
 		t.Fatalf("unexpected parsed env: %v", env)
+	}
+}
+
+func TestInfraMiddlewareComposeAndConfigSynthesis(t *testing.T) {
+	root := t.TempDir()
+	pack, err := scaffold.EmbeddedPack()
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := scaffold.NewProject(pack, "passport", "example.com/agent/passport", []string{"full"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	files, err := pack.Render(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	passportDir := filepath.Join(root, "passport")
+	for _, f := range []string{".goairix.yaml", "go.mod", "configs/config.yaml", "main.go"} {
+		writeTestFile(t, filepath.Join(passportDir, f), string(files[f].Data))
+	}
+	// overrideFile explicitly overrides database.password; workspace defaults must not clobber it.
+	writeTestFile(t, filepath.Join(root, "local", "passport.override.yaml"), "database:\n  password: custom-secret\n")
+	writeTestFile(t, filepath.Join(root, ManifestFile), "schemaVersion: 2\nname: agent\n")
+
+	m := Manifest{
+		SchemaVersion: CurrentSchemaVersion,
+		Name:          "agent",
+		Infra: &Infra{
+			Etcd:     &EtcdInfra{Enabled: true},
+			Postgres: &PostgresInfra{Enabled: true, Port: 15432, Username: "dev", Password: "devpw"},
+			Redis:    &RedisInfra{Enabled: true, Port: 16379, Password: "rpw"},
+			RabbitMQ: &RabbitMQInfra{Enabled: true, External: true, Host: "10.0.0.5", Port: 5672, Username: "rmq", Password: "mqpw", VHost: "/dev"},
+			MinIO:    &MinIOInfra{Enabled: true, Port: 19000, UIPort: 19001},
+		},
+		Services: map[string]Service{
+			"passport": {
+				Path:         "passport",
+				ConfigMode:   "etcd",
+				OverrideFile: "local/passport.override.yaml",
+			},
+		},
+	}
+
+	plan, err := BuildPlan(root, m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ports, err := ResolvePorts(root, m, plan.Services, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ports.Postgres != 15432 || ports.Redis != 16379 || ports.RabbitMQ != 5672 || ports.MinIO != 19000 || ports.MinIOUI != 19001 {
+		t.Fatalf("unexpected allocated infra ports: %+v", ports)
+	}
+
+	// Verify compose.yaml contains local infra (etcd, postgres, redis, minio) and omits external rabbitmq.
+	composePath, err := writeInfraCompose(root, m, ports)
+	if err != nil {
+		t.Fatal(err)
+	}
+	composeRaw, err := os.ReadFile(composePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	composeStr := string(composeRaw)
+	for _, want := range []string{"  etcd:\n", "  postgres:\n", "  redis:\n", "  minio:\n", "127.0.0.1:15432:5432", "127.0.0.1:16379:6379", "127.0.0.1:19000:9000"} {
+		if !strings.Contains(composeStr, want) {
+			t.Errorf("compose.yaml missing %q:\n%s", want, composeStr)
+		}
+	}
+	if strings.Contains(composeStr, "rabbitmq:") {
+		t.Errorf("external rabbitmq should not be in compose.yaml:\n%s", composeStr)
+	}
+
+	// Verify auto-DB collection.
+	if dbs := collectServiceDatabases(plan.Services, "postgres"); !slices.Equal(dbs, []string{"passport"}) {
+		t.Fatalf("collectServiceDatabases = %v, want [passport]", dbs)
+	}
+
+	// Verify synthesized config injects all middlewares while preserving overrideFile.
+	fullYAML, _, err := SynthesizeServiceConfig(root, plan, plan.Services[0], ports)
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc, err := decodeDocument(fullYAML)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if at(doc, "database.host") != "127.0.0.1" || at(doc, "database.port") != 15432 || at(doc, "database.username") != "dev" || at(doc, "database.database") != "passport" {
+		t.Fatalf("unexpected database config: %#v", at(doc, "database"))
+	}
+	if at(doc, "database.password") != "custom-secret" {
+		t.Fatalf("overrideFile password was clobbered: %v", at(doc, "database.password"))
+	}
+	for _, sec := range []string{"main", "cache", "mq"} {
+		if at(doc, "redis."+sec+".port") != 16379 || at(doc, "redis."+sec+".password") != "rpw" || at(doc, "redis."+sec+".key_prefix") != "passport:" {
+			t.Fatalf("unexpected redis.%s config: %#v", sec, at(doc, "redis."+sec))
+		}
+	}
+	if at(doc, "message_queue.amqp.host") != "10.0.0.5" || at(doc, "message_queue.amqp.port") != 5672 || at(doc, "message_queue.amqp.username") != "rmq" || at(doc, "message_queue.amqp.vhost") != "/dev" {
+		t.Fatalf("unexpected amqp config: %#v", at(doc, "message_queue.amqp"))
+	}
+	// Default storage driver is local, so storage.minio should remain untouched.
+	if at(doc, "storage.driver") != "local" || at(doc, "storage.minio.endpoint") != "" {
+		t.Fatalf("local storage driver unexpectedly modified: %#v", at(doc, "storage"))
 	}
 }

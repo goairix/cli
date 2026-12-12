@@ -199,7 +199,7 @@ goairix stack check          # 巡检全工作区 DDD 合规性与 goairix/* 依
 ### 初始化工作区
 
 ```sh
-goairix --lang=zh stack init shop-dev --go-module-prefix example.com/team --go-proxy https://goproxy.cn,direct
+goairix --lang=zh stack init shop-dev --go-module-prefix example.com/team --go-proxy https://goproxy.cn,direct --infra etcd,postgres,redis,rabbitmq
 cd shop-dev
 ```
 
@@ -218,6 +218,18 @@ infra:
     # uiImages:          # 可选：指定 etcd-manager 镜像；未指定或省略某一项时自动从官方仓库拉取源码构建
     #   backend: ghcr.io/your-org/etcd-manager-backend:v0.1.0
     #   frontend: ghcr.io/your-org/etcd-manager-frontend:v0.1.0
+  postgres:
+    enabled: true        # 可选：单节点 PostgreSQL，stack up 自动按服务名建库并注入 database.* 配置
+    # external: false    # 设为 true 可连接已有外部实例（配合 host/port/username/password）
+    # image: postgres:17-alpine
+  redis:
+    enabled: true        # 可选：单节点 Redis，自动注入 redis.{main,cache,mq} 与按服务隔离的 key_prefix
+  rabbitmq:
+    enabled: true        # 可选：单节点 RabbitMQ（含 15672 管理页面），自动注入 message_queue.amqp.*
+  # mysql:
+  #   enabled: true
+  # minio:
+  #   enabled: true
 
 gateway:
   enabled: true

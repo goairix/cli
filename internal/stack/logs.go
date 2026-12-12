@@ -49,9 +49,30 @@ func Logs(ctx context.Context, root, target string, opts LogOptions, out, errOut
 		}
 	}
 
-	if target == "etcd" || target == "etcd-manager" {
-		if !m.EtcdEnabled() || (target == "etcd-manager" && !m.EtcdUIEnabled()) {
+	switch target {
+	case "etcd", "etcd-manager", "postgres", "mysql", "redis", "rabbitmq", "minio":
+		var enabled, local bool
+		switch target {
+		case "etcd":
+			enabled, local = m.EtcdEnabled(), m.EtcdEnabled()
+		case "etcd-manager":
+			enabled, local = m.EtcdUIEnabled(), m.EtcdUIEnabled()
+		case "postgres":
+			enabled, local = m.PostgresEnabled(), m.PostgresLocal()
+		case "mysql":
+			enabled, local = m.MySQLEnabled(), m.MySQLLocal()
+		case "redis":
+			enabled, local = m.RedisEnabled(), m.RedisLocal()
+		case "rabbitmq":
+			enabled, local = m.RabbitMQEnabled(), m.RabbitMQLocal()
+		case "minio":
+			enabled, local = m.MinIOEnabled(), m.MinIOLocal()
+		}
+		if !enabled {
 			return locale.Errorf("%s is not enabled in this workspace", "当前工作区未启用 %s", target)
+		}
+		if !local {
+			return locale.Errorf("%s is configured as external and has no local container logs", "%s 配置为外部实例，无本地容器日志", target)
 		}
 		return dockerInfraLogs(ctx, root, target, opts, out, errOut)
 	}

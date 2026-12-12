@@ -13,12 +13,19 @@ import (
 const portsFile = "ports.json"
 
 const (
-	basePortEtcd   = 2379
-	basePortEtcdUI = 18090
-	basePortHTTP   = 18081
-	basePortGRPC   = 13001
-	basePortWS     = 14001
-	basePortHealth = 15001
+	basePortEtcd       = 2379
+	basePortEtcdUI     = 18090
+	basePortPostgres   = 5432
+	basePortMySQL      = 3306
+	basePortRedis      = 6379
+	basePortRabbitMQ   = 5672
+	basePortRabbitMQUI = 15672
+	basePortMinIO      = 9000
+	basePortMinIOUI    = 9001
+	basePortHTTP       = 18081
+	basePortGRPC       = 13001
+	basePortWS         = 14001
+	basePortHealth     = 15001
 )
 
 // PortRegistry stores stable auto-allocated local ports in .goairix/ports.json.
@@ -59,9 +66,16 @@ func (r *PortRegistry) save(root string) error {
 
 // AllocatedPorts holds the resolved host loopback ports for a workspace run.
 type AllocatedPorts struct {
-	Etcd     int
-	EtcdUI   int
-	Services map[string]ServicePorts
+	Etcd       int
+	EtcdUI     int
+	Postgres   int
+	MySQL      int
+	Redis      int
+	RabbitMQ   int
+	RabbitMQUI int
+	MinIO      int
+	MinIOUI    int
+	Services   map[string]ServicePorts
 }
 
 // ResolvePorts assigns deterministic, non-colliding loopback ports for the workspace.
@@ -87,6 +101,31 @@ func ResolvePorts(root string, m Manifest, services []ServicePlan, persist bool)
 		}
 		if m.EtcdUIEnabled() && m.Infra.Etcd.UIPort > 0 {
 			used[m.Infra.Etcd.UIPort] = true
+		}
+	}
+	if m.PostgresLocal() && m.Infra.Postgres.Port > 0 {
+		used[m.Infra.Postgres.Port] = true
+	}
+	if m.MySQLLocal() && m.Infra.MySQL.Port > 0 {
+		used[m.Infra.MySQL.Port] = true
+	}
+	if m.RedisLocal() && m.Infra.Redis.Port > 0 {
+		used[m.Infra.Redis.Port] = true
+	}
+	if m.RabbitMQLocal() {
+		if m.Infra.RabbitMQ.Port > 0 {
+			used[m.Infra.RabbitMQ.Port] = true
+		}
+		if m.Infra.RabbitMQ.UIPort > 0 {
+			used[m.Infra.RabbitMQ.UIPort] = true
+		}
+	}
+	if m.MinIOLocal() {
+		if m.Infra.MinIO.Port > 0 {
+			used[m.Infra.MinIO.Port] = true
+		}
+		if m.Infra.MinIO.UIPort > 0 {
+			used[m.Infra.MinIO.UIPort] = true
 		}
 	}
 	for _, s := range services {
@@ -132,6 +171,46 @@ func ResolvePorts(root string, m Manifest, services []ServicePlan, persist bool)
 			if err != nil {
 				return out, err
 			}
+		}
+	}
+	resolveExternalOrLocal := func(slot string, external bool, explicit, base int) (int, error) {
+		if external {
+			if explicit > 0 {
+				return explicit, nil
+			}
+			return base, nil
+		}
+		return alloc(slot, explicit, base)
+	}
+	if m.PostgresEnabled() {
+		if out.Postgres, err = resolveExternalOrLocal("infra.postgres", m.Infra.Postgres.External, m.Infra.Postgres.Port, basePortPostgres); err != nil {
+			return out, err
+		}
+	}
+	if m.MySQLEnabled() {
+		if out.MySQL, err = resolveExternalOrLocal("infra.mysql", m.Infra.MySQL.External, m.Infra.MySQL.Port, basePortMySQL); err != nil {
+			return out, err
+		}
+	}
+	if m.RedisEnabled() {
+		if out.Redis, err = resolveExternalOrLocal("infra.redis", m.Infra.Redis.External, m.Infra.Redis.Port, basePortRedis); err != nil {
+			return out, err
+		}
+	}
+	if m.RabbitMQEnabled() {
+		if out.RabbitMQ, err = resolveExternalOrLocal("infra.rabbitmq", m.Infra.RabbitMQ.External, m.Infra.RabbitMQ.Port, basePortRabbitMQ); err != nil {
+			return out, err
+		}
+		if out.RabbitMQUI, err = resolveExternalOrLocal("infra.rabbitmq.ui", m.Infra.RabbitMQ.External, m.Infra.RabbitMQ.UIPort, basePortRabbitMQUI); err != nil {
+			return out, err
+		}
+	}
+	if m.MinIOEnabled() {
+		if out.MinIO, err = resolveExternalOrLocal("infra.minio", m.Infra.MinIO.External, m.Infra.MinIO.Port, basePortMinIO); err != nil {
+			return out, err
+		}
+		if out.MinIOUI, err = resolveExternalOrLocal("infra.minio.ui", m.Infra.MinIO.External, m.Infra.MinIO.UIPort, basePortMinIOUI); err != nil {
+			return out, err
 		}
 	}
 	for _, s := range services {

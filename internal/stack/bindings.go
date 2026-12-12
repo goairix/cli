@@ -50,6 +50,31 @@ func (s ServicePlan) HasComponent(name string) bool {
 	return false
 }
 
+// EffectiveDatabaseDriver returns the configured database driver from configs/config.yaml (default "postgres").
+func (s ServicePlan) EffectiveDatabaseDriver() string {
+	if doc, err := decodeDocument(s.Config); err == nil {
+		if drv, ok := at(doc, "database.driver").(string); ok && strings.TrimSpace(drv) != "" {
+			return strings.ToLower(strings.TrimSpace(drv))
+		}
+	}
+	return "postgres"
+}
+
+// EffectiveDatabaseName returns the resolved database name for this service:
+// explicit services.<alias>.database, then non-empty database.database in config.yaml,
+// otherwise the alias with hyphens replaced by underscores.
+func (s ServicePlan) EffectiveDatabaseName() string {
+	if db := strings.TrimSpace(s.Binding.Database); db != "" {
+		return db
+	}
+	if doc, err := decodeDocument(s.Config); err == nil {
+		if db, ok := at(doc, "database.database").(string); ok && strings.TrimSpace(db) != "" {
+			return strings.TrimSpace(db)
+		}
+	}
+	return strings.ReplaceAll(s.Alias, "-", "_")
+}
+
 // serviceModule derives the default Go module path from goModulePrefix and service name.
 func (m Manifest) serviceModule(name string) string {
 	prefix, err := NormalizeGoModulePrefix(m.GoModulePrefix)
@@ -239,6 +264,10 @@ func SynthesizeServiceConfig(root string, p WorkspacePlan, s ServicePlan, ports 
 	if err != nil {
 		return nil, nil, fmt.Errorf("services.%s configs/config.yaml: %w", s.Alias, err)
 	}
+
+	// Apply workspace middleware bindings before overrideFile so per-service overrides always win.
+	applyInfraBindings(doc, p.Manifest, s, ports)
+
 	if s.Binding.OverrideFile != "" {
 		overridePath := filepath.Join(root, s.Binding.OverrideFile)
 		if b, readErr := os.ReadFile(overridePath); readErr == nil {
@@ -360,6 +389,84 @@ func SynthesizeServiceConfig(root string, p WorkspacePlan, s ServicePlan, ports 
 		return nil, nil, err
 	}
 	return fullYAML, fullYAML, nil
+}
+
+func applyInfraBindings(doc map[string]any, m Manifest, s ServicePlan, ports AllocatedPorts) {
+	if s.HasComponent("database") {
+		driver := s.EffectiveDatabaseDriver()
+		dbName := s.EffectiveDatabaseName()
+		if driver == "postgres" && m.PostgresEnabled() {
+			p := m.Infra.Postgres
+			_ = put(doc, "database.driver", "postgres")
+			_ = put(doc, "database.host", p.EffectiveHost())
+			_ = put(doc, "database.port", ports.Postgres)
+			_ = put(doc, "database.username", p.EffectiveUsername())
+			_ = put(doc, "database.password", p.EffectivePassword())
+			_ = put(doc, "database.database", dbName)
+		} else if driver == "mysql" && m.MySQLEnabled() {
+			my := m.Infra.MySQL
+			_ = put(doc, "database.driver", "mysql")
+			_ = put(doc, "database.host", my.EffectiveHost())
+			_ = put(doc, "database.port", ports.MySQL)
+			_ = put(doc, "database.username", my.EffectiveUsername())
+			_ = put(doc, "database.password", my.EffectivePassword())
+			_ = put(doc, "database.database", dbName)
+		}
+	}
+
+	if s.HasComponent("redis") && m.RedisEnabled() {
+		r := m.Infra.Redis
+		for _, section := range []string{"main", "cache", "mq"} {
+			if _, ok := at(doc, "redis."+section).(map[string]any); !ok {
+				continue
+			}
+			_ = put(doc, "redis."+section+".mode", "standalone")
+			_ = put(doc, "redis."+section+".host", r.EffectiveHost())
+			_ = put(doc, "redis."+section+".port", ports.Redis)
+			_ = put(doc, "redis."+section+".password", r.Password)
+			if kp, _ := at(doc, "redis."+section+".key_prefix").(string); strings.TrimSpace(kp) == "" {
+				_ = put(doc, "redis."+section+".key_prefix", s.Alias+":")
+			}
+		}
+	}
+
+	if s.HasComponent("mq") && m.RabbitMQEnabled() {
+		drv, _ := at(doc, "message_queue.driver").(string)
+		if drv == "" || strings.EqualFold(drv, "amqp") {
+			mq := m.Infra.RabbitMQ
+			_ = put(doc, "message_queue.driver", "amqp")
+			_ = put(doc, "message_queue.amqp.host", mq.EffectiveHost())
+			_ = put(doc, "message_queue.amqp.port", ports.RabbitMQ)
+			_ = put(doc, "message_queue.amqp.username", mq.EffectiveUsername())
+			_ = put(doc, "message_queue.amqp.password", mq.EffectivePassword())
+			_ = put(doc, "message_queue.amqp.vhost", mq.EffectiveVHost())
+		}
+	}
+
+	if s.HasComponent("storage") && m.MinIOEnabled() {
+		mi := m.Infra.MinIO
+		drv, _ := at(doc, "storage.driver").(string)
+		bucket := mi.EffectiveBucket(m.Name)
+		switch strings.ToLower(strings.TrimSpace(drv)) {
+		case "minio":
+			_ = put(doc, "storage.minio.endpoint", fmt.Sprintf("%s:%d", mi.EffectiveHost(), ports.MinIO))
+			_ = put(doc, "storage.minio.access_key", mi.EffectiveAccessKey())
+			_ = put(doc, "storage.minio.access_secret", mi.EffectiveSecretKey())
+			_ = put(doc, "storage.minio.use_ssl", false)
+			_ = put(doc, "storage.minio.ensure_bucket", true)
+			if existing, _ := at(doc, "storage.minio.bucket").(string); strings.TrimSpace(existing) == "" {
+				_ = put(doc, "storage.minio.bucket", bucket)
+			}
+		case "s3":
+			_ = put(doc, "storage.s3.endpoint", fmt.Sprintf("http://%s:%d", mi.EffectiveHost(), ports.MinIO))
+			_ = put(doc, "storage.s3.access_key", mi.EffectiveAccessKey())
+			_ = put(doc, "storage.s3.access_secret", mi.EffectiveSecretKey())
+			_ = put(doc, "storage.s3.use_path_style", true)
+			if existing, _ := at(doc, "storage.s3.bucket").(string); strings.TrimSpace(existing) == "" {
+				_ = put(doc, "storage.s3.bucket", bucket)
+			}
+		}
+	}
 }
 
 // ParseEnvFile reads simple KEY=VALUE lines from an optional workspace envFile.

@@ -158,6 +158,14 @@ func writeCompletions(root string, words []string, out io.Writer) error {
 			candidates = []string{":files"}
 		case "--format":
 			candidates = []string{"shell", "env", "json"}
+		case "--infra":
+			parts := strings.Split(current, ",")
+			last := strings.LastIndex(current, ",") + 1
+			prefix += current[:last]
+			current = current[last:]
+			selected := parts[:len(parts)-1]
+			allInfra := []string{"etcd", "postgres", "mysql", "redis", "rabbitmq", "minio"}
+			candidates = slices.DeleteFunc(allInfra, func(s string) bool { return slices.Contains(selected, s) })
 		case "--exclude":
 			parts := strings.Split(current, ",")
 			last := strings.LastIndex(current, ",") + 1
@@ -249,10 +257,27 @@ func serviceChoices(root, path string) []string {
 	if path != "stack service remove" && path != "stack test" && path != "stack lint" && path != "stack gen" && m.GatewayEnabled() {
 		names = append(names, "gateway")
 	}
-	if path == "stack logs" && m.EtcdEnabled() {
-		names = append(names, "etcd")
-		if m.EtcdUIEnabled() {
-			names = append(names, "etcd-manager")
+	if path == "stack logs" {
+		if m.EtcdEnabled() {
+			names = append(names, "etcd")
+			if m.EtcdUIEnabled() {
+				names = append(names, "etcd-manager")
+			}
+		}
+		if m.PostgresLocal() {
+			names = append(names, "postgres")
+		}
+		if m.MySQLLocal() {
+			names = append(names, "mysql")
+		}
+		if m.RedisLocal() {
+			names = append(names, "redis")
+		}
+		if m.RabbitMQLocal() {
+			names = append(names, "rabbitmq")
+		}
+		if m.MinIOLocal() {
+			names = append(names, "minio")
 		}
 	}
 	return names

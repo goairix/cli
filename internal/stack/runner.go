@@ -108,13 +108,29 @@ func Up(ctx context.Context, root string, opts UpOptions, lang locale.Language, 
 	if err != nil {
 		return err
 	}
-	if m.EtcdEnabled() {
-		writeProgress(out, lang, "Starting local etcd on 127.0.0.1:%d…\n", "正在启动本地单节点 etcd（127.0.0.1:%d）…\n", ports.Etcd)
-		if ctx, err = startInfra(ctx, root, m, ports, opts.AskProxy); err != nil {
-			return err
+	if m.HasLocalDockerInfra() {
+		var names []string
+		if m.EtcdEnabled() {
+			names = append(names, fmt.Sprintf("etcd(:%d)", ports.Etcd))
 		}
-		if m.EtcdUIEnabled() {
-			writeProgress(out, lang, "Local etcd-manager UI ready at http://127.0.0.1:%d\n", "本地 etcd-manager 管理页面已就绪：http://127.0.0.1:%d\n", ports.EtcdUI)
+		if m.PostgresLocal() {
+			names = append(names, fmt.Sprintf("postgres(:%d)", ports.Postgres))
+		}
+		if m.MySQLLocal() {
+			names = append(names, fmt.Sprintf("mysql(:%d)", ports.MySQL))
+		}
+		if m.RedisLocal() {
+			names = append(names, fmt.Sprintf("redis(:%d)", ports.Redis))
+		}
+		if m.RabbitMQLocal() {
+			names = append(names, fmt.Sprintf("rabbitmq(:%d)", ports.RabbitMQ))
+		}
+		if m.MinIOLocal() {
+			names = append(names, fmt.Sprintf("minio(:%d)", ports.MinIO))
+		}
+		writeProgress(out, lang, "Starting local infra: %s…\n", "正在启动本地中间件底座：%s…\n", strings.Join(names, ", "))
+		if ctx, err = startInfra(ctx, root, m, plan.Services, ports, opts.AskProxy, lang, out); err != nil {
+			return err
 		}
 	}
 

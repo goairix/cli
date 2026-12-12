@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -35,36 +36,37 @@ func writeInfraCompose(root string, m Manifest, ports AllocatedPorts) (string, e
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return "", err
 	}
-	volName := composeProjectName(m) + "-etcd-data"
 	doc := composeDoc{
-		Name: composeProjectName(m),
-		Services: map[string]map[string]any{
-			"etcd": {
-				"image": defaultEtcdImage,
-				"command": []string{
-					"etcd",
-					"--name=etcd0",
-					"--data-dir=/etcd-data",
-					"--listen-client-urls=http://0.0.0.0:2379",
-					"--advertise-client-urls=http://etcd:2379",
-					"--listen-peer-urls=http://0.0.0.0:2380",
-					"--initial-advertise-peer-urls=http://etcd:2380",
-					"--initial-cluster=etcd0=http://etcd:2380",
-					"--initial-cluster-state=new",
-				},
-				"ports":   []string{fmt.Sprintf("127.0.0.1:%d:2379", ports.Etcd)},
-				"volumes": []string{volName + ":/etcd-data"},
-			},
-		},
-		Volumes: map[string]any{
-			volName: map[string]any{},
-		},
+		Name:     composeProjectName(m),
+		Services: map[string]map[string]any{},
+		Volumes:  map[string]any{},
 	}
-	if m.EtcdUIEnabled() {
-		if err := addManagerComposeServices(&doc, root, m, ports); err != nil {
-			return "", err
+	if m.EtcdEnabled() {
+		volName := composeProjectName(m) + "-etcd-data"
+		doc.Services["etcd"] = map[string]any{
+			"image": defaultEtcdImage,
+			"command": []string{
+				"etcd",
+				"--name=etcd0",
+				"--data-dir=/etcd-data",
+				"--listen-client-urls=http://0.0.0.0:2379",
+				"--advertise-client-urls=http://etcd:2379",
+				"--listen-peer-urls=http://0.0.0.0:2380",
+				"--initial-advertise-peer-urls=http://etcd:2380",
+				"--initial-cluster=etcd0=http://etcd:2380",
+				"--initial-cluster-state=new",
+			},
+			"ports":   []string{fmt.Sprintf("127.0.0.1:%d:2379", ports.Etcd)},
+			"volumes": []string{volName + ":/etcd-data"},
+		}
+		doc.Volumes[volName] = map[string]any{}
+		if m.EtcdUIEnabled() {
+			if err := addManagerComposeServices(&doc, root, m, ports); err != nil {
+				return "", err
+			}
 		}
 	}
+	addLocalMiddlewareComposeServices(&doc, m, ports)
 	b, err := marshalYAML2(doc)
 	if err != nil {
 		return "", err
@@ -90,14 +92,14 @@ func runDocker(ctx context.Context, args ...string) (string, error) {
 	return strings.TrimSpace(string(out)), nil
 }
 
-func startInfra(ctx context.Context, root string, m Manifest, ports AllocatedPorts, askProxy ProxyPrompt) (context.Context, error) {
-	if !m.EtcdEnabled() {
+func startInfra(ctx context.Context, root string, m Manifest, services []ServicePlan, ports AllocatedPorts, askProxy ProxyPrompt, lang locale.Language, out io.Writer) (context.Context, error) {
+	if !m.HasLocalDockerInfra() {
 		return ctx, nil
 	}
 	if _, err := exec.LookPath("docker"); err != nil {
 		return ctx, locale.Errorf(
-			"infra.etcd is enabled but docker was not found in PATH; install Docker or disable infra.etcd for static local dev",
-			"已启用 infra.etcd，但 PATH 中未找到 docker；请安装并启动 Docker，或关闭 infra.etcd 以纯本机模式开发",
+			"local infra is enabled in goairix.stack.yaml but docker was not found in PATH; install Docker or mark middlewares as external: true",
+			"goairix.stack.yaml 启用了本地中间件容器，但 PATH 中未找到 docker；请安装并启动 Docker，或改用 external: true 连接已有实例",
 		)
 	}
 	if m.EtcdUIEnabled() {
@@ -114,14 +116,20 @@ func startInfra(ctx context.Context, root string, m Manifest, ports AllocatedPor
 	if _, err := runDocker(ctx, "compose", "-f", composePath, "up", "-d", "--remove-orphans"); err != nil {
 		return ctx, err
 	}
-	endpoint := fmt.Sprintf("127.0.0.1:%d", ports.Etcd)
-	if err := waitEtcdReady(ctx, endpoint); err != nil {
-		return ctx, err
-	}
-	if m.EtcdUIEnabled() {
-		if err := initManagerIfNeeded(ctx, root, m, ports); err != nil {
+	if m.EtcdEnabled() {
+		endpoint := fmt.Sprintf("127.0.0.1:%d", ports.Etcd)
+		if err := waitEtcdReady(ctx, endpoint); err != nil {
 			return ctx, err
 		}
+		if m.EtcdUIEnabled() {
+			if err := initManagerIfNeeded(ctx, root, m, ports); err != nil {
+				return ctx, err
+			}
+			writeProgress(out, lang, "Local etcd-manager UI ready at http://127.0.0.1:%d\n", "本地 etcd-manager 管理页面已就绪：http://127.0.0.1:%d\n", ports.EtcdUI)
+		}
+	}
+	if err := waitLocalMiddlewaresReady(ctx, composePath, m, services, ports, lang, out); err != nil {
+		return ctx, err
 	}
 	return ctx, nil
 }

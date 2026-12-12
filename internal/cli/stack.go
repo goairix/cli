@@ -57,14 +57,20 @@ func stackCommand(ctx context.Context, lang locale.Language, root string, args [
 		f := flag.NewFlagSet("stack init", flag.ContinueOnError)
 		f.StringVar(&m.GoModulePrefix, "go-module-prefix", "", lang.Text("default Go module prefix for new services", "新服务的默认 Go 模块前缀"))
 		f.StringVar(&m.GoProxy, "go-proxy", "", lang.Text("workspace GOPROXY (e.g. https://goproxy.cn,direct)", "工作区 GOPROXY（如 https://goproxy.cn,direct）"))
+		infraFlag := f.String("infra", "", lang.Text("comma-separated local middlewares to enable (etcd,postgres,mysql,redis,rabbitmq,minio)", "要启用的本地中间件列表，逗号分隔（etcd,postgres,mysql,redis,rabbitmq,minio）"))
 		if err := parseFlags(f, args[2:], lang, out); err != nil {
 			return err
 		}
 		if f.NArg() != 0 {
 			return errors.New(commandUsage(lang, "stack init"))
 		}
+		if *infraFlag != "" {
+			if err := applyInfraSelection(&m, *infraFlag, true); err != nil {
+				return err
+			}
+		}
 		if tty {
-			if err := prompts.initStack(&m); err != nil {
+			if err := prompts.initStack(&m, *infraFlag != ""); err != nil {
 				return err
 			}
 		}
@@ -402,7 +408,49 @@ func (p *stackPrompts) askValidated(label, fallback string, validate func(string
 	}
 }
 
-func (p *stackPrompts) initStack(m *stack.Manifest) error {
+func applyInfraSelection(m *stack.Manifest, raw string, allowEtcd bool) error {
+	if strings.TrimSpace(raw) == "" {
+		return nil
+	}
+	for item := range strings.SplitSeq(raw, ",") {
+		name := strings.ToLower(strings.TrimSpace(item))
+		if name == "" {
+			continue
+		}
+		if m.Infra == nil {
+			m.Infra = &stack.Infra{}
+		}
+		switch name {
+		case "etcd":
+			if !allowEtcd {
+				return locale.Errorf("unknown middleware %q (choose from postgres, mysql, redis, rabbitmq, minio)", "未知中间件 %q（可选：postgres、mysql、redis、rabbitmq、minio）", name)
+			}
+			if m.Infra.Etcd == nil {
+				m.Infra.Etcd = &stack.EtcdInfra{Enabled: true}
+			} else {
+				m.Infra.Etcd.Enabled = true
+			}
+		case "postgres":
+			m.Infra.Postgres = &stack.PostgresInfra{Enabled: true}
+		case "mysql":
+			m.Infra.MySQL = &stack.MySQLInfra{Enabled: true}
+		case "redis":
+			m.Infra.Redis = &stack.RedisInfra{Enabled: true}
+		case "rabbitmq":
+			m.Infra.RabbitMQ = &stack.RabbitMQInfra{Enabled: true}
+		case "minio":
+			m.Infra.MinIO = &stack.MinIOInfra{Enabled: true}
+		default:
+			if allowEtcd {
+				return locale.Errorf("unknown middleware %q (choose from etcd, postgres, mysql, redis, rabbitmq, minio)", "未知中间件 %q（可选：etcd、postgres、mysql、redis、rabbitmq、minio）", name)
+			}
+			return locale.Errorf("unknown middleware %q (choose from postgres, mysql, redis, rabbitmq, minio)", "未知中间件 %q（可选：postgres、mysql、redis、rabbitmq、minio）", name)
+		}
+	}
+	return nil
+}
+
+func (p *stackPrompts) initStack(m *stack.Manifest, infraFromFlag bool) error {
 	if p.yes(p.lang.Text("Enable local HTTP gateway?", "启用本地托管 HTTP 网关？"), true) {
 		g := &stack.Gateway{
 			Enabled: true,
@@ -422,7 +470,7 @@ func (p *stackPrompts) initStack(m *stack.Manifest) error {
 		}
 		m.Gateway = g
 	}
-	if p.yes(p.lang.Text("Enable local single-node etcd?", "启用本地单节点 etcd？"), false) {
+	if !infraFromFlag && p.yes(p.lang.Text("Enable local single-node etcd?", "启用本地单节点 etcd？"), false) {
 		etcd := &stack.EtcdInfra{
 			Enabled: true,
 			UI:      p.yes(p.lang.Text("Enable optional etcd-manager web UI?", "启用可选的 etcd-manager 管理页面？"), false),
@@ -443,20 +491,39 @@ func (p *stackPrompts) initStack(m *stack.Manifest) error {
 				}
 			}
 		}
-		m.Infra = &stack.Infra{Etcd: etcd}
-		if m.Gateway != nil {
-			m.Gateway.Discovery = p.askValidated(p.lang.Text("Gateway upstream discovery (static/registry)", "网关上游发现模式（static 静态 / registry 注册发现）"), "static", func(v string) (string, error) {
-				if v != "static" && v != "registry" {
-					return "", locale.Errorf("invalid discovery mode %q (enter static or registry)", "发现模式 %q 无效（请输入 static 或 registry）", v)
+		if m.Infra == nil {
+			m.Infra = &stack.Infra{}
+		}
+		m.Infra.Etcd = etcd
+	}
+	if m.EtcdEnabled() && m.Gateway != nil {
+		m.Gateway.Discovery = p.askValidated(p.lang.Text("Gateway upstream discovery (static/registry)", "网关上游发现模式（static 静态 / registry 注册发现）"), "static", func(v string) (string, error) {
+			if v != "static" && v != "registry" {
+				return "", locale.Errorf("invalid discovery mode %q (enter static or registry)", "发现模式 %q 无效（请输入 static 或 registry）", v)
+			}
+			return v, nil
+		})
+		m.Gateway.ConfigMode = p.askValidated(p.lang.Text("Gateway config mode (etcd/local)", "网关配置模式（etcd 同步到本地 etcd / local 本地文件）"), "etcd", func(v string) (string, error) {
+			if v != "etcd" && v != "local" {
+				return "", locale.Errorf("invalid config mode %q (enter etcd or local)", "配置模式 %q 无效（请输入 etcd 或 local）", v)
+			}
+			return v, nil
+		})
+	}
+	if !infraFromFlag {
+		selected := p.askValidated(
+			p.lang.Text("Additional local dev middlewares (comma-separated: postgres,mysql,redis,rabbitmq,minio; empty = none)", "其他本地开发中间件（逗号分隔：postgres,mysql,redis,rabbitmq,minio，留空不启用）"),
+			"",
+			func(v string) (string, error) {
+				var probe stack.Manifest
+				if err := applyInfraSelection(&probe, v, false); err != nil {
+					return "", err
 				}
 				return v, nil
-			})
-			m.Gateway.ConfigMode = p.askValidated(p.lang.Text("Gateway config mode (etcd/local)", "网关配置模式（etcd 同步到本地 etcd / local 本地文件）"), "etcd", func(v string) (string, error) {
-				if v != "etcd" && v != "local" {
-					return "", locale.Errorf("invalid config mode %q (enter etcd or local)", "配置模式 %q 无效（请输入 etcd 或 local）", v)
-				}
-				return v, nil
-			})
+			},
+		)
+		if selected != "" {
+			_ = applyInfraSelection(m, selected, false)
 		}
 	}
 	if m.GoModulePrefix == "" {

@@ -39,9 +39,72 @@ type Manifest struct {
 	Services       map[string]Service `yaml:"services,omitempty"`
 }
 
-// Infra declares optional local development infrastructure (single-node etcd and optional UI).
+// Infra declares optional local development infrastructure (single-node containers or external shared instances).
 type Infra struct {
-	Etcd *EtcdInfra `yaml:"etcd,omitempty"`
+	Etcd     *EtcdInfra     `yaml:"etcd,omitempty"`
+	Postgres *PostgresInfra `yaml:"postgres,omitempty"`
+	MySQL    *MySQLInfra    `yaml:"mysql,omitempty"`
+	Redis    *RedisInfra    `yaml:"redis,omitempty"`
+	RabbitMQ *RabbitMQInfra `yaml:"rabbitmq,omitempty"`
+	MinIO    *MinIOInfra    `yaml:"minio,omitempty"`
+}
+
+// PostgresInfra configures a local single-node PostgreSQL container or an external PostgreSQL instance.
+type PostgresInfra struct {
+	Enabled  bool   `yaml:"enabled"`
+	External bool   `yaml:"external,omitempty"`
+	Host     string `yaml:"host,omitempty"`
+	Port     int    `yaml:"port,omitempty"`
+	Image    string `yaml:"image,omitempty"`
+	Username string `yaml:"username,omitempty"`
+	Password string `yaml:"password,omitempty"`
+}
+
+// MySQLInfra configures a local single-node MySQL container or an external MySQL instance.
+type MySQLInfra struct {
+	Enabled  bool   `yaml:"enabled"`
+	External bool   `yaml:"external,omitempty"`
+	Host     string `yaml:"host,omitempty"`
+	Port     int    `yaml:"port,omitempty"`
+	Image    string `yaml:"image,omitempty"`
+	Username string `yaml:"username,omitempty"`
+	Password string `yaml:"password,omitempty"`
+}
+
+// RedisInfra configures a local single-node Redis container or an external Redis instance.
+type RedisInfra struct {
+	Enabled  bool   `yaml:"enabled"`
+	External bool   `yaml:"external,omitempty"`
+	Host     string `yaml:"host,omitempty"`
+	Port     int    `yaml:"port,omitempty"`
+	Image    string `yaml:"image,omitempty"`
+	Password string `yaml:"password,omitempty"`
+}
+
+// RabbitMQInfra configures a local single-node RabbitMQ container (with management UI) or an external instance.
+type RabbitMQInfra struct {
+	Enabled  bool   `yaml:"enabled"`
+	External bool   `yaml:"external,omitempty"`
+	Host     string `yaml:"host,omitempty"`
+	Port     int    `yaml:"port,omitempty"`
+	UIPort   int    `yaml:"uiPort,omitempty"`
+	Image    string `yaml:"image,omitempty"`
+	Username string `yaml:"username,omitempty"`
+	Password string `yaml:"password,omitempty"`
+	VHost    string `yaml:"vhost,omitempty"`
+}
+
+// MinIOInfra configures a local single-node MinIO S3 container or an external MinIO/S3 endpoint.
+type MinIOInfra struct {
+	Enabled   bool   `yaml:"enabled"`
+	External  bool   `yaml:"external,omitempty"`
+	Host      string `yaml:"host,omitempty"`
+	Port      int    `yaml:"port,omitempty"`
+	UIPort    int    `yaml:"uiPort,omitempty"`
+	Image     string `yaml:"image,omitempty"`
+	AccessKey string `yaml:"accessKey,omitempty"`
+	SecretKey string `yaml:"secretKey,omitempty"`
+	Bucket    string `yaml:"bucket,omitempty"`
 }
 
 // EtcdInfra configures the optional local single-node etcd container and its optional etcd-manager UI.
@@ -80,6 +143,7 @@ type Service struct {
 	Route        *Route                `yaml:"route,omitempty"`
 	Ports        *ServicePorts         `yaml:"ports,omitempty"`
 	ConfigMode   string                `yaml:"configMode,omitempty"`
+	Database     string                `yaml:"database,omitempty"`
 	EnvFile      string                `yaml:"envFile,omitempty"`
 	OverrideFile string                `yaml:"overrideFile,omitempty"`
 	GRPCClients  map[string]GRPCTarget `yaml:"grpcClients,omitempty"`
@@ -144,8 +208,11 @@ type GRPCTarget struct {
 }
 
 var stackName = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
+var dbNamePattern = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_-]*$`)
 
 func validName(s string) bool { return len(s) <= 63 && stackName.MatchString(s) }
+
+func validDatabaseName(s string) bool { return len(s) <= 63 && dbNamePattern.MatchString(s) }
 
 // EtcdEnabled reports whether local single-node etcd is enabled.
 func (m Manifest) EtcdEnabled() bool {
@@ -155,6 +222,196 @@ func (m Manifest) EtcdEnabled() bool {
 // EtcdUIEnabled reports whether the optional local etcd-manager UI is enabled.
 func (m Manifest) EtcdUIEnabled() bool {
 	return m.EtcdEnabled() && m.Infra.Etcd.UI
+}
+
+// PostgresEnabled reports whether PostgreSQL is enabled (local container or external).
+func (m Manifest) PostgresEnabled() bool {
+	return m.Infra != nil && m.Infra.Postgres != nil && m.Infra.Postgres.Enabled
+}
+
+// PostgresLocal reports whether a local Docker PostgreSQL container should be started.
+func (m Manifest) PostgresLocal() bool { return m.PostgresEnabled() && !m.Infra.Postgres.External }
+
+// MySQLEnabled reports whether MySQL is enabled (local container or external).
+func (m Manifest) MySQLEnabled() bool {
+	return m.Infra != nil && m.Infra.MySQL != nil && m.Infra.MySQL.Enabled
+}
+
+// MySQLLocal reports whether a local Docker MySQL container should be started.
+func (m Manifest) MySQLLocal() bool { return m.MySQLEnabled() && !m.Infra.MySQL.External }
+
+// RedisEnabled reports whether Redis is enabled (local container or external).
+func (m Manifest) RedisEnabled() bool {
+	return m.Infra != nil && m.Infra.Redis != nil && m.Infra.Redis.Enabled
+}
+
+// RedisLocal reports whether a local Docker Redis container should be started.
+func (m Manifest) RedisLocal() bool { return m.RedisEnabled() && !m.Infra.Redis.External }
+
+// RabbitMQEnabled reports whether RabbitMQ is enabled (local container or external).
+func (m Manifest) RabbitMQEnabled() bool {
+	return m.Infra != nil && m.Infra.RabbitMQ != nil && m.Infra.RabbitMQ.Enabled
+}
+
+// RabbitMQLocal reports whether a local Docker RabbitMQ container should be started.
+func (m Manifest) RabbitMQLocal() bool { return m.RabbitMQEnabled() && !m.Infra.RabbitMQ.External }
+
+// MinIOEnabled reports whether MinIO is enabled (local container or external).
+func (m Manifest) MinIOEnabled() bool {
+	return m.Infra != nil && m.Infra.MinIO != nil && m.Infra.MinIO.Enabled
+}
+
+// MinIOLocal reports whether a local Docker MinIO container should be started.
+func (m Manifest) MinIOLocal() bool { return m.MinIOEnabled() && !m.Infra.MinIO.External }
+
+// HasLocalDockerInfra reports whether any workspace middleware needs local Docker containers.
+func (m Manifest) HasLocalDockerInfra() bool {
+	return m.EtcdEnabled() || m.PostgresLocal() || m.MySQLLocal() || m.RedisLocal() || m.RabbitMQLocal() || m.MinIOLocal()
+}
+
+// HasAnyInfra reports whether any workspace middleware (local or external) is enabled.
+func (m Manifest) HasAnyInfra() bool {
+	return m.EtcdEnabled() || m.PostgresEnabled() || m.MySQLEnabled() || m.RedisEnabled() || m.RabbitMQEnabled() || m.MinIOEnabled()
+}
+
+func (p *PostgresInfra) EffectiveHost() string {
+	if p != nil && p.External && strings.TrimSpace(p.Host) != "" {
+		return strings.TrimSpace(p.Host)
+	}
+	return "127.0.0.1"
+}
+
+func (p *PostgresInfra) EffectiveImage() string {
+	if p != nil && strings.TrimSpace(p.Image) != "" {
+		return strings.TrimSpace(p.Image)
+	}
+	return defaultPostgresImage
+}
+
+func (p *PostgresInfra) EffectiveUsername() string {
+	if p != nil && strings.TrimSpace(p.Username) != "" {
+		return strings.TrimSpace(p.Username)
+	}
+	return "postgres"
+}
+
+func (p *PostgresInfra) EffectivePassword() string {
+	if p != nil && p.Password != "" {
+		return p.Password
+	}
+	return "postgres"
+}
+
+func (my *MySQLInfra) EffectiveHost() string {
+	if my != nil && my.External && strings.TrimSpace(my.Host) != "" {
+		return strings.TrimSpace(my.Host)
+	}
+	return "127.0.0.1"
+}
+
+func (my *MySQLInfra) EffectiveImage() string {
+	if my != nil && strings.TrimSpace(my.Image) != "" {
+		return strings.TrimSpace(my.Image)
+	}
+	return defaultMySQLImage
+}
+
+func (my *MySQLInfra) EffectiveUsername() string {
+	if my != nil && strings.TrimSpace(my.Username) != "" {
+		return strings.TrimSpace(my.Username)
+	}
+	return "root"
+}
+
+func (my *MySQLInfra) EffectivePassword() string {
+	if my != nil && my.Password != "" {
+		return my.Password
+	}
+	return "mysql"
+}
+
+func (r *RedisInfra) EffectiveHost() string {
+	if r != nil && r.External && strings.TrimSpace(r.Host) != "" {
+		return strings.TrimSpace(r.Host)
+	}
+	return "127.0.0.1"
+}
+
+func (r *RedisInfra) EffectiveImage() string {
+	if r != nil && strings.TrimSpace(r.Image) != "" {
+		return strings.TrimSpace(r.Image)
+	}
+	return defaultRedisImage
+}
+
+func (mq *RabbitMQInfra) EffectiveHost() string {
+	if mq != nil && mq.External && strings.TrimSpace(mq.Host) != "" {
+		return strings.TrimSpace(mq.Host)
+	}
+	return "127.0.0.1"
+}
+
+func (mq *RabbitMQInfra) EffectiveImage() string {
+	if mq != nil && strings.TrimSpace(mq.Image) != "" {
+		return strings.TrimSpace(mq.Image)
+	}
+	return defaultRabbitMQImage
+}
+
+func (mq *RabbitMQInfra) EffectiveUsername() string {
+	if mq != nil && strings.TrimSpace(mq.Username) != "" {
+		return strings.TrimSpace(mq.Username)
+	}
+	return "guest"
+}
+
+func (mq *RabbitMQInfra) EffectivePassword() string {
+	if mq != nil && mq.Password != "" {
+		return mq.Password
+	}
+	return "guest"
+}
+
+func (mq *RabbitMQInfra) EffectiveVHost() string {
+	if mq != nil && strings.TrimSpace(mq.VHost) != "" {
+		return strings.TrimSpace(mq.VHost)
+	}
+	return "/"
+}
+
+func (mi *MinIOInfra) EffectiveHost() string {
+	if mi != nil && mi.External && strings.TrimSpace(mi.Host) != "" {
+		return strings.TrimSpace(mi.Host)
+	}
+	return "127.0.0.1"
+}
+
+func (mi *MinIOInfra) EffectiveImage() string {
+	if mi != nil && strings.TrimSpace(mi.Image) != "" {
+		return strings.TrimSpace(mi.Image)
+	}
+	return defaultMinIOImage
+}
+
+func (mi *MinIOInfra) EffectiveAccessKey() string {
+	if mi != nil && strings.TrimSpace(mi.AccessKey) != "" {
+		return strings.TrimSpace(mi.AccessKey)
+	}
+	return "minioadmin"
+}
+
+func (mi *MinIOInfra) EffectiveSecretKey() string {
+	if mi != nil && mi.SecretKey != "" {
+		return mi.SecretKey
+	}
+	return "minioadmin"
+}
+
+func (mi *MinIOInfra) EffectiveBucket(fallback string) string {
+	if mi != nil && strings.TrimSpace(mi.Bucket) != "" {
+		return strings.TrimSpace(mi.Bucket)
+	}
+	return fallback
 }
 
 // GatewayEnabled reports whether the local host-native gateway is enabled.
@@ -327,6 +584,62 @@ func (m Manifest) Validate() error {
 			}
 		}
 	}
+	validateMW := func(name string, enabled, external bool, host, image string, port, uiPort int) error {
+		if !enabled {
+			return nil
+		}
+		if strings.ContainsAny(image, " \t\r\n") {
+			return locale.Errorf("infra.%s.image %q must not contain whitespace", "infra.%s.image %q 不能包含空白字符", name, image)
+		}
+		if strings.ContainsAny(host, " \t\r\n") {
+			return locale.Errorf("infra.%s.host %q must not contain whitespace", "infra.%s.host %q 不能包含空白字符", name, host)
+		}
+		if !external && strings.TrimSpace(host) != "" {
+			return locale.Errorf("infra.%s.host requires external: true", "配置 infra.%s.host 需要设置 external: true", name)
+		}
+		if port < 0 || port > 65535 {
+			return locale.Errorf("infra.%s.port: invalid port %d", "infra.%s.port：端口 %d 无效", name, port)
+		}
+		if uiPort < 0 || uiPort > 65535 {
+			return locale.Errorf("infra.%s.uiPort: invalid port %d", "infra.%s.uiPort：端口 %d 无效", name, uiPort)
+		}
+		if !external {
+			if err := reservePort(port, "infra."+name+".port"); err != nil {
+				return err
+			}
+			if err := reservePort(uiPort, "infra."+name+".uiPort"); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	if m.Infra != nil {
+		if p := m.Infra.Postgres; p != nil {
+			if err := validateMW("postgres", p.Enabled, p.External, p.Host, p.Image, p.Port, 0); err != nil {
+				return err
+			}
+		}
+		if my := m.Infra.MySQL; my != nil {
+			if err := validateMW("mysql", my.Enabled, my.External, my.Host, my.Image, my.Port, 0); err != nil {
+				return err
+			}
+		}
+		if r := m.Infra.Redis; r != nil {
+			if err := validateMW("redis", r.Enabled, r.External, r.Host, r.Image, r.Port, 0); err != nil {
+				return err
+			}
+		}
+		if mq := m.Infra.RabbitMQ; mq != nil {
+			if err := validateMW("rabbitmq", mq.Enabled, mq.External, mq.Host, mq.Image, mq.Port, mq.UIPort); err != nil {
+				return err
+			}
+		}
+		if mi := m.Infra.MinIO; mi != nil {
+			if err := validateMW("minio", mi.Enabled, mi.External, mi.Host, mi.Image, mi.Port, mi.UIPort); err != nil {
+				return err
+			}
+		}
+	}
 	if m.Gateway != nil && m.Gateway.Enabled {
 		listen := m.Gateway.EffectiveListen()
 		host, portStr, err := net.SplitHostPort(listen)
@@ -364,10 +677,17 @@ func (m Manifest) Validate() error {
 	}
 	seenRoutes := map[string]string{}
 	for _, alias := range keys(m.Services) {
-		if !validName(alias) || alias == "gateway" || alias == "etcd" || alias == "etcd-manager" {
+		switch alias {
+		case "gateway", "etcd", "etcd-manager", "postgres", "mysql", "redis", "rabbitmq", "minio":
+			return locale.Errorf("invalid service alias %q (reserved name)", "服务别名 %q 为保留名称", alias)
+		}
+		if !validName(alias) {
 			return locale.Errorf("invalid service alias %q", "服务别名 %q 无效", alias)
 		}
 		s := m.Services[alias]
+		if s.Database != "" && !validDatabaseName(s.Database) {
+			return locale.Errorf("services.%s.database %q is invalid", "services.%s.database %q 无效", alias, s.Database)
+		}
 		if strings.TrimSpace(s.Path) == "" {
 			return locale.Errorf("services.%s.path is required", "services.%s.path 不能为空", alias)
 		}
