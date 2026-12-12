@@ -32,7 +32,7 @@ description: 用 goairix CLI 创建 Go 服务、追加组件和 DDD 模块，或
 | 跨服务批量测试、Lint、代码生成与规范漂移巡检 | `goairix stack test\|lint\|gen [别名...]`、`goairix stack check [--json]` |
 
 - 托管网关和业务服务均**本机原生编译运行**，统一使用 `127.0.0.1` 回环端口（自动分配并持久化在 `.goairix/ports.json`）。纯静态上游联调无需 Docker。
-- 启用 `infra.etcd.enabled: true` 时由 Docker Compose 启动单节点本地 etcd；如需在浏览器查看 etcd 内容，可显式开启 `infra.etcd.ui: true`（默认关闭）。
+- 启用 `infra.etcd.enabled: true` 时由 Docker Compose 启动单节点本地 etcd；如需在浏览器查看 etcd 内容，可显式开启 `infra.etcd.ui: true`（默认关闭），并可通过 `infra.etcd.uiImages.{backend,frontend}` 指定现成镜像（未指定时自动从官方仓库拉取源码构建）。
 - 启用 `configMode: etcd` 的服务会在 `stack up` / `stack restart` 时自动将本地合成配置同步写入本地 etcd，修改服务 `configs/config.yaml` 或 `overrideFile` 后直接 `goairix stack restart <别名>` 即可生效。
 - 需要在 IDE 中对单个服务打断点调试时，运行 `goairix stack up --exclude catalog` 启动其余服务与网关，再运行 `goairix stack env catalog` 获取 `-config` 与环境变量，在 IDE 中直接启动调试即可。
 - 停止工作区使用 `goairix stack down`；需要清空本地 etcd 数据卷和 `.goairix/` 运行缓存时执行 `goairix stack down --clean`。

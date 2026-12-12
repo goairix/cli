@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 )
 
@@ -22,9 +23,30 @@ func managerImage(role string) string {
 	return "goairix-local/etcd-manager-" + role + ":" + managerCommit[:12]
 }
 
-func ensureManagerImages(ctx context.Context) error {
+// resolvedManagerImage returns the Docker image for the given etcd-manager role ("backend" or "frontend")
+// and reports whether it came from an explicit user-configured image (skipping local source build).
+func resolvedManagerImage(m Manifest, role string) (image string, custom bool) {
+	if m.Infra != nil && m.Infra.Etcd != nil && m.Infra.Etcd.UIImages != nil {
+		var configured string
+		switch role {
+		case "backend":
+			configured = strings.TrimSpace(m.Infra.Etcd.UIImages.Backend)
+		case "frontend":
+			configured = strings.TrimSpace(m.Infra.Etcd.UIImages.Frontend)
+		}
+		if configured != "" {
+			return configured, true
+		}
+	}
+	return managerImage(role), false
+}
+
+func ensureManagerImages(ctx context.Context, m Manifest) error {
 	for _, role := range []string{"backend", "frontend"} {
-		image := managerImage(role)
+		image, custom := resolvedManagerImage(m, role)
+		if custom {
+			continue
+		}
 		rev, err := runDocker(ctx, "image", "inspect", "--format", `{{index .Config.Labels "org.opencontainers.image.revision"}}`, image)
 		if err == nil && rev == managerCommit {
 			continue
@@ -82,8 +104,10 @@ func addManagerComposeServices(doc *composeDoc, root string, m Manifest, ports A
 	if err := os.MkdirAll(dataDir, 0700); err != nil {
 		return err
 	}
+	backendImg, _ := resolvedManagerImage(m, "backend")
+	frontendImg, _ := resolvedManagerImage(m, "frontend")
 	doc.Services["etcd-manager-api"] = map[string]any{
-		"image":      managerImage("backend"),
+		"image":      backendImg,
 		"depends_on": []string{"etcd"},
 		"environment": map[string]string{
 			"SERVER_PORT": "8080",
@@ -93,7 +117,7 @@ func addManagerComposeServices(doc *composeDoc, root string, m Manifest, ports A
 		"volumes": []string{dataDir + ":/app/data"},
 	}
 	doc.Services["etcd-manager"] = map[string]any{
-		"image":      managerImage("frontend"),
+		"image":      frontendImg,
 		"depends_on": []string{"etcd-manager-api"},
 		"ports":      []string{fmt.Sprintf("127.0.0.1:%d:80", ports.EtcdUI)},
 		"environment": map[string]string{

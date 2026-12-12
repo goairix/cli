@@ -44,11 +44,19 @@ type Infra struct {
 
 // EtcdInfra configures the optional local single-node etcd container and its optional etcd-manager UI.
 type EtcdInfra struct {
-	Enabled   bool   `yaml:"enabled"`
-	Port      int    `yaml:"port,omitempty"`
-	UI        bool   `yaml:"ui,omitempty"`
-	UIPort    int    `yaml:"uiPort,omitempty"`
-	KeyPrefix string `yaml:"keyPrefix,omitempty"`
+	Enabled   bool          `yaml:"enabled"`
+	Port      int           `yaml:"port,omitempty"`
+	UI        bool          `yaml:"ui,omitempty"`
+	UIPort    int           `yaml:"uiPort,omitempty"`
+	UIImages  *EtcdUIImages `yaml:"uiImages,omitempty"`
+	KeyPrefix string        `yaml:"keyPrefix,omitempty"`
+}
+
+// EtcdUIImages optionally specifies prebuilt images for etcd-manager backend and frontend.
+// Any omitted role falls back to building from the official github.com/goairix/etcd-manager repository.
+type EtcdUIImages struct {
+	Backend  string `yaml:"backend,omitempty"`
+	Frontend string `yaml:"frontend,omitempty"`
 }
 
 // Gateway configures the optional host-native local HTTP gateway.
@@ -269,6 +277,18 @@ func (m Manifest) Validate() error {
 		e := m.Infra.Etcd
 		if e.UI && !e.Enabled {
 			return locale.Errorf("infra.etcd.ui requires infra.etcd.enabled: true", "启用 infra.etcd.ui 前必须开启 infra.etcd.enabled: true")
+		}
+		if e.UIImages != nil {
+			backend := strings.TrimSpace(e.UIImages.Backend)
+			frontend := strings.TrimSpace(e.UIImages.Frontend)
+			if (backend != "" || frontend != "") && !e.UI {
+				return locale.Errorf("infra.etcd.uiImages requires infra.etcd.ui: true", "配置 infra.etcd.uiImages 前必须开启 infra.etcd.ui: true")
+			}
+			for field, img := range map[string]string{"backend": backend, "frontend": frontend} {
+				if img != "" && strings.ContainsAny(img, " \t\r\n") {
+					return locale.Errorf("infra.etcd.uiImages.%s %q must not contain whitespace", "infra.etcd.uiImages.%s %q 不能包含空白字符", field, img)
+				}
+			}
 		}
 		if e.KeyPrefix != "" && (!strings.HasPrefix(e.KeyPrefix, "/") || strings.ContainsAny(e.KeyPrefix, " \t\r\n")) {
 			return locale.Errorf("infra.etcd.keyPrefix %q must start with / and contain no whitespace", "infra.etcd.keyPrefix %q 必须以 / 开头且不能包含空白字符", e.KeyPrefix)

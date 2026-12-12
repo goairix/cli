@@ -108,4 +108,42 @@ func TestWriteInfraComposeOptionalManagerUI(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(root, ".goairix", "etcd-manager", "admin-password")); err != nil {
 		t.Fatalf("expected generated admin-password: %v", err)
 	}
+	if !strings.Contains(string(b), managerImage("backend")) || !strings.Contains(string(b), managerImage("frontend")) {
+		t.Fatalf("expected default official-built manager images:\n%s", b)
+	}
+
+	// Custom images override only specified roles; omitted roles still fall back to official source build.
+	m.Infra.Etcd.UIImages = &EtcdUIImages{
+		Backend: "ghcr.io/example/etcd-manager-backend:v0.2.0",
+	}
+	path, err = writeInfraCompose(root, m, ports)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err = os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), "ghcr.io/example/etcd-manager-backend:v0.2.0") || !strings.Contains(string(b), managerImage("frontend")) {
+		t.Fatalf("expected custom backend + official fallback frontend:\n%s", b)
+	}
+
+	m.Infra.Etcd.UIImages.Frontend = "ghcr.io/example/etcd-manager-frontend:v0.2.0"
+	path, err = writeInfraCompose(root, m, ports)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err = os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), "ghcr.io/example/etcd-manager-backend:v0.2.0") || !strings.Contains(string(b), "ghcr.io/example/etcd-manager-frontend:v0.2.0") {
+		t.Fatalf("expected both custom manager images:\n%s", b)
+	}
+	if _, custom := resolvedManagerImage(m, "backend"); !custom {
+		t.Fatal("expected custom=true for configured backend image")
+	}
+	if _, custom := resolvedManagerImage(m, "frontend"); !custom {
+		t.Fatal("expected custom=true for configured frontend image")
+	}
 }

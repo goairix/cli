@@ -101,7 +101,7 @@ func startInfra(ctx context.Context, root string, m Manifest, ports AllocatedPor
 		)
 	}
 	if m.EtcdUIEnabled() {
-		if err := ensureManagerImages(ctx); err != nil {
+		if err := ensureManagerImages(ctx, m); err != nil {
 			return err
 		}
 	}

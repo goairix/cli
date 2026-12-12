@@ -67,6 +67,14 @@ func TestManifestValidation(t *testing.T) {
 			yaml: "schemaVersion: 2\nname: demo\ninfra:\n  etcd:\n    enabled: false\n    ui: true\n",
 		},
 		{
+			name: "uiImages without ui",
+			yaml: "schemaVersion: 2\nname: demo\ninfra:\n  etcd:\n    enabled: true\n    ui: false\n    uiImages:\n      backend: example.com/etcd-manager-backend:v1\n",
+		},
+		{
+			name: "uiImages with whitespace",
+			yaml: "schemaVersion: 2\nname: demo\ninfra:\n  etcd:\n    enabled: true\n    ui: true\n    uiImages:\n      frontend: \"bad image:v1\"\n",
+		},
+		{
 			name: "registry gateway without etcd",
 			yaml: "schemaVersion: 2\nname: demo\ngateway:\n  enabled: true\n  discovery: registry\n",
 		},

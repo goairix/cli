@@ -377,6 +377,16 @@ func (p *stackPrompts) initStack(m *stack.Manifest) error {
 			Enabled: true,
 			UI:      p.yes(p.lang.Text("Enable optional etcd-manager web UI?", "启用可选的 etcd-manager 管理页面？"), false),
 		}
+		if etcd.UI {
+			backendImg := p.ask(p.lang.Text("etcd-manager backend image (empty = build from official repo)", "etcd-manager 后端镜像（留空则从官方仓库拉取源码构建）"), "")
+			frontendImg := p.ask(p.lang.Text("etcd-manager frontend image (empty = build from official repo)", "etcd-manager 前端镜像（留空则从官方仓库拉取源码构建）"), "")
+			if backendImg != "" || frontendImg != "" {
+				etcd.UIImages = &stack.EtcdUIImages{
+					Backend:  backendImg,
+					Frontend: frontendImg,
+				}
+			}
+		}
 		m.Infra = &stack.Infra{Etcd: etcd}
 		if m.Gateway != nil {
 			m.Gateway.Discovery = p.ask(p.lang.Text("Gateway upstream discovery (static/registry)", "网关上游发现模式（static 静态 / registry 注册发现）"), "static")

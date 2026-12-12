@@ -214,6 +214,9 @@ infra:
   etcd:
     enabled: true        # 可选：启动本地单节点 etcd；纯 static 联调可设为 false（零 Docker 依赖）
     ui: false            # 可选（默认 false）：设为 true 启动 etcd-manager 方便浏览器查看 etcd 内容
+    # uiImages:          # 可选：指定 etcd-manager 镜像；未指定或省略某一项时自动从官方仓库拉取源码构建
+    #   backend: ghcr.io/your-org/etcd-manager-backend:v0.1.0
+    #   frontend: ghcr.io/your-org/etcd-manager-frontend:v0.1.0
 
 gateway:
   enabled: true
@@ -276,7 +279,7 @@ goairix stack down --clean
 
 - **端口稳定分配**：未显式声明 `ports` 时，CLI 自动分配互不冲突的 `127.0.0.1` 端口并持久化在 `.goairix/ports.json`，重启工作区端口保持不变。
 - **本地文件即真相**：业务服务的运行期配置合成在 `.goairix/run/<alias>.yaml`（由服务 `configs/config.yaml` + 可选 `overrideFile` + 工作区端口和发现地址合并生成）。启用 `configMode: etcd` 时，启动/重启自动将本地配置同步到单节点 etcd。
-- **可选 `etcd-manager`**：如需可视化查看本地 etcd 中的键值和服务注册，将 `infra.etcd.ui` 设为 `true` 后重新运行 `goairix stack up`，再通过 `goairix stack status` 查看访问地址（初始管理员密码位于 `.goairix/etcd-manager/admin-password`）。
+- **可选 `etcd-manager`**：如需可视化查看本地 etcd 中的键值和服务注册，将 `infra.etcd.ui` 设为 `true` 后重新运行 `goairix stack up`，再通过 `goairix stack status` 查看访问地址（初始管理员密码位于 `.goairix/etcd-manager/admin-password`）。可通过 `infra.etcd.uiImages.backend` / `infra.etcd.uiImages.frontend` 指定现成镜像；未指定时 CLI 自动从官方仓库拉取源码构建本地镜像并复用。
 
 ## IDE 断点调试与日常排查
 
