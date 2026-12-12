@@ -25,7 +25,8 @@ type LocalSDK struct{ Version, Root string }
 type LocalGoChoice func([]LocalSDK) (string, error)
 
 // ProxyPrompt optionally asks the interactive user for a network proxy URL before a network operation.
-type ProxyPrompt func() (string, error)
+// probeURL is the target endpoint used to silently probe local proxies (e.g. 7890/7897) before prompting.
+type ProxyPrompt func(probeURL string) (string, error)
 
 // HasPrivateStackSDK reports whether the stack's private .go/ SDK is already present locally.
 func HasPrivateStackSDK(root string) bool {
@@ -38,14 +39,14 @@ func HasPrivateStackSDK(root string) bool {
 	return err == nil
 }
 
-func resolveProxyContext(ctx context.Context, askProxy ProxyPrompt) (context.Context, error) {
+func resolveProxyContext(ctx context.Context, askProxy ProxyPrompt, probeURL string) (context.Context, error) {
 	if askProxy == nil {
 		return ctx, nil
 	}
 	if _, configured := scaffold.ProxySettingFromContext(ctx); configured {
 		return ctx, nil
 	}
-	raw, err := askProxy()
+	raw, err := askProxy(probeURL)
 	if err != nil {
 		return ctx, err
 	}
@@ -102,18 +103,19 @@ func stackGoWithProxy(ctx context.Context, root string, choose LocalGoChoice, as
 	if !info.IsDir() {
 		return ctx, "", locale.Errorf("%s must be a directory", "%s 必须是目录", filepath.Join(root, ".go"))
 	}
-	if !HasPrivateStackSDK(root) {
-		ctx, err = resolveProxyContext(ctx, askProxy)
-		if err != nil {
-			return ctx, "", err
-		}
-	}
 	name := minimumGo + "." + platform
 	ext := ".tar.gz"
 	if runtime.GOOS == "windows" {
 		ext = ".zip"
 	}
-	sdk, err := release.install(ctx, filepath.Join(root, ".go"), name, "https://dl.google.com/go/"+name+ext)
+	rawURL := "https://dl.google.com/go/" + name + ext
+	if !HasPrivateStackSDK(root) {
+		ctx, err = resolveProxyContext(ctx, askProxy, rawURL)
+		if err != nil {
+			return ctx, "", err
+		}
+	}
+	sdk, err := release.install(ctx, filepath.Join(root, ".go"), name, rawURL)
 	if err != nil {
 		return ctx, "", locale.Errorf("prepare stack SDK %s: %w", "准备 stack 工具链 %s 失败：%w", name, err)
 	}

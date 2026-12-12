@@ -106,13 +106,17 @@ func isRemoteRepo(repo string) bool {
 	return true
 }
 
-func hasRemoteRepo(missing []ServicePlan) bool {
+func remoteRepoProbeURL(missing []ServicePlan) string {
 	for _, s := range missing {
-		if isRemoteRepo(s.Binding.Repo) {
-			return true
+		if !isRemoteRepo(s.Binding.Repo) {
+			continue
 		}
+		if u, err := url.Parse(s.Binding.Repo); err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != "" {
+			return u.Scheme + "://" + u.Host
+		}
+		return "https://github.com"
 	}
-	return false
+	return ""
 }
 
 // SyncSources clones any missing repo-backed services and managed gateway without starting processes.
@@ -157,8 +161,8 @@ func prepareServiceSourcesWithProxy(ctx context.Context, root string, m Manifest
 	if len(missing) == 0 {
 		return ctx, preview, nil, nil
 	}
-	if hasRemoteRepo(missing) {
-		ctx, err = resolveProxyContext(ctx, askProxy)
+	if probeURL := remoteRepoProbeURL(missing); probeURL != "" {
+		ctx, err = resolveProxyContext(ctx, askProxy, probeURL)
 		if err != nil {
 			return ctx, WorkspacePlan{}, nil, err
 		}

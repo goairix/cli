@@ -53,7 +53,7 @@ func ensureManagerImages(ctx context.Context, m Manifest, askProxy ProxyPrompt) 
 		if err == nil && rev == managerCommit {
 			continue
 		}
-		ctx, err = resolveProxyContext(ctx, askProxy)
+		ctx, err = resolveProxyContext(ctx, askProxy, "https://github.com")
 		if err != nil {
 			return ctx, err
 		}

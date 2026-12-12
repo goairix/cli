@@ -2,11 +2,14 @@ package scaffold
 
 import (
 	"context"
+	"net"
+	"net/http"
 	"net/url"
 	"os"
 	"runtime"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/goairix/cli/internal/locale"
 )
@@ -103,4 +106,87 @@ func ApplyContextProxyEnv(ctx context.Context, env []string) []string {
 		return env
 	}
 	return ApplyProxyEnv(env, proxyURL)
+}
+
+var defaultLocalProxyCandidates = []string{
+	"http://127.0.0.1:7890",
+	"http://127.0.0.1:7897",
+}
+
+// DetectLocalProxy silently probes any configured environment proxy followed by common local
+// proxy ports (127.0.0.1:7890 and 127.0.0.1:7897) against probeURL, returning the first working
+// proxy URL or "" if none succeeds. Probe failures never return an error.
+func DetectLocalProxy(ctx context.Context, probeURL string) string {
+	return detectProxyFromCandidates(ctx, probeURL, candidateProxies())
+}
+
+func candidateProxies() []string {
+	var out []string
+	if env := DefaultEnvProxy(); env != "" {
+		if v, err := ValidateProxyURL(env); err == nil && v != "" {
+			out = append(out, v)
+		}
+	}
+	for _, c := range defaultLocalProxyCandidates {
+		if !slices.Contains(out, c) {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+func detectProxyFromCandidates(ctx context.Context, probeURL string, candidates []string) string {
+	for _, candidate := range candidates {
+		if ctx != nil && ctx.Err() != nil {
+			return ""
+		}
+		if ProbeProxy(ctx, candidate, probeURL) {
+			return candidate
+		}
+	}
+	return ""
+}
+
+// ProbeProxy checks whether proxyURL is reachable and successfully proxies a lightweight
+// HTTP HEAD request to probeURL within a short timeout.
+func ProbeProxy(ctx context.Context, proxyURL, probeURL string) bool {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if probeURL == "" {
+		probeURL = "https://dl.google.com/go/"
+	}
+	u, err := url.Parse(strings.TrimSpace(proxyURL))
+	if err != nil || u.Host == "" {
+		return false
+	}
+	dialer := &net.Dialer{Timeout: 300 * time.Millisecond}
+	conn, err := dialer.DialContext(ctx, "tcp", u.Host)
+	if err != nil {
+		return false
+	}
+	_ = conn.Close()
+
+	probeCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	tr := http.DefaultTransport.(*http.Transport).Clone()
+	tr.Proxy = http.ProxyURL(u)
+	defer tr.CloseIdleConnections()
+	client := &http.Client{
+		Transport: tr,
+		Timeout:   3 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+	req, err := http.NewRequestWithContext(probeCtx, http.MethodHead, probeURL, nil)
+	if err != nil {
+		return false
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return false
+	}
+	_ = resp.Body.Close()
+	return resp.StatusCode > 0 && resp.StatusCode < 500 && resp.StatusCode != http.StatusProxyAuthRequired
 }

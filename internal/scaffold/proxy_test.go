@@ -2,6 +2,9 @@ package scaffold
 
 import (
 	"context"
+	"net"
+	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
@@ -69,5 +72,49 @@ func TestProxyContextAndEnv(t *testing.T) {
 	gotDirect := ApplyContextProxyEnv(direct, base)
 	if !slices.Equal(gotDirect, []string{"PATH=/usr/bin"}) {
 		t.Fatalf("direct env = %v, want only PATH=/usr/bin", gotDirect)
+	}
+}
+
+func TestDetectProxyFromCandidates(t *testing.T) {
+	// Reserve and immediately close a local port to simulate an unused local port.
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	closedAddr := ln.Addr().String()
+	_ = ln.Close()
+
+	bad502 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusBadGateway)
+	}))
+	defer bad502.Close()
+
+	bad407 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusProxyAuthRequired)
+	}))
+	defer bad407.Close()
+
+	var seenHost string
+	good := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seenHost = r.Host
+		w.WriteHeader(http.StatusFound)
+	}))
+	defer good.Close()
+
+	got := detectProxyFromCandidates(t.Context(), "http://example.invalid/go/", []string{
+		"http://" + closedAddr,
+		bad502.URL,
+		bad407.URL,
+		good.URL,
+	})
+	if got != good.URL || seenHost != "example.invalid" {
+		t.Fatalf("detected=%q seenHost=%q, want %q / example.invalid", got, seenHost, good.URL)
+	}
+
+	if none := detectProxyFromCandidates(t.Context(), "http://example.invalid/go/", []string{
+		"http://" + closedAddr,
+		bad502.URL,
+	}); none != "" {
+		t.Fatalf("expected empty detection when all candidates fail, got %q", none)
 	}
 }

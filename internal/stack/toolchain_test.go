@@ -238,33 +238,35 @@ func TestStackSDKDownloadUsesContextProxy(t *testing.T) {
 
 func TestResolveProxyContextPromptsOnce(t *testing.T) {
 	calls := 0
-	ask := func() (string, error) {
+	var gotProbe string
+	ask := func(probeURL string) (string, error) {
 		calls++
+		gotProbe = probeURL
 		return "http://127.0.0.1:7890", nil
 	}
-	ctx, err := resolveProxyContext(t.Context(), ask)
+	ctx, err := resolveProxyContext(t.Context(), ask, "https://dl.google.com/go/")
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx, err = resolveProxyContext(ctx, ask)
+	ctx, err = resolveProxyContext(ctx, ask, "https://proxy.golang.org")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if calls != 1 || scaffold.ProxyFromContext(ctx) != "http://127.0.0.1:7890" {
-		t.Fatalf("calls=%d proxy=%q", calls, scaffold.ProxyFromContext(ctx))
+	if calls != 1 || gotProbe != "https://dl.google.com/go/" || scaffold.ProxyFromContext(ctx) != "http://127.0.0.1:7890" {
+		t.Fatalf("calls=%d probe=%q proxy=%q", calls, gotProbe, scaffold.ProxyFromContext(ctx))
 	}
 
 	// Explicit direct ("") is also cached so subsequent steps do not re-prompt.
 	directCalls := 0
-	askDirect := func() (string, error) {
+	askDirect := func(string) (string, error) {
 		directCalls++
 		return "", nil
 	}
-	dctx, err := resolveProxyContext(t.Context(), askDirect)
+	dctx, err := resolveProxyContext(t.Context(), askDirect, "https://github.com")
 	if err != nil {
 		t.Fatal(err)
 	}
-	dctx, err = resolveProxyContext(dctx, askDirect)
+	dctx, err = resolveProxyContext(dctx, askDirect, "https://github.com")
 	if err != nil {
 		t.Fatal(err)
 	}

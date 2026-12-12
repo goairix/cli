@@ -260,8 +260,8 @@ func create(ctx context.Context, lang locale.Language, root string, args []strin
 		return nil
 	}
 	if tty {
-		p := stackPrompts{lang: lang, read: read, output: out}
-		proxyURL, err := p.askProxy()
+		p := stackPrompts{ctx: ctx, lang: lang, read: read, output: out}
+		proxyURL, err := p.askProxy("https://proxy.golang.org")
 		if err != nil {
 			return err
 		}

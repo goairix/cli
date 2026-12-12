@@ -42,7 +42,7 @@ func stackCommand(ctx context.Context, lang locale.Language, root string, args [
 	if len(args) == 0 {
 		return errors.New(help)
 	}
-	prompts := stackPrompts{lang: lang, read: newPromptReader(ctx, lang, in, out), output: out}
+	prompts := stackPrompts{ctx: ctx, lang: lang, read: newPromptReader(ctx, lang, in, out), output: out}
 	switch args[0] {
 	case "help", "--help", "-h":
 		_, err := fmt.Fprintln(out, help)
@@ -351,10 +351,12 @@ func writeServiceEnv(info stack.ServiceEnv, format string, out io.Writer) error 
 }
 
 type stackPrompts struct {
-	lang   locale.Language
-	read   func(string) (string, error)
-	output io.Writer
-	err    error
+	ctx         context.Context
+	lang        locale.Language
+	read        func(string) (string, error)
+	output      io.Writer
+	detectProxy func(context.Context, string) string
+	err         error
 }
 
 func (p *stackPrompts) ask(label, fallback string) string {
@@ -463,7 +465,43 @@ func (p *stackPrompts) selectGo(installed []stack.LocalSDK) (string, error) {
 	return "", err
 }
 
-func (p *stackPrompts) askProxy() (string, error) {
+func (p *stackPrompts) askProxy(probeURL string) (string, error) {
+	if p.err != nil {
+		return "", p.err
+	}
+	detect := p.detectProxy
+	if detect == nil {
+		detect = scaffold.DetectLocalProxy
+	}
+	detected := detect(p.ctx, probeURL)
+	if detected != "" {
+		label := fmt.Sprintf(p.lang.Text(
+			"This step requires network access. Use detected proxy %s? (yes/no, or enter another proxy URL)",
+			"此步骤需要访问网络，是否使用自动检测到的本地代理 %s？（是/否，或直接输入其他代理地址）",
+		), detected)
+		for {
+			answer := p.ask(label, p.lang.Text("yes", "是"))
+			if p.err != nil {
+				return "", p.err
+			}
+			switch strings.ToLower(answer) {
+			case "yes", "y", "是":
+				return detected, nil
+			case "no", "n", "否":
+				return "", nil
+			default:
+				validated, err := scaffold.ValidateProxyURL(answer)
+				if err != nil {
+					if _, werr := fmt.Fprintln(p.output, p.lang.Localize(err).Error()); werr != nil {
+						return "", werr
+					}
+					continue
+				}
+				return validated, nil
+			}
+		}
+	}
+
 	def := scaffold.DefaultEnvProxy()
 	useProxy := p.yes(p.lang.Text(
 		"This step requires network access. Use a network proxy?",

@@ -65,7 +65,7 @@ func ApplyNewServiceWithProxy(ctx context.Context, root, name, module, dir strin
 		if err != nil {
 			return err
 		}
-		ctx, err = resolveProxyContext(ctx, askProxy)
+		ctx, err = resolveProxyContext(ctx, askProxy, "https://proxy.golang.org")
 		if err != nil {
 			return err
 		}

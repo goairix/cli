@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -341,18 +342,47 @@ func TestAskProxy(t *testing.T) {
 	for _, key := range []string{"HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"} {
 		t.Setenv(key, "")
 	}
+	noDetect := func(context.Context, string) string { return "" }
+	found7897 := func(context.Context, string) string { return "http://127.0.0.1:7897" }
+
+	t.Run("detected-accept-default", func(t *testing.T) {
+		var out bytes.Buffer
+		p := &stackPrompts{ctx: t.Context(), lang: "zh", read: newPromptReader(t.Context(), "zh", strings.NewReader("\n"), &out), output: &out, detectProxy: found7897}
+		got, err := p.askProxy("https://dl.google.com/go/")
+		if err != nil || got != "http://127.0.0.1:7897" {
+			t.Fatalf("got (%q, %v), out=%s", got, err, out.String())
+		}
+		if !strings.Contains(out.String(), "自动检测到的本地代理 http://127.0.0.1:7897") {
+			t.Fatalf("missing detected proxy hint: %s", out.String())
+		}
+	})
+	t.Run("detected-decline-and-override", func(t *testing.T) {
+		var out bytes.Buffer
+		p := &stackPrompts{ctx: t.Context(), lang: "zh", read: newPromptReader(t.Context(), "zh", strings.NewReader("否\n"), &out), output: &out, detectProxy: found7897}
+		got, err := p.askProxy("https://dl.google.com/go/")
+		if err != nil || got != "" {
+			t.Fatalf("decline detected: got (%q, %v)", got, err)
+		}
+
+		out.Reset()
+		p2 := &stackPrompts{ctx: t.Context(), lang: "en", read: newPromptReader(t.Context(), "en", strings.NewReader("http://127.0.0.1:10809\n"), &out), output: &out, detectProxy: found7897}
+		got, err = p2.askProxy("https://dl.google.com/go/")
+		if err != nil || got != "http://127.0.0.1:10809" {
+			t.Fatalf("override detected: got (%q, %v)", got, err)
+		}
+	})
 	t.Run("default-no", func(t *testing.T) {
 		var out bytes.Buffer
-		p := &stackPrompts{lang: "en", read: newPromptReader(t.Context(), "en", strings.NewReader("\n"), &out), output: &out}
-		got, err := p.askProxy()
+		p := &stackPrompts{ctx: t.Context(), lang: "en", read: newPromptReader(t.Context(), "en", strings.NewReader("\n"), &out), output: &out, detectProxy: noDetect}
+		got, err := p.askProxy("https://dl.google.com/go/")
 		if err != nil || got != "" {
 			t.Fatalf("got (%q, %v), out=%s", got, err, out.String())
 		}
 	})
 	t.Run("zh-yes-http", func(t *testing.T) {
 		var out bytes.Buffer
-		p := &stackPrompts{lang: "zh", read: newPromptReader(t.Context(), "zh", strings.NewReader("是\nhttp://127.0.0.1:7890\n"), &out), output: &out}
-		got, err := p.askProxy()
+		p := &stackPrompts{ctx: t.Context(), lang: "zh", read: newPromptReader(t.Context(), "zh", strings.NewReader("是\nhttp://127.0.0.1:7890\n"), &out), output: &out, detectProxy: noDetect}
+		got, err := p.askProxy("https://dl.google.com/go/")
 		if err != nil || got != "http://127.0.0.1:7890" {
 			t.Fatalf("got (%q, %v), out=%s", got, err, out.String())
 		}
@@ -362,8 +392,8 @@ func TestAskProxy(t *testing.T) {
 	})
 	t.Run("retry-invalid-url", func(t *testing.T) {
 		var out bytes.Buffer
-		p := &stackPrompts{lang: "en", read: newPromptReader(t.Context(), "en", strings.NewReader("yes\nftp://bad\nsocks5://127.0.0.1:1080\n"), &out), output: &out}
-		got, err := p.askProxy()
+		p := &stackPrompts{ctx: t.Context(), lang: "en", read: newPromptReader(t.Context(), "en", strings.NewReader("yes\nftp://bad\nsocks5://127.0.0.1:1080\n"), &out), output: &out, detectProxy: noDetect}
+		got, err := p.askProxy("https://dl.google.com/go/")
 		if err != nil || got != "socks5://127.0.0.1:1080" {
 			t.Fatalf("got (%q, %v), out=%s", got, err, out.String())
 		}
@@ -374,15 +404,15 @@ func TestAskProxy(t *testing.T) {
 	t.Run("env-default-accept-and-decline", func(t *testing.T) {
 		t.Setenv("HTTPS_PROXY", "http://127.0.0.1:7890")
 		var out bytes.Buffer
-		p := &stackPrompts{lang: "en", read: newPromptReader(t.Context(), "en", strings.NewReader("\n\n"), &out), output: &out}
-		got, err := p.askProxy()
+		p := &stackPrompts{ctx: t.Context(), lang: "en", read: newPromptReader(t.Context(), "en", strings.NewReader("\n\n"), &out), output: &out, detectProxy: noDetect}
+		got, err := p.askProxy("https://dl.google.com/go/")
 		if err != nil || got != "http://127.0.0.1:7890" {
 			t.Fatalf("accept env default: got (%q, %v), out=%s", got, err, out.String())
 		}
 
 		out.Reset()
-		p2 := &stackPrompts{lang: "en", read: newPromptReader(t.Context(), "en", strings.NewReader("no\n"), &out), output: &out}
-		got, err = p2.askProxy()
+		p2 := &stackPrompts{ctx: t.Context(), lang: "en", read: newPromptReader(t.Context(), "en", strings.NewReader("no\n"), &out), output: &out, detectProxy: noDetect}
+		got, err = p2.askProxy("https://dl.google.com/go/")
 		if err != nil || got != "" {
 			t.Fatalf("decline env default: got (%q, %v), out=%s", got, err, out.String())
 		}
