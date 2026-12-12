@@ -127,6 +127,34 @@ func TestStackInitPortableGatewayPath(t *testing.T) {
 	}
 }
 
+func TestStackInitWizardSetsGatewayConfigMode(t *testing.T) {
+	for _, tc := range []struct {
+		name, answer, want string
+	}{
+		{"default-etcd", "", "etcd"},
+		{"explicit-local", "local", "local"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			parent := t.TempDir()
+			var out bytes.Buffer
+			// gateway: yes -> default path -> default listen
+			// etcd: yes -> ui: no
+			// gateway discovery: registry -> configMode: tc.answer -> prefix: empty
+			answers := "yes\n\n\nyes\nno\nregistry\n" + tc.answer + "\n\n"
+			if err := Run(t.Context(), parent, []string{"stack", "init", "shop"}, strings.NewReader(answers), &out, true); err != nil {
+				t.Fatal(err)
+			}
+			m, err := stack.Load(filepath.Join(parent, "shop"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if m.Gateway == nil || m.Gateway.Discovery != "registry" || m.Gateway.ConfigMode != tc.want {
+				t.Fatalf("gateway = %+v, want discovery=registry configMode=%s", m.Gateway, tc.want)
+			}
+		})
+	}
+}
+
 const bindingStackManifest = `schemaVersion: 2
 name: shop
 infra:

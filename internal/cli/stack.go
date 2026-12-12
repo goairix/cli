@@ -390,6 +390,7 @@ func (p *stackPrompts) initStack(m *stack.Manifest) error {
 		m.Infra = &stack.Infra{Etcd: etcd}
 		if m.Gateway != nil {
 			m.Gateway.Discovery = p.ask(p.lang.Text("Gateway upstream discovery (static/registry)", "网关上游发现模式（static 静态 / registry 注册发现）"), "static")
+			m.Gateway.ConfigMode = p.ask(p.lang.Text("Gateway config mode (etcd/local)", "网关配置模式（etcd 同步到本地 etcd / local 本地文件）"), "etcd")
 		}
 	}
 	if m.GoModulePrefix == "" {
