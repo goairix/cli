@@ -152,10 +152,11 @@ func stackCommand(ctx context.Context, lang locale.Language, root string, args [
 			var chooseGo stack.LocalGoChoice
 			var askProxy stack.ProxyPrompt
 			if tty {
-				chooseGo = prompts.selectGo
+				chooseGo = prompts.selectGoForStack(root)
 				askProxy = prompts.askProxy
 			}
-			if err := stack.ApplyNewServiceWithProxy(ctx, root, args[2], *module, *dir, choices, choose, chooseGo, askProxy, false); err != nil {
+			runCtx := stack.WithProgressOutput(ctx, out, lang, tty)
+			if err := stack.ApplyNewServiceWithProxy(runCtx, root, args[2], *module, *dir, choices, choose, chooseGo, askProxy, false); err != nil {
 				return err
 			}
 		default:
@@ -220,10 +221,11 @@ func stackCommand(ctx context.Context, lang locale.Language, root string, args [
 		if tty {
 			opts.AskProxy = prompts.askProxy
 		}
+		runCtx := stack.WithProgressOutput(ctx, out, lang, tty)
 		if *watch {
-			return stack.UpAndWatch(ctx, root, opts, lang, out)
+			return stack.UpAndWatch(runCtx, root, opts, lang, out)
 		}
-		return stack.Up(ctx, root, opts, lang, out)
+		return stack.Up(runCtx, root, opts, lang, out)
 	case "down":
 		f := flag.NewFlagSet("stack down", flag.ContinueOnError)
 		clean := f.Bool("clean", false, lang.Text("also remove local etcd volumes and runtime cache", "同时清理本地 etcd 数据卷和运行缓存"))
@@ -504,17 +506,32 @@ func (p *stackPrompts) grpcTargets(m stack.Manifest, s *stack.Service) {
 	}
 }
 
-// selectGo offers each compatible SDK once; unattended generation uses the stack's private copy.
+func (p *stackPrompts) selectGoForStack(root string) stack.LocalGoChoice {
+	preferPrivate := stack.HasPrivateStackSDK(root)
+	return func(installed []stack.LocalSDK) (string, error) {
+		return p.selectGoWithDefault(installed, preferPrivate)
+	}
+}
+
+// selectGo offers each compatible SDK once; when compatible local SDKs exist, option 1 is the default.
 func (p *stackPrompts) selectGo(installed []stack.LocalSDK) (string, error) {
+	return p.selectGoWithDefault(installed, false)
+}
+
+func (p *stackPrompts) selectGoWithDefault(installed []stack.LocalSDK, preferPrivate bool) (string, error) {
 	if len(installed) > 0 {
 		for i, sdk := range installed {
 			if _, err := fmt.Fprintf(p.output, "%d) %s — %s\n", i+1, sdk.Version, sdk.Root); err != nil {
 				return "", err
 			}
 		}
+		fallback := "1"
+		if preferPrivate {
+			fallback = "0"
+		}
 		label := p.lang.Text("Choose an installed Go SDK (0 = use stack .go/)", "选择本机 Go 工具链（0 表示使用 stack 的 .go/）")
 		for {
-			answer := p.ask(label, "0")
+			answer := p.ask(label, fallback)
 			if p.err != nil {
 				return "", p.err
 			}

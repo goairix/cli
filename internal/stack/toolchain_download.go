@@ -69,12 +69,37 @@ func (r goRelease) verifyTree(ctx context.Context, dir string) error {
 	return nil
 }
 
+type progressContextKey struct{}
+
+type progressConfig struct {
+	out  io.Writer
+	lang locale.Language
+	tty  bool
+}
+
+// WithProgressOutput attaches an output writer for Go SDK download and extraction progress.
+func WithProgressOutput(ctx context.Context, out io.Writer, lang locale.Language, tty bool) context.Context {
+	if out == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, progressContextKey{}, progressConfig{out: out, lang: lang, tty: tty})
+}
+
+func progressFromContext(ctx context.Context) (progressConfig, bool) {
+	if ctx == nil {
+		return progressConfig{}, false
+	}
+	cfg, ok := ctx.Value(progressContextKey{}).(progressConfig)
+	return cfg, ok && cfg.out != nil
+}
+
 func downloadClient(ctx context.Context) (*http.Client, error) {
+	tr := http.DefaultTransport.(*http.Transport).Clone()
+	tr.ResponseHeaderTimeout = 20 * time.Second
 	proxyStr, configured := scaffold.ProxySettingFromContext(ctx)
 	if !configured {
-		return http.DefaultClient, nil
+		return &http.Client{Transport: tr}, nil
 	}
-	tr := http.DefaultTransport.(*http.Transport).Clone()
 	if proxyStr == "" {
 		tr.Proxy = nil
 		return &http.Client{Transport: tr}, nil
@@ -85,6 +110,111 @@ func downloadClient(ctx context.Context) (*http.Client, error) {
 	}
 	tr.Proxy = http.ProxyURL(proxyURL)
 	return &http.Client{Transport: tr}, nil
+}
+
+type downloadProgress struct {
+	cfg       progressConfig
+	total     int64
+	written   int64
+	startedAt time.Time
+	lastPrint time.Time
+	lastPct   int
+	printed   bool
+}
+
+func (p *downloadProgress) Write(b []byte) (int, error) {
+	n := len(b)
+	p.written += int64(n)
+	if p.cfg.out == nil {
+		return n, nil
+	}
+	now := time.Now()
+	if p.cfg.tty {
+		if !p.printed || now.Sub(p.lastPrint) >= 400*time.Millisecond {
+			p.printLine(now, false)
+		}
+	} else if p.total > 0 {
+		pct := int(p.written * 100 / p.total)
+		if pct/25 > p.lastPct/25 && pct < 100 {
+			p.lastPct = pct
+			p.printLine(now, true)
+		}
+	}
+	return n, nil
+}
+
+func (p *downloadProgress) finish() {
+	if p.cfg.out == nil || p.written == 0 {
+		return
+	}
+	p.printLine(time.Now(), true)
+}
+
+func (p *downloadProgress) printLine(now time.Time, newline bool) {
+	p.lastPrint = now
+	p.printed = true
+	elapsed := now.Sub(p.startedAt).Seconds()
+	var speedMB float64
+	if elapsed > 0.05 {
+		speedMB = float64(p.written) / (1024 * 1024) / elapsed
+	}
+	writtenMB := float64(p.written) / (1024 * 1024)
+	var line string
+	if p.total > 0 {
+		totalMB := float64(p.total) / (1024 * 1024)
+		pct := min(int(p.written*100/p.total), 100)
+		line = fmt.Sprintf("  %.1f MB / %.1f MB (%d%%, %.1f MB/s)", writtenMB, totalMB, pct, speedMB)
+	} else {
+		line = fmt.Sprintf("  %.1f MB (%.1f MB/s)", writtenMB, speedMB)
+	}
+	if p.cfg.tty {
+		if newline {
+			_, _ = fmt.Fprintf(p.cfg.out, "\r%-48s\n", line)
+		} else {
+			_, _ = fmt.Fprintf(p.cfg.out, "\r%-48s", line)
+		}
+	} else {
+		_, _ = fmt.Fprintln(p.cfg.out, line)
+	}
+}
+
+func (r goRelease) installFromURLs(ctx context.Context, cache, name string, urls []string) (string, error) {
+	dest := filepath.Join(cache, name)
+	info, err := os.Lstat(dest)
+	if err == nil {
+		if !info.IsDir() {
+			return "", fmt.Errorf("invalid Go SDK directory: %s", dest)
+		}
+		return dest, r.verifyTree(ctx, dest)
+	}
+	if !errors.Is(err, os.ErrNotExist) {
+		return "", err
+	}
+	var errs []error
+	for i, rawURL := range urls {
+		if ctx.Err() != nil {
+			return "", ctx.Err()
+		}
+		sdk, err := r.install(ctx, cache, name, rawURL)
+		if err == nil {
+			return sdk, nil
+		}
+		errs = append(errs, err)
+		if cfg, ok := progressFromContext(ctx); ok && i+1 < len(urls) {
+			_, _ = fmt.Fprintf(cfg.out, cfg.lang.Text(
+				"Download from %s failed (%v), trying fallback mirror…\n",
+				"从 %s 下载失败（%v），正在切换备用源…\n",
+			), urlHost(rawURL), err)
+		}
+	}
+	return "", errors.Join(errs...)
+}
+
+func urlHost(rawURL string) string {
+	if u, err := url.Parse(rawURL); err == nil && u.Host != "" {
+		return u.Host
+	}
+	return rawURL
 }
 
 func (r goRelease) install(ctx context.Context, cache, name, rawURL string) (string, error) {
@@ -110,6 +240,12 @@ func (r goRelease) install(ctx context.Context, cache, name, rawURL string) (str
 	if err != nil {
 		return "", err
 	}
+	if cfg, ok := progressFromContext(ctx); ok {
+		_, _ = fmt.Fprintf(cfg.out, cfg.lang.Text(
+			"Downloading %s from %s…\n",
+			"正在从 %s 下载 %s…\n",
+		), cfg.lang.Text(name, urlHost(rawURL)), cfg.lang.Text(urlHost(rawURL), name))
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
 		return "", err
@@ -128,12 +264,27 @@ func (r goRelease) install(ctx context.Context, cache, name, rawURL string) (str
 		return "", err
 	}
 	hash := sha256.New()
-	_, copyErr := io.Copy(io.MultiWriter(file, hash), io.LimitReader(res.Body, 256<<20))
+	writers := []io.Writer{file, hash}
+	var prog *downloadProgress
+	if cfg, ok := progressFromContext(ctx); ok {
+		prog = &downloadProgress{cfg: cfg, total: res.ContentLength, startedAt: time.Now()}
+		writers = append(writers, prog)
+	}
+	_, copyErr := io.Copy(io.MultiWriter(writers...), io.LimitReader(res.Body, 256<<20))
+	if prog != nil {
+		prog.finish()
+	}
 	if err := errors.Join(copyErr, file.Close()); err != nil {
 		return "", err
 	}
 	if fmt.Sprintf("%x", hash.Sum(nil)) != r.archive {
 		return "", locale.Errorf("download checksum mismatch: %s", "下载文件校验失败：%s", rawURL)
+	}
+	if cfg, ok := progressFromContext(ctx); ok {
+		_, _ = fmt.Fprintf(cfg.out, cfg.lang.Text(
+			"Verifying and extracting %s…\n",
+			"正在校验并解压 %s…\n",
+		), name)
 	}
 	if strings.HasSuffix(rawURL, ".zip") {
 		z, err := zip.OpenReader(archive)

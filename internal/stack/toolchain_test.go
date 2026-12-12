@@ -22,6 +22,7 @@ import (
 	"golang.org/x/mod/modfile"
 	"golang.org/x/mod/sumdb/dirhash"
 
+	"github.com/goairix/cli/internal/locale"
 	"github.com/goairix/cli/internal/scaffold"
 )
 
@@ -294,6 +295,53 @@ func TestIsRemoteRepo(t *testing.T) {
 	} {
 		if got := isRemoteRepo(tc.repo); got != tc.want {
 			t.Fatalf("isRemoteRepo(%q) = %v, want %v", tc.repo, got, tc.want)
+		}
+	}
+}
+
+func TestStackSDKInstallFallsBackToMirrorAndReportsProgress(t *testing.T) {
+	cache := t.TempDir()
+	data := "mirror go"
+	var buf bytes.Buffer
+	gz := gzip.NewWriter(&buf)
+	w := tar.NewWriter(gz)
+	if err := w.WriteHeader(&tar.Header{Name: "go/bin/go", Mode: 0755, Size: int64(len(data))}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.WriteString(w, data); err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(w.Close(), gz.Close()); err != nil {
+		t.Fatal(err)
+	}
+	tree, err := dirhash.Hash1([]string{"go/bin/go"}, func(string) (io.ReadCloser, error) { return io.NopCloser(strings.NewReader(data)), nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	release := goRelease{fmt.Sprintf("%x", sha256.Sum256(buf.Bytes())), tree}
+
+	primaryFail := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusBadGateway)
+	}))
+	defer primaryFail.Close()
+
+	mirrorOK := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write(buf.Bytes())
+	}))
+	defer mirrorOK.Close()
+
+	var progress bytes.Buffer
+	ctx := WithProgressOutput(t.Context(), &progress, locale.Chinese, false)
+	sdk, err := release.installFromURLs(ctx, cache, "mirrored", []string{
+		primaryFail.URL + "/go.tar.gz",
+		mirrorOK.URL + "/go.tar.gz",
+	})
+	if err != nil || sdk == "" {
+		t.Fatalf("mirror fallback failed: sdk=%q err=%v\nout=%s", sdk, err, progress.String())
+	}
+	for _, want := range []string{"切换备用源", "正在校验并解压 mirrored"} {
+		if !strings.Contains(progress.String(), want) {
+			t.Errorf("progress output missing %q:\n%s", want, progress.String())
 		}
 	}
 }

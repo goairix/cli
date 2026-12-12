@@ -108,14 +108,26 @@ func stackGoWithProxy(ctx context.Context, root string, choose LocalGoChoice, as
 	if runtime.GOOS == "windows" {
 		ext = ".zip"
 	}
-	rawURL := "https://dl.google.com/go/" + name + ext
-	if !HasPrivateStackSDK(root) {
-		ctx, err = resolveProxyContext(ctx, askProxy, rawURL)
-		if err != nil {
-			return ctx, "", err
+	officialURL := "https://dl.google.com/go/" + name + ext
+	mirrorURL := "https://mirrors.aliyun.com/golang/" + name + ext
+	urls := []string{officialURL, mirrorURL}
+	if !HasPrivateStackSDK(root) && scaffold.ProxyFromContext(ctx) == "" {
+		gp := strings.ToLower(scaffold.GoProxyFromContext(ctx))
+		preferMirror := strings.Contains(gp, ".cn") || strings.Contains(gp, "aliyun")
+		if preferMirror && scaffold.ProbeDirect(ctx, mirrorURL) {
+			urls = []string{mirrorURL, officialURL}
+		} else if !scaffold.ProbeDirect(ctx, officialURL) {
+			if scaffold.ProbeDirect(ctx, mirrorURL) {
+				urls = []string{mirrorURL, officialURL}
+			} else {
+				ctx, err = resolveProxyContext(ctx, askProxy, officialURL)
+				if err != nil {
+					return ctx, "", err
+				}
+			}
 		}
 	}
-	sdk, err := release.install(ctx, filepath.Join(root, ".go"), name, rawURL)
+	sdk, err := release.installFromURLs(ctx, filepath.Join(root, ".go"), name, urls)
 	if err != nil {
 		return ctx, "", locale.Errorf("prepare stack SDK %s: %w", "准备 stack 工具链 %s 失败：%w", name, err)
 	}
