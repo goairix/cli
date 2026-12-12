@@ -50,14 +50,15 @@ var commandSpecs = map[string]commandSpec{
 		},
 	},
 	"module": {
-		usage: locale.Message{En: moduleUsage, Zh: "goairix module add <名称> [--dry-run]"},
+		usage: locale.Message{En: moduleUsage, Zh: "goairix module add <名称> [--dry-run] [--no-wire]"},
 	},
 	"module add": {
-		usage:           locale.Message{En: moduleUsage, Zh: "goairix module add <名称> [--dry-run]"},
+		usage:           locale.Message{En: moduleUsage, Zh: "goairix module add <名称> [--dry-run] [--no-wire]"},
 		optionsAfterPos: true,
 		trailingHelp:    true,
 		options: []optionSpec{
 			{name: "--dry-run"},
+			{name: "--no-wire"},
 		},
 	},
 	"dev": {
@@ -68,13 +69,18 @@ var commandSpecs = map[string]commandSpec{
 			{name: "-no-watch"},
 		},
 	},
+	"gen": {
+		usage:        locale.Message{En: "goairix gen", Zh: "goairix gen"},
+		trailingHelp: true,
+	},
 	"skill": {
-		usage: locale.Message{En: skillUsage, Zh: "goairix skill install [--dir <项目目录>]"},
+		usage: locale.Message{En: skillUsage, Zh: "goairix skill install [--dir <项目目录>] [--update]"},
 	},
 	"skill install": {
-		usage: locale.Message{En: skillUsage, Zh: "goairix skill install [--dir <项目目录>]"},
+		usage: locale.Message{En: skillUsage, Zh: "goairix skill install [--dir <项目目录>] [--update]"},
 		options: []optionSpec{
 			{name: "-dir", takesVal: true},
+			{name: "-update"},
 		},
 	},
 	"version": {
@@ -166,6 +172,18 @@ var commandSpecs = map[string]commandSpec{
 		options: []optionSpec{
 			{name: "-format", takesVal: true},
 		},
+	},
+	"stack test": {
+		usage:        locale.Message{En: "goairix stack test [alias...]", Zh: "goairix stack test [服务别名...]"},
+		trailingHelp: true,
+	},
+	"stack lint": {
+		usage:        locale.Message{En: "goairix stack lint [alias...]", Zh: "goairix stack lint [服务别名...]"},
+		trailingHelp: true,
+	},
+	"stack gen": {
+		usage:        locale.Message{En: "goairix stack gen [alias...]", Zh: "goairix stack gen [服务别名...]"},
+		trailingHelp: true,
 	},
 }
 

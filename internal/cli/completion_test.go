@@ -32,9 +32,9 @@ services:
 		t.Fatal(err)
 	}
 	for _, tc := range []struct{ line, want string }{
-		{"", "add completion dev help module new skill stack version"},
+		{"", "add completion dev gen help module new skill stack version"},
 		{"s", "skill stack"},
-		{"stack ", "down env help init logs restart service status sync up"},
+		{"stack ", "down env gen help init lint logs restart service status sync test up"},
 		{"--lang=zh stack service ", "add new remove"},
 		{"module ", "add"},
 		{"skill ", "install"},
@@ -44,6 +44,11 @@ services:
 		{"stack env ", "gateway order user"},
 		{"stack env order --format ", "env json shell"},
 		{"stack service remove ", "order user"},
+		{"stack test ", "order user"},
+		{"stack lint ", "order user"},
+		{"stack gen ", "order user"},
+		{"skill install --u", "--update"},
+		{"module add user --n", "--no-wire"},
 		{"stack up ", "gateway order user"},
 		{"stack up --exclude ", "gateway order user"},
 		{"stack up --exclude order,", "order,gateway order,user"},

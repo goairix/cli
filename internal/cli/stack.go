@@ -27,9 +27,12 @@ const stackHelpZH = `用法：goairix stack <命令>
   logs [目标]            查看服务、网关或本地 etcd 日志
   status [--json]        查看工作区各服务的运行、端口与 Git 状态
   env <别名|gateway>     输出本机独立运行或 IDE 断点调试所需的参数和环境变量
+  test [别名...]         对工作区全部或指定服务运行测试
+  lint [别名...]         对工作区全部或指定服务运行 Lint
+  gen [别名...]          对工作区全部或指定服务运行 Wire / Proto 代码生成
   down [--clean]         停止工作区进程与本地底座（--clean 同时清理本地数据）`
 
-const stackUsage = "goairix stack init <name> | service add|new|remove | sync | up [alias...] [--exclude <list>] [--watch] | restart <alias|gateway> | logs [target] | status [--json] | env <alias|gateway> | down [--clean]"
+const stackUsage = "goairix stack init <name> | service add|new|remove | sync | up [alias...] [--exclude <list>] [--watch] | restart <alias|gateway> | logs [target] | status [--json] | env <alias|gateway> | test|lint|gen [alias...] | down [--clean]"
 
 func stackCommand(ctx context.Context, lang locale.Language, root string, args []string, in io.Reader, out io.Writer, tty bool) error {
 	help := lang.Text(stackUsage, stackHelpZH)
@@ -268,6 +271,13 @@ func stackCommand(ctx context.Context, lang locale.Language, root string, args [
 			return err
 		}
 		return writeServiceEnv(info, *format, out)
+	case "test", "lint", "gen":
+		for _, a := range args[1:] {
+			if strings.HasPrefix(a, "-") {
+				return errors.New(commandUsage(lang, "stack "+args[0]))
+			}
+		}
+		return stack.WorkspaceRun(ctx, root, args[0], args[1:], lang, out)
 	default:
 		return fmt.Errorf(lang.Text("unknown stack command %q\n%s", "未知的 stack 命令 %q\n%s"), args[0], help)
 	}

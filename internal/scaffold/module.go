@@ -197,5 +197,24 @@ func PlanModule(ctx context.Context, root, name string) (ChangeSet, error) {
 		}
 		c.files[src.path] = replacement{Path: src.path, After: fileState{Present: true, Mode: 0644, Data: formatted}}
 	}
+	// Automatically wire the new module's provider set into internal/di/module.go when present.
+	const diModulePath = "internal/di/module.go"
+	if before, err := readState(dir, diModulePath); err == nil && before.Present {
+		pkgAlias := "modules"
+		if len(layout) > 0 && layout[0].path == flatModuleLayout[0].path {
+			pkgAlias = ""
+		}
+		updated, changed, err := injectModuleSet(before.Data, pkgAlias, data.Title+"ModuleSet")
+		if err != nil {
+			return c, fmt.Errorf("%s: %w", diModulePath, err)
+		}
+		if changed {
+			c.files[diModulePath] = replacement{
+				Path:   diModulePath,
+				Before: before,
+				After:  fileState{Present: true, Mode: before.Mode, Data: updated},
+			}
+		}
+	}
 	return c, nil
 }

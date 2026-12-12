@@ -24,18 +24,19 @@ import (
 const helpZH = `用法：goairix [--lang=zh] <命令>
   new <名称>         创建服务并选择组件
   add <组件...>      为已有服务追加组件
-  module add <名称>  添加 DDD 业务模块
+  module add <名称>  添加 DDD 业务模块（自动注册 DI）
   dev                本机热重载运行当前服务
+  gen                统一执行当前服务的 Wire 与 Proto 代码生成
   stack              管理本地多微服务开发工作区，运行 goairix --lang=zh stack help 查看子命令
-  skill install      在指定目录安装项目级 CLI 使用技能
+  skill install      在指定目录安装或升级（--update）项目级 CLI 使用技能
   completion <shell>  输出 zsh、Bash 或 PowerShell 补全脚本
   version            查看 CLI 和模板版本`
 
-const skillUsage = "goairix skill install [--dir <path>]"
+const skillUsage = "goairix skill install [--dir <path>] [--update]"
 
-const moduleUsage = "goairix module add <name> [--dry-run]"
+const moduleUsage = "goairix module add <name> [--dry-run] [--no-wire]"
 
-const usage = "goairix new <name> --go-module <path> [--components <list>] [--dry-run]\ngoairix add <component...> [--dry-run]\n" + moduleUsage + "\ngoairix dev [--config <path>] [--no-watch]\n" + stackUsage + "\n" + skillUsage + "\n" + completionUsage + "\ngoairix version"
+const usage = "goairix new <name> --go-module <path> [--components <list>] [--dry-run]\ngoairix add <component...> [--dry-run]\n" + moduleUsage + "\ngoairix dev [--config <path>] [--no-watch]\ngoairix gen\n" + stackUsage + "\n" + skillUsage + "\n" + completionUsage + "\ngoairix version"
 
 // Run executes one command in root. Interactive prompts share flag validation.
 func Run(ctx context.Context, root string, args []string, in io.Reader, out io.Writer, tty bool) (result error) {
@@ -105,6 +106,11 @@ func Run(ctx context.Context, root string, args []string, in io.Reader, out io.W
 		return addModule(ctx, lang, root, args[1:], out)
 	case "dev":
 		return runDev(ctx, lang, root, args[1:], out)
+	case "gen":
+		if len(args) != 1 {
+			return errors.New(commandUsage(lang, "gen"))
+		}
+		return stack.RunServiceGen(ctx, root, lang, out)
 	case "add":
 		return add(ctx, lang, root, args[1:], out)
 	default:
@@ -301,9 +307,19 @@ func runDev(ctx context.Context, lang locale.Language, root string, args []strin
 }
 
 func addModule(ctx context.Context, lang locale.Language, root string, args []string, out io.Writer) error {
-	dry := len(args) == 3 && args[2] == "--dry-run"
-	if (len(args) != 2 && !dry) || args[0] != "add" {
+	if len(args) < 2 || args[0] != "add" {
 		return errors.New(commandUsage(lang, "module add"))
+	}
+	var dry, noWire bool
+	for _, flagArg := range args[2:] {
+		switch flagArg {
+		case "--dry-run":
+			dry = true
+		case "--no-wire":
+			noWire = true
+		default:
+			return errors.New(commandUsage(lang, "module add"))
+		}
 	}
 	if !dry {
 		if err := scaffold.RecoverAdd(ctx, root); err != nil {
@@ -322,7 +338,15 @@ func addModule(ctx context.Context, lang locale.Language, root string, args []st
 	if dry {
 		return nil
 	}
-	return scaffold.ApplyAdd(ctx, root, changes)
+	if err := scaffold.ApplyAdd(ctx, root, changes); err != nil {
+		return err
+	}
+	if !noWire {
+		if _, err := stack.TryRunWire(ctx, root, out); err != nil {
+			return fmt.Errorf("wire: %w", err)
+		}
+	}
+	return nil
 }
 
 func installSkill(lang locale.Language, root string, args []string, out io.Writer) error {
@@ -331,6 +355,7 @@ func installSkill(lang locale.Language, root string, args []string, out io.Write
 	}
 	flags := flag.NewFlagSet("skill install", flag.ContinueOnError)
 	dir := flags.String("dir", ".", lang.Text("existing project directory", "已存在的项目目录"))
+	update := flags.Bool("update", false, lang.Text("overwrite existing skill with the bundled version", "用内置最新版本覆盖更新已有技能"))
 	if err := parseFlags(flags, args[1:], lang, out); err != nil {
 		return err
 	}
@@ -349,7 +374,7 @@ func installSkill(lang locale.Language, root string, args []string, out io.Write
 		return err
 	}
 	defer func() { _ = project.Close() }()
-	if err := scaffold.InstallSkill(project); err != nil {
+	if err := scaffold.InstallSkillWithOptions(project, *update); err != nil {
 		return err
 	}
 	_, err = fmt.Fprintln(out, filepath.Join(target, scaffold.SkillPath))

@@ -194,6 +194,8 @@ func writeCompletions(root string, words []string, out io.Writer) error {
 			}
 		case "stack up":
 			candidates = slices.DeleteFunc(serviceChoices(root, c.path), func(s string) bool { return slices.Contains(c.positional, s) })
+		case "stack test", "stack lint", "stack gen":
+			candidates = slices.DeleteFunc(serviceChoices(root, c.path), func(s string) bool { return slices.Contains(c.positional, s) })
 		case "stack restart", "stack logs", "stack env":
 			if len(c.positional) == 0 {
 				candidates = serviceChoices(root, c.path)
@@ -244,7 +246,7 @@ func serviceChoices(root, path string) []string {
 	for name := range m.Services {
 		names = append(names, name)
 	}
-	if path != "stack service remove" && m.GatewayEnabled() {
+	if path != "stack service remove" && path != "stack test" && path != "stack lint" && path != "stack gen" && m.GatewayEnabled() {
 		names = append(names, "gateway")
 	}
 	if path == "stack logs" && m.EtcdEnabled() {
