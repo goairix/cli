@@ -478,3 +478,48 @@ func TestAskProxy(t *testing.T) {
 		}
 	})
 }
+
+func TestInteractivePromptsRetryInvalidInputs(t *testing.T) {
+	t.Run("service-new-invalid-route-prefix-recovers", func(t *testing.T) {
+		base := t.TempDir()
+		root := filepath.Join(base, "shop")
+		if err := os.Mkdir(root, 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, stack.ManifestFile), []byte(bindingStackManifest), 0600); err != nil {
+			t.Fatal(err)
+		}
+		var out bytes.Buffer
+		// customize: yes -> sync etcd: yes -> expose route: yes -> route prefix: "yes" (invalid!) -> "" (accept default /api/passport) -> strip: yes -> envFile: "../bad" (invalid!) -> "" (empty)
+		answers := "yes\nyes\nyes\nyes\n\nyes\n../bad\n\n"
+		args := []string{"stack", "service", "new", "passport", "--lang=zh", "--go-module", "example.org/passport", "--components", "gateway,config-center", "--dry-run"}
+		if err := Run(t.Context(), root, args, strings.NewReader(answers), &out, true); err != nil {
+			t.Fatalf("expected recovery on invalid route/envFile, got err=%v\nout=%s", err, out.String())
+		}
+		for _, want := range []string{"必须以 / 开头", "相对路径", "/api/passport -> passport"} {
+			if !strings.Contains(out.String(), want) {
+				t.Errorf("missing %q in output:\n%s", want, out.String())
+			}
+		}
+	})
+
+	t.Run("stack-init-invalid-fields-recover", func(t *testing.T) {
+		parent := t.TempDir()
+		var out bytes.Buffer
+		// gateway: maybe (invalid) -> yes -> path: default -> listen: bad (invalid) -> 127.0.0.1:8080
+		// etcd: yes -> ui: no
+		// discovery: nope (invalid) -> registry -> configMode: nope (invalid) -> etcd
+		// prefix: "" -> goproxy: ftp://bad (invalid) -> https://goproxy.cn,direct
+		answers := "maybe\nyes\n\nbad\n127.0.0.1:8080\nyes\nno\nnope\nregistry\nnope\netcd\n\nftp://bad\nhttps://goproxy.cn,direct\n"
+		if err := Run(t.Context(), parent, []string{"stack", "init", "shop", "--lang=zh"}, strings.NewReader(answers), &out, true); err != nil {
+			t.Fatalf("expected recovery in stack init, got err=%v\nout=%s", err, out.String())
+		}
+		m, err := stack.Load(filepath.Join(parent, "shop"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if m.Gateway == nil || m.Gateway.Listen != "127.0.0.1:8080" || m.Gateway.Discovery != "registry" || m.Gateway.ConfigMode != "etcd" || m.GoProxy != "https://goproxy.cn,direct" {
+			t.Fatalf("unexpected manifest: %+v", m)
+		}
+	})
+}

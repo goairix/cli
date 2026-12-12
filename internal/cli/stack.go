@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net"
 	"net/url"
 	"path/filepath"
 	"slices"
@@ -379,12 +380,42 @@ func (p *stackPrompts) ask(label, fallback string) string {
 	return fallback
 }
 
+func (p *stackPrompts) askValidated(label, fallback string, validate func(string) (string, error)) string {
+	for {
+		if p.err != nil {
+			return ""
+		}
+		v := p.ask(label, fallback)
+		if p.err != nil {
+			return ""
+		}
+		out, err := validate(v)
+		if err == nil {
+			return out
+		}
+		if _, werr := fmt.Fprintln(p.output, p.lang.Localize(err).Error()); werr != nil {
+			p.err = werr
+			return ""
+		}
+	}
+}
+
 func (p *stackPrompts) initStack(m *stack.Manifest) error {
 	if p.yes(p.lang.Text("Enable local HTTP gateway?", "启用本地托管 HTTP 网关？"), true) {
 		g := &stack.Gateway{
-			Enabled:   true,
-			Path:      p.ask(p.lang.Text("Gateway source directory", "网关源码目录"), "./gateway"),
-			Listen:    p.ask(p.lang.Text("Gateway listen address", "网关监听地址"), stack.DefaultGatewayListen),
+			Enabled: true,
+			Path:    p.ask(p.lang.Text("Gateway source directory", "网关源码目录"), "./gateway"),
+			Listen: p.askValidated(p.lang.Text("Gateway listen address", "网关监听地址"), stack.DefaultGatewayListen, func(v string) (string, error) {
+				host, portStr, err := net.SplitHostPort(v)
+				if err != nil || host == "" {
+					return "", locale.Errorf("invalid listen address %q (expected host:port, e.g. 127.0.0.1:8080)", "监听地址 %q 无效（需要 主机:端口 格式，例如 127.0.0.1:8080）", v)
+				}
+				port, err := strconv.Atoi(portStr)
+				if err != nil || port < 1 || port > 65535 {
+					return "", locale.Errorf("invalid listen port in %q (must be 1-65535)", "监听地址 %q 中的端口无效（范围 1-65535）", v)
+				}
+				return v, nil
+			}),
 			Discovery: "static",
 		}
 		m.Gateway = g
@@ -395,8 +426,14 @@ func (p *stackPrompts) initStack(m *stack.Manifest) error {
 			UI:      p.yes(p.lang.Text("Enable optional etcd-manager web UI?", "启用可选的 etcd-manager 管理页面？"), false),
 		}
 		if etcd.UI {
-			backendImg := p.ask(p.lang.Text("etcd-manager backend image (empty = build from official repo)", "etcd-manager 后端镜像（留空则从官方仓库拉取源码构建）"), "")
-			frontendImg := p.ask(p.lang.Text("etcd-manager frontend image (empty = build from official repo)", "etcd-manager 前端镜像（留空则从官方仓库拉取源码构建）"), "")
+			noSpaces := func(v string) (string, error) {
+				if v != "" && strings.ContainsAny(v, " \t\r\n") {
+					return "", locale.Errorf("image %q must not contain whitespace", "镜像名称 %q 不能包含空白字符", v)
+				}
+				return v, nil
+			}
+			backendImg := p.askValidated(p.lang.Text("etcd-manager backend image (empty = build from official repo)", "etcd-manager 后端镜像（留空则从官方仓库拉取源码构建）"), "", noSpaces)
+			frontendImg := p.askValidated(p.lang.Text("etcd-manager frontend image (empty = build from official repo)", "etcd-manager 前端镜像（留空则从官方仓库拉取源码构建）"), "", noSpaces)
 			if backendImg != "" || frontendImg != "" {
 				etcd.UIImages = &stack.EtcdUIImages{
 					Backend:  backendImg,
@@ -406,15 +443,25 @@ func (p *stackPrompts) initStack(m *stack.Manifest) error {
 		}
 		m.Infra = &stack.Infra{Etcd: etcd}
 		if m.Gateway != nil {
-			m.Gateway.Discovery = p.ask(p.lang.Text("Gateway upstream discovery (static/registry)", "网关上游发现模式（static 静态 / registry 注册发现）"), "static")
-			m.Gateway.ConfigMode = p.ask(p.lang.Text("Gateway config mode (etcd/local)", "网关配置模式（etcd 同步到本地 etcd / local 本地文件）"), "etcd")
+			m.Gateway.Discovery = p.askValidated(p.lang.Text("Gateway upstream discovery (static/registry)", "网关上游发现模式（static 静态 / registry 注册发现）"), "static", func(v string) (string, error) {
+				if v != "static" && v != "registry" {
+					return "", locale.Errorf("invalid discovery mode %q (enter static or registry)", "发现模式 %q 无效（请输入 static 或 registry）", v)
+				}
+				return v, nil
+			})
+			m.Gateway.ConfigMode = p.askValidated(p.lang.Text("Gateway config mode (etcd/local)", "网关配置模式（etcd 同步到本地 etcd / local 本地文件）"), "etcd", func(v string) (string, error) {
+				if v != "etcd" && v != "local" {
+					return "", locale.Errorf("invalid config mode %q (enter etcd or local)", "配置模式 %q 无效（请输入 etcd 或 local）", v)
+				}
+				return v, nil
+			})
 		}
 	}
 	if m.GoModulePrefix == "" {
-		m.GoModulePrefix = p.ask(p.lang.Text("Go module prefix for new services (optional)", "新服务的 Go 模块前缀（可选）"), "")
+		m.GoModulePrefix = p.askValidated(p.lang.Text("Go module prefix for new services (optional)", "新服务的 Go 模块前缀（可选）"), "", stack.NormalizeGoModulePrefix)
 	}
 	if m.GoProxy == "" {
-		m.GoProxy = p.ask(p.lang.Text("GOPROXY for this workspace (optional, e.g. https://goproxy.cn,direct)", "工作区 GOPROXY（可选，如 https://goproxy.cn,direct）"), "")
+		m.GoProxy = p.askValidated(p.lang.Text("GOPROXY for this workspace (optional, e.g. https://goproxy.cn,direct)", "工作区 GOPROXY（可选，如 https://goproxy.cn,direct）"), "", stack.NormalizeGoProxy)
 	}
 	if p.err != nil {
 		return p.err
@@ -422,13 +469,27 @@ func (p *stackPrompts) initStack(m *stack.Manifest) error {
 	return m.Validate()
 }
 
-func (p *stackPrompts) grpcTargets(s *stack.Service) {
+func (p *stackPrompts) grpcTargets(m stack.Manifest, s *stack.Service) {
 	for {
 		key := p.ask(p.lang.Text("gRPC client target key to bind (empty to finish)", "要绑定的 gRPC 客户端目标键（留空结束）"), "")
 		if key == "" {
 			break
 		}
-		val := p.ask(p.lang.Text("Target service alias or host:port", "目标服务别名或 主机:端口"), "")
+		val := p.askValidated(p.lang.Text("Target service alias or host:port", "目标服务别名或 主机:端口"), "", func(v string) (string, error) {
+			if v == "" {
+				return "", nil
+			}
+			if strings.Contains(v, ":") {
+				if _, _, err := net.SplitHostPort(v); err != nil {
+					return "", locale.Errorf("invalid gRPC address %q (expected host:port)", "gRPC 地址 %q 无效（需要 主机:端口 格式）", v)
+				}
+				return v, nil
+			}
+			if _, ok := m.Services[v]; !ok {
+				return "", locale.Errorf("unknown service alias %q in workspace (enter an existing service alias or host:port)", "工作区中不存在服务别名 %q（请输入已登记的服务别名或 主机:端口）", v)
+			}
+			return v, nil
+		})
 		if val == "" {
 			continue
 		}

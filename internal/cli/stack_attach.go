@@ -2,8 +2,10 @@ package cli
 
 import (
 	"fmt"
+	"path/filepath"
 	"strings"
 
+	"github.com/goairix/cli/internal/locale"
 	"github.com/goairix/cli/internal/stack"
 )
 
@@ -12,16 +14,24 @@ func (p *stackPrompts) yes(label string, defaultYes bool) bool {
 	if defaultYes {
 		fallback = p.lang.Text("yes", "是")
 	}
-	switch strings.ToLower(p.ask(label+p.lang.Text(" (yes/no)", "（是/否）"), fallback)) {
-	case "yes", "y", "是":
-		return true
-	case "no", "n", "否":
-		return false
-	default:
-		if p.err == nil {
-			p.err = fmt.Errorf(p.lang.Text("%s: expected yes or no", "%s 请输入“是”或“否”"), label)
+	for {
+		if p.err != nil {
+			return false
 		}
-		return false
+		switch strings.ToLower(p.ask(label+p.lang.Text(" (yes/no)", "（是/否）"), fallback)) {
+		case "yes", "y", "是":
+			return true
+		case "no", "n", "否":
+			return false
+		default:
+			if p.err != nil {
+				return false
+			}
+			if _, werr := fmt.Fprintln(p.output, p.lang.Text("Please enter yes or no.", "请输入“是”或“否”。")); werr != nil {
+				p.err = werr
+				return false
+			}
+		}
 	}
 }
 
@@ -50,8 +60,14 @@ func (p *stackPrompts) attachBindings(a stack.ServiceAttachment, tty bool) (stac
 			if s.Route != nil && s.Route.Prefix != "" {
 				defPrefix = s.Route.Prefix
 			}
+			prefix := p.askValidated(p.lang.Text("Gateway HTTP route prefix", "网关 HTTP 路由前缀"), defPrefix, func(v string) (string, error) {
+				if !strings.HasPrefix(v, "/") || strings.ContainsAny(v, " \t\r\n") {
+					return "", locale.Errorf("route prefix %q must start with / and contain no whitespace (e.g. %s)", "网关路由前缀 %q 无效，必须以 / 开头且不能包含空白字符（例如 %s）", v, defPrefix)
+				}
+				return v, nil
+			})
 			s.Route = &stack.Route{
-				Prefix:      p.ask(p.lang.Text("Gateway HTTP route prefix", "网关 HTTP 路由前缀"), defPrefix),
+				Prefix:      prefix,
 				StripPrefix: p.yes(p.lang.Text("Strip route prefix?", "转发时移除路由前缀？"), true),
 			}
 		} else {
@@ -59,9 +75,14 @@ func (p *stackPrompts) attachBindings(a stack.ServiceAttachment, tty bool) (stac
 		}
 	}
 	if a.HasGRPCClient {
-		p.grpcTargets(&s)
+		p.grpcTargets(a.Manifest, &s)
 	}
-	s.EnvFile = p.ask(p.lang.Text("Environment file relative to workspace (optional)", "环境变量文件（相对于工作区目录，可选）"), s.EnvFile)
+	s.EnvFile = p.askValidated(p.lang.Text("Environment file relative to workspace (optional)", "环境变量文件（相对于工作区目录，可选）"), s.EnvFile, func(v string) (string, error) {
+		if v != "" && !filepath.IsLocal(v) {
+			return "", locale.Errorf("envFile %q must be a relative path inside the workspace", "环境变量文件 %q 必须是工作区内的相对路径", v)
+		}
+		return v, nil
+	})
 	if p.err != nil {
 		return s, p.err
 	}
