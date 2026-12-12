@@ -126,7 +126,49 @@ assert_eq "$(get_kv "$old_out" latest)" "false" "older tag latest=false"
 old_notes="$(cat "$(get_kv "$old_out" notes_file)")"
 assert_contains "$old_notes" '内置模板版本：`v0.10.0`' "older tag reads manifest from tag"
 
-# 5. Invalid tag rejected
+# 5. Large manifest (>100KB) does not trigger SIGPIPE under pipefail, and mock gh publish succeeds
+python3 - "${REPO}/internal/scaffold/templates/manifest.json" <<'PY'
+import json, sys
+p = sys.argv[1]
+data = {
+    "format": 3,
+    "version": "v0.11.1",
+    "app_commit": "e722f190affc12083804279be51495ef882a0108",
+    "files": [{"source": f"f{i}.tmpl", "target": f"internal/pkg/file_{i:04d}.go", "component": "base", "mode": 420} for i in range(1500)],
+}
+with open(p, "w") as f:
+    json.dump(data, f, indent=2)
+PY
+git -C "$REPO" add internal/scaffold/templates/manifest.json
+git -C "$REPO" commit -q -m "chore(release): 发布 CLI 和模板包 v0.11.1"
+git -C "$REPO" tag v0.11.1
+
+MOCK_BIN="${TMP_ROOT}/bin"
+MOCK_DIST="${TMP_ROOT}/dist"
+MOCK_LOG="${TMP_ROOT}/gh.log"
+mkdir -p "$MOCK_BIN" "$MOCK_DIST"
+echo "bin-data" > "${MOCK_DIST}/goairix-linux-amd64"
+echo "sha-data" > "${MOCK_DIST}/SHA256SUMS"
+cat > "${MOCK_BIN}/gh" <<EOF
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >> "${MOCK_LOG}"
+if [[ "\$1" == "release" && "\$2" == "view" ]]; then
+    exit 1
+fi
+exit 0
+EOF
+chmod +x "${MOCK_BIN}/gh"
+
+for _ in 1 2 3 4 5; do
+    out="$(cd "$REPO" && TAG=v0.11.1 DRY_RUN=1 bash "$RELEASE_SH" resolve)"
+    assert_eq "$(get_kv "$out" version)" "v0.11.1" "large manifest resolve"
+done
+(cd "$REPO" && PATH="${MOCK_BIN}:${PATH}" DIST_DIR="$MOCK_DIST" TAG=v0.11.1 bash "$RELEASE_SH" publish)
+gh_log="$(cat "$MOCK_LOG")"
+assert_contains "$gh_log" "release create v0.11.1 --verify-tag --title goairix v0.11.1" "mock gh release create invoked"
+assert_contains "$gh_log" "${MOCK_DIST}/goairix-linux-amd64" "mock gh uploads assets"
+
+# 6. Invalid tag rejected
 if (cd "$REPO" && TAG=invalid DRY_RUN=1 bash "$RELEASE_SH" resolve >/dev/null 2>&1); then
     fail "invalid tag should fail"
 else

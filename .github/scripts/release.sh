@@ -42,7 +42,7 @@ parse_and_validate_tag() {
     local gomod
     gomod="$(git show "${TAG}:go.mod" 2>/dev/null || true)"
     [[ -n "$gomod" ]] || die "go.mod not found at tag '${TAG}'"
-    MODULE_PATH="$(printf '%s\n' "$gomod" | awk '$1 == "module" { print $2; exit }')"
+    MODULE_PATH="$(awk '$1 == "module" && !found { print $2; found=1 }' <<< "$gomod")"
     [[ -n "$MODULE_PATH" ]] || die "failed to parse module path from ${TAG}:go.mod"
 
     if [[ "$VERSION" == *-* ]]; then
@@ -56,8 +56,8 @@ parse_and_validate_tag() {
     local manifest
     manifest="$(git show "${TAG}:internal/scaffold/templates/manifest.json" 2>/dev/null || true)"
     if [[ -n "$manifest" ]]; then
-        TEMPLATE_VERSION="$(printf '%s\n' "$manifest" | awk -F'"' '/"version"[[:space:]]*:/ { print $4; exit }')"
-        APP_COMMIT="$(printf '%s\n' "$manifest" | awk -F'"' '/"app_commit"[[:space:]]*:/ { print $4; exit }')"
+        TEMPLATE_VERSION="$(awk -F'"' '/"version"[[:space:]]*:/ && !found { print $4; found=1 }' <<< "$manifest")"
+        APP_COMMIT="$(awk -F'"' '/"app_commit"[[:space:]]*:/ && !found { print $4; found=1 }' <<< "$manifest")"
     fi
 
     # 计算 Latest：仅正式版且是全部 v* 正式版中的最高版本
@@ -272,7 +272,9 @@ cmd_publish() {
     if [[ -d "$DIST_DIR" ]]; then
         local f
         for f in "$DIST_DIR"/*; do
-            [[ -f "$f" ]] && assets+=("$f")
+            if [[ -f "$f" ]]; then
+                assets+=("$f")
+            fi
         done
     fi
 
