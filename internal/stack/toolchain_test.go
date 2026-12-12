@@ -256,25 +256,26 @@ func TestResolveProxyContextPromptsOnce(t *testing.T) {
 		t.Fatalf("calls=%d probe=%q proxy=%q", calls, gotProbe, scaffold.ProxyFromContext(ctx))
 	}
 
-	// Explicit direct ("") is also cached so subsequent steps do not re-prompt.
-	directCalls := 0
-	askDirect := func(string) (string, error) {
-		directCalls++
+	// When direct ("") was chosen for one host, a different host can still resolve a proxy if needed.
+	var probes []string
+	askMixed := func(probeURL string) (string, error) {
+		probes = append(probes, probeURL)
+		if strings.Contains(probeURL, "github.com") {
+			return "http://127.0.0.1:7897", nil
+		}
 		return "", nil
 	}
-	dctx, err := resolveProxyContext(t.Context(), askDirect, "https://github.com")
-	if err != nil {
-		t.Fatal(err)
+	mctx, err := resolveProxyContext(t.Context(), askMixed, "http://git.internal")
+	if err != nil || scaffold.ProxyFromContext(mctx) != "" {
+		t.Fatalf("internal host: proxy=%q err=%v", scaffold.ProxyFromContext(mctx), err)
 	}
-	dctx, err = resolveProxyContext(dctx, askDirect, "https://github.com")
-	if err != nil {
-		t.Fatal(err)
+	mctx, err = resolveProxyContext(mctx, askMixed, "https://github.com")
+	if err != nil || scaffold.ProxyFromContext(mctx) != "http://127.0.0.1:7897" {
+		t.Fatalf("github host: proxy=%q err=%v", scaffold.ProxyFromContext(mctx), err)
 	}
-	if directCalls != 1 {
-		t.Fatalf("directCalls=%d, want 1", directCalls)
-	}
-	if url, ok := scaffold.ProxySettingFromContext(dctx); !ok || url != "" {
-		t.Fatalf("direct setting = (%q, %v)", url, ok)
+	mctx, err = resolveProxyContext(mctx, askMixed, "https://dl.google.com/go/")
+	if err != nil || len(probes) != 2 || scaffold.ProxyFromContext(mctx) != "http://127.0.0.1:7897" {
+		t.Fatalf("cached proxy re-probed: probes=%v proxy=%q err=%v", probes, scaffold.ProxyFromContext(mctx), err)
 	}
 }
 

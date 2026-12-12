@@ -147,14 +147,28 @@ func detectProxyFromCandidates(ctx context.Context, probeURL string, candidates 
 	return ""
 }
 
+// GoModuleProbeURL returns the primary HTTP(S) Go module proxy URL to probe for Go module downloads.
+func GoModuleProbeURL() string {
+	for raw := range strings.SplitSeq(os.Getenv("GOPROXY"), ",") {
+		raw = strings.TrimSpace(raw)
+		if u, err := url.Parse(raw); err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != "" {
+			return u.Scheme + "://" + u.Host
+		}
+	}
+	return "https://proxy.golang.org"
+}
+
+// ProbeDirect checks whether probeURL is reachable directly (without any proxy)
+// within a short timeout. Any network error or HTTP 5xx response returns false.
+func ProbeDirect(ctx context.Context, probeURL string) bool {
+	return probeEndpoint(ctx, nil, probeURL)
+}
+
 // ProbeProxy checks whether proxyURL is reachable and successfully proxies a lightweight
 // HTTP HEAD request to probeURL within a short timeout.
 func ProbeProxy(ctx context.Context, proxyURL, probeURL string) bool {
 	if ctx == nil {
 		ctx = context.Background()
-	}
-	if probeURL == "" {
-		probeURL = "https://dl.google.com/go/"
 	}
 	u, err := url.Parse(strings.TrimSpace(proxyURL))
 	if err != nil || u.Host == "" {
@@ -166,11 +180,24 @@ func ProbeProxy(ctx context.Context, proxyURL, probeURL string) bool {
 		return false
 	}
 	_ = conn.Close()
+	return probeEndpoint(ctx, u, probeURL)
+}
 
+func probeEndpoint(ctx context.Context, proxyURL *url.URL, probeURL string) bool {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if probeURL == "" {
+		probeURL = "https://dl.google.com/go/"
+	}
 	probeCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	tr := http.DefaultTransport.(*http.Transport).Clone()
-	tr.Proxy = http.ProxyURL(u)
+	if proxyURL != nil {
+		tr.Proxy = http.ProxyURL(proxyURL)
+	} else {
+		tr.Proxy = nil
+	}
 	defer tr.CloseIdleConnections()
 	client := &http.Client{
 		Transport: tr,

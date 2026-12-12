@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net/url"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -351,12 +352,15 @@ func writeServiceEnv(info stack.ServiceEnv, format string, out io.Writer) error 
 }
 
 type stackPrompts struct {
-	ctx         context.Context
-	lang        locale.Language
-	read        func(string) (string, error)
-	output      io.Writer
-	detectProxy func(context.Context, string) string
-	err         error
+	ctx           context.Context
+	lang          locale.Language
+	read          func(string) (string, error)
+	output        io.Writer
+	probeDirect   func(context.Context, string) bool
+	detectProxy   func(context.Context, string) string
+	directHosts   map[string]bool
+	declinedProxy bool
+	err           error
 }
 
 func (p *stackPrompts) ask(label, fallback string) string {
@@ -465,71 +469,73 @@ func (p *stackPrompts) selectGo(installed []stack.LocalSDK) (string, error) {
 	return "", err
 }
 
+func probeHostKey(probeURL string) string {
+	if u, err := url.Parse(probeURL); err == nil && u.Host != "" {
+		return strings.ToLower(u.Host)
+	}
+	return strings.ToLower(strings.TrimSpace(probeURL))
+}
+
+// askProxy resolves network access in three silent-fallback stages:
+// 1) try direct connection first;
+// 2) if direct fails, silently probe env proxy and local 7890/7897 ports;
+// 3) only if both fail, ask the user for a proxy URL.
 func (p *stackPrompts) askProxy(probeURL string) (string, error) {
 	if p.err != nil {
 		return "", p.err
 	}
+	if p.declinedProxy {
+		return "", nil
+	}
+	hostKey := probeHostKey(probeURL)
+	if hostKey != "" && p.directHosts[hostKey] {
+		return "", nil
+	}
+
+	direct := p.probeDirect
+	if direct == nil {
+		direct = scaffold.ProbeDirect
+	}
+	if direct(p.ctx, probeURL) {
+		if hostKey != "" {
+			if p.directHosts == nil {
+				p.directHosts = map[string]bool{}
+			}
+			p.directHosts[hostKey] = true
+		}
+		return "", nil
+	}
+
 	detect := p.detectProxy
 	if detect == nil {
 		detect = scaffold.DetectLocalProxy
 	}
-	detected := detect(p.ctx, probeURL)
-	if detected != "" {
-		label := fmt.Sprintf(p.lang.Text(
-			"This step requires network access. Use detected proxy %s? (yes/no, or enter another proxy URL)",
-			"此步骤需要访问网络，是否使用自动检测到的本地代理 %s？（是/否，或直接输入其他代理地址）",
+	if detected := detect(p.ctx, probeURL); detected != "" {
+		_, err := fmt.Fprintf(p.output, p.lang.Text(
+			"Direct connection failed; automatically using local proxy %s.\n",
+			"直连不可达，已自动使用本地代理：%s\n",
 		), detected)
-		for {
-			answer := p.ask(label, p.lang.Text("yes", "是"))
-			if p.err != nil {
-				return "", p.err
-			}
-			switch strings.ToLower(answer) {
-			case "yes", "y", "是":
-				return detected, nil
-			case "no", "n", "否":
-				return "", nil
-			default:
-				validated, err := scaffold.ValidateProxyURL(answer)
-				if err != nil {
-					if _, werr := fmt.Fprintln(p.output, p.lang.Localize(err).Error()); werr != nil {
-						return "", werr
-					}
-					continue
-				}
-				return validated, nil
-			}
-		}
+		return detected, err
 	}
 
-	def := scaffold.DefaultEnvProxy()
-	useProxy := p.yes(p.lang.Text(
-		"This step requires network access. Use a network proxy?",
-		"此步骤需要访问网络，是否使用网络代理？",
-	), def != "")
-	if p.err != nil {
-		return "", p.err
-	}
-	if !useProxy {
-		return "", nil
+	if _, err := fmt.Fprintln(p.output, p.lang.Text(
+		"Direct connection failed and no working local proxy (7890/7897) was found.",
+		"直连不可达，且未检测到可用的本地代理（7890/7897）。",
+	)); err != nil {
+		return "", err
 	}
 	label := p.lang.Text(
-		"Network proxy URL (e.g. http://127.0.0.1:7890)",
-		"网络代理地址（如 http://127.0.0.1:7890）",
+		"Network proxy URL (e.g. http://127.0.0.1:7890, leave empty to try direct)",
+		"请输入网络代理地址（如 http://127.0.0.1:7890，留空则继续尝试直连）",
 	)
 	for {
-		raw := p.ask(label, def)
+		raw := p.ask(label, "")
 		if p.err != nil {
 			return "", p.err
 		}
 		if raw == "" {
-			if _, err := fmt.Fprintln(p.output, p.lang.Text(
-				"Please enter a proxy URL (e.g. http://127.0.0.1:7890).",
-				"请输入有效的代理地址（例如 http://127.0.0.1:7890）。",
-			)); err != nil {
-				return "", err
-			}
-			continue
+			p.declinedProxy = true
+			return "", nil
 		}
 		validated, err := scaffold.ValidateProxyURL(raw)
 		if err != nil {

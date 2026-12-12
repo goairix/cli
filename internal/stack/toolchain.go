@@ -43,7 +43,7 @@ func resolveProxyContext(ctx context.Context, askProxy ProxyPrompt, probeURL str
 	if askProxy == nil {
 		return ctx, nil
 	}
-	if _, configured := scaffold.ProxySettingFromContext(ctx); configured {
+	if scaffold.ProxyFromContext(ctx) != "" {
 		return ctx, nil
 	}
 	raw, err := askProxy(probeURL)

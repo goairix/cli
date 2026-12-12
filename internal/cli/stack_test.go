@@ -342,79 +342,102 @@ func TestAskProxy(t *testing.T) {
 	for _, key := range []string{"HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"} {
 		t.Setenv(key, "")
 	}
+	directOK := func(context.Context, string) bool { return true }
+	directFail := func(context.Context, string) bool { return false }
 	noDetect := func(context.Context, string) string { return "" }
 	found7897 := func(context.Context, string) string { return "http://127.0.0.1:7897" }
 
-	t.Run("detected-accept-default", func(t *testing.T) {
+	t.Run("direct-succeeds-silently", func(t *testing.T) {
+		detectCalled := false
 		var out bytes.Buffer
-		p := &stackPrompts{ctx: t.Context(), lang: "zh", read: newPromptReader(t.Context(), "zh", strings.NewReader("\n"), &out), output: &out, detectProxy: found7897}
+		p := &stackPrompts{
+			ctx:         t.Context(),
+			lang:        "zh",
+			read:        newPromptReader(t.Context(), "zh", strings.NewReader(""), &out),
+			output:      &out,
+			probeDirect: directOK,
+			detectProxy: func(context.Context, string) string { detectCalled = true; return "http://127.0.0.1:7890" },
+		}
+		got, err := p.askProxy("https://dl.google.com/go/")
+		if err != nil || got != "" || detectCalled || out.Len() != 0 {
+			t.Fatalf("got (%q, %v) detectCalled=%v out=%q", got, err, detectCalled, out.String())
+		}
+	})
+	t.Run("direct-fails-auto-uses-7897", func(t *testing.T) {
+		var out bytes.Buffer
+		p := &stackPrompts{
+			ctx:         t.Context(),
+			lang:        "zh",
+			read:        newPromptReader(t.Context(), "zh", strings.NewReader(""), &out),
+			output:      &out,
+			probeDirect: directFail,
+			detectProxy: found7897,
+		}
 		got, err := p.askProxy("https://dl.google.com/go/")
 		if err != nil || got != "http://127.0.0.1:7897" {
 			t.Fatalf("got (%q, %v), out=%s", got, err, out.String())
 		}
-		if !strings.Contains(out.String(), "自动检测到的本地代理 http://127.0.0.1:7897") {
-			t.Fatalf("missing detected proxy hint: %s", out.String())
+		if !strings.Contains(out.String(), "自动使用本地代理：http://127.0.0.1:7897") {
+			t.Fatalf("missing auto-proxy message: %s", out.String())
 		}
 	})
-	t.Run("detected-decline-and-override", func(t *testing.T) {
+	t.Run("fallback-manual-prompt-and-retry", func(t *testing.T) {
 		var out bytes.Buffer
-		p := &stackPrompts{ctx: t.Context(), lang: "zh", read: newPromptReader(t.Context(), "zh", strings.NewReader("否\n"), &out), output: &out, detectProxy: found7897}
-		got, err := p.askProxy("https://dl.google.com/go/")
-		if err != nil || got != "" {
-			t.Fatalf("decline detected: got (%q, %v)", got, err)
+		p := &stackPrompts{
+			ctx:         t.Context(),
+			lang:        "zh",
+			read:        newPromptReader(t.Context(), "zh", strings.NewReader("ftp://bad\nsocks5://127.0.0.1:1080\n"), &out),
+			output:      &out,
+			probeDirect: directFail,
+			detectProxy: noDetect,
 		}
-
-		out.Reset()
-		p2 := &stackPrompts{ctx: t.Context(), lang: "en", read: newPromptReader(t.Context(), "en", strings.NewReader("http://127.0.0.1:10809\n"), &out), output: &out, detectProxy: found7897}
-		got, err = p2.askProxy("https://dl.google.com/go/")
-		if err != nil || got != "http://127.0.0.1:10809" {
-			t.Fatalf("override detected: got (%q, %v)", got, err)
-		}
-	})
-	t.Run("default-no", func(t *testing.T) {
-		var out bytes.Buffer
-		p := &stackPrompts{ctx: t.Context(), lang: "en", read: newPromptReader(t.Context(), "en", strings.NewReader("\n"), &out), output: &out, detectProxy: noDetect}
-		got, err := p.askProxy("https://dl.google.com/go/")
-		if err != nil || got != "" {
-			t.Fatalf("got (%q, %v), out=%s", got, err, out.String())
-		}
-	})
-	t.Run("zh-yes-http", func(t *testing.T) {
-		var out bytes.Buffer
-		p := &stackPrompts{ctx: t.Context(), lang: "zh", read: newPromptReader(t.Context(), "zh", strings.NewReader("是\nhttp://127.0.0.1:7890\n"), &out), output: &out, detectProxy: noDetect}
-		got, err := p.askProxy("https://dl.google.com/go/")
-		if err != nil || got != "http://127.0.0.1:7890" {
-			t.Fatalf("got (%q, %v), out=%s", got, err, out.String())
-		}
-		if !strings.Contains(out.String(), "是否使用网络代理") {
-			t.Fatalf("missing zh prompt: %s", out.String())
-		}
-	})
-	t.Run("retry-invalid-url", func(t *testing.T) {
-		var out bytes.Buffer
-		p := &stackPrompts{ctx: t.Context(), lang: "en", read: newPromptReader(t.Context(), "en", strings.NewReader("yes\nftp://bad\nsocks5://127.0.0.1:1080\n"), &out), output: &out, detectProxy: noDetect}
 		got, err := p.askProxy("https://dl.google.com/go/")
 		if err != nil || got != "socks5://127.0.0.1:1080" {
 			t.Fatalf("got (%q, %v), out=%s", got, err, out.String())
 		}
-		if !strings.Contains(out.String(), "unsupported proxy scheme") {
-			t.Fatalf("expected validation feedback: %s", out.String())
+		if !strings.Contains(out.String(), "未检测到可用的本地代理（7890/7897）") || !strings.Contains(out.String(), "不支持的代理协议") {
+			t.Fatalf("unexpected output: %s", out.String())
 		}
 	})
-	t.Run("env-default-accept-and-decline", func(t *testing.T) {
-		t.Setenv("HTTPS_PROXY", "http://127.0.0.1:7890")
+	t.Run("fallback-empty-declines-subsequent-prompts", func(t *testing.T) {
 		var out bytes.Buffer
-		p := &stackPrompts{ctx: t.Context(), lang: "en", read: newPromptReader(t.Context(), "en", strings.NewReader("\n\n"), &out), output: &out, detectProxy: noDetect}
-		got, err := p.askProxy("https://dl.google.com/go/")
-		if err != nil || got != "http://127.0.0.1:7890" {
-			t.Fatalf("accept env default: got (%q, %v), out=%s", got, err, out.String())
+		p := &stackPrompts{
+			ctx:         t.Context(),
+			lang:        "en",
+			read:        newPromptReader(t.Context(), "en", strings.NewReader("\n"), &out),
+			output:      &out,
+			probeDirect: directFail,
+			detectProxy: noDetect,
 		}
-
-		out.Reset()
-		p2 := &stackPrompts{ctx: t.Context(), lang: "en", read: newPromptReader(t.Context(), "en", strings.NewReader("no\n"), &out), output: &out, detectProxy: noDetect}
-		got, err = p2.askProxy("https://dl.google.com/go/")
+		got, err := p.askProxy("https://dl.google.com/go/")
 		if err != nil || got != "" {
-			t.Fatalf("decline env default: got (%q, %v), out=%s", got, err, out.String())
+			t.Fatalf("first call: got (%q, %v)", got, err)
+		}
+		// Second call does not prompt again after user left empty.
+		got, err = p.askProxy("https://github.com")
+		if err != nil || got != "" {
+			t.Fatalf("second call: got (%q, %v)", got, err)
+		}
+	})
+	t.Run("multi-host-direct-then-proxy", func(t *testing.T) {
+		var out bytes.Buffer
+		p := &stackPrompts{
+			ctx:    t.Context(),
+			lang:   "en",
+			read:   newPromptReader(t.Context(), "en", strings.NewReader(""), &out),
+			output: &out,
+			probeDirect: func(_ context.Context, probeURL string) bool {
+				return strings.Contains(probeURL, "git.internal")
+			},
+			detectProxy: found7897,
+		}
+		got, err := p.askProxy("http://git.internal")
+		if err != nil || got != "" {
+			t.Fatalf("internal host: got (%q, %v)", got, err)
+		}
+		got, err = p.askProxy("https://github.com")
+		if err != nil || got != "http://127.0.0.1:7897" {
+			t.Fatalf("github host: got (%q, %v)", got, err)
 		}
 	})
 }

@@ -118,3 +118,31 @@ func TestDetectProxyFromCandidates(t *testing.T) {
 		t.Fatalf("expected empty detection when all candidates fail, got %q", none)
 	}
 }
+
+func TestProbeDirectAndGoModuleProbeURL(t *testing.T) {
+	okSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer okSrv.Close()
+
+	badSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusBadGateway)
+	}))
+	defer badSrv.Close()
+
+	if !ProbeDirect(t.Context(), okSrv.URL) {
+		t.Fatal("ProbeDirect failed on healthy server")
+	}
+	if ProbeDirect(t.Context(), badSrv.URL) {
+		t.Fatal("ProbeDirect accepted 502 server")
+	}
+
+	t.Setenv("GOPROXY", "")
+	if got := GoModuleProbeURL(); got != "https://proxy.golang.org" {
+		t.Fatalf("default GoModuleProbeURL = %q", got)
+	}
+	t.Setenv("GOPROXY", "https://goproxy.cn,direct")
+	if got := GoModuleProbeURL(); got != "https://goproxy.cn" {
+		t.Fatalf("custom GoModuleProbeURL = %q", got)
+	}
+}
