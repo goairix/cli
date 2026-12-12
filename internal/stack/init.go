@@ -14,6 +14,11 @@ func Init(parent string, m Manifest) error {
 	if m.SchemaVersion == 0 {
 		m.SchemaVersion = CurrentSchemaVersion
 	}
+	if gp, err := NormalizeGoProxy(m.GoProxy); err != nil {
+		return err
+	} else {
+		m.GoProxy = gp
+	}
 	if err := m.Validate(); err != nil {
 		return err
 	}

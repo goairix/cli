@@ -76,7 +76,7 @@ services:
 		{"skill install --dir ", ":directories"},
 		{"stack service add ", ":directories"},
 		{"new hello --go-", "--go-module"},
-		{"stack init demo --go-", "--go-module-prefix"},
+		{"stack init demo --go-", "--go-module-prefix --go-proxy"},
 		{"module add user --d", "--dry-run"},
 		{"stack service new user --repo example.org --br", "--branch"},
 		{"stack service add ./user --as me --as", ""},

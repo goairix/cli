@@ -123,3 +123,31 @@ func TestRouteFullObjectForm(t *testing.T) {
 		t.Fatalf("unexpected route: %+v", r)
 	}
 }
+
+func TestManifestGoProxyValidation(t *testing.T) {
+	for _, valid := range []string{
+		"https://goproxy.cn,direct",
+		"https://goproxy.io|https://goproxy.cn,direct",
+		"direct",
+		"off",
+		"file:///tmp/modcache,direct",
+	} {
+		raw := []byte("schemaVersion: 2\nname: demo\ngoProxy: " + valid + "\n")
+		m, err := ParseManifest(raw)
+		if err != nil || m.GoProxy != valid {
+			t.Fatalf("valid goProxy %q failed: %+v, %v", valid, m, err)
+		}
+	}
+	for _, invalid := range []string{
+		"goproxy.cn",
+		"ftp://goproxy.cn",
+		"https://goproxy.cn,",
+		"https://goproxy.cn, direct",
+		"https://",
+	} {
+		raw := []byte("schemaVersion: 2\nname: demo\ngoProxy: \"" + invalid + "\"\n")
+		if _, err := ParseManifest(raw); err == nil {
+			t.Fatalf("expected error for invalid goProxy %q", invalid)
+		}
+	}
+}

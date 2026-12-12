@@ -112,10 +112,11 @@ var commandSpecs = map[string]commandSpec{
 		},
 	},
 	"stack init": {
-		usage:           locale.Message{En: "goairix stack init <name> [--go-module-prefix <prefix>]", Zh: "goairix stack init <名称> [--go-module-prefix <前缀>]"},
+		usage:           locale.Message{En: "goairix stack init <name> [--go-module-prefix <prefix>] [--go-proxy <goproxy>]", Zh: "goairix stack init <名称> [--go-module-prefix <前缀>] [--go-proxy <GOPROXY>]"},
 		optionsAfterPos: true,
 		options: []optionSpec{
 			{name: "-go-module-prefix", takesVal: true},
+			{name: "-go-proxy", takesVal: true},
 		},
 	},
 	"stack service": {

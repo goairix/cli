@@ -87,6 +87,7 @@ func Up(ctx context.Context, root string, opts UpOptions, lang locale.Language, 
 	if err != nil {
 		return err
 	}
+	ctx = scaffold.ContextWithGoProxy(ctx, m.GoProxy)
 	ctx, plan, cloned, err := prepareServiceSourcesWithProxy(ctx, root, m, opts.AskProxy)
 	if err != nil {
 		return err
@@ -229,6 +230,7 @@ func Restart(ctx context.Context, root, alias string, lang locale.Language, out 
 	if err != nil {
 		return err
 	}
+	ctx = scaffold.ContextWithGoProxy(ctx, m.GoProxy)
 	isGateway := alias == "gateway" && m.GatewayEnabled()
 	if !isGateway {
 		if _, ok := m.Services[alias]; !ok {
@@ -429,6 +431,9 @@ func gatewayProcessEnv(m Manifest, ports AllocatedPorts) map[string]string {
 		"GOWORK":                "off",
 		"GATEWAY_SERVER_LISTEN": m.Gateway.EffectiveListen(),
 	}
+	if m.GoProxy != "" {
+		env["GOPROXY"] = m.GoProxy
+	}
 	if m.Gateway.EffectiveDiscovery() == "registry" {
 		env["GATEWAY_DISCOVERY_TYPE"] = "etcd"
 	} else {
@@ -449,6 +454,9 @@ func gatewayProcessEnv(m Manifest, ports AllocatedPorts) map[string]string {
 
 func loadServiceEnvMap(root string, m Manifest, s ServicePlan, ports AllocatedPorts) (map[string]string, error) {
 	env := map[string]string{"GOWORK": "off"}
+	if m.GoProxy != "" {
+		env["GOPROXY"] = m.GoProxy
+	}
 	if s.Binding.EnvFile != "" {
 		parsed, err := ParseEnvFile(filepath.Join(root, s.Binding.EnvFile))
 		if err != nil {
@@ -553,7 +561,7 @@ func buildGoBinary(ctx context.Context, goRoot, workDir, pkg, outPath string) er
 	}
 	cmd := exec.CommandContext(ctx, goBin, "build", "-o", outPath, pkg)
 	cmd.Dir = workDir
-	cmd.Env = scaffold.ApplyContextProxyEnv(ctx, buildSDKEnv(goRoot))
+	cmd.Env = scaffold.ApplyGoProxyEnv(ctx, scaffold.ApplyContextProxyEnv(ctx, buildSDKEnv(goRoot)))
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("go build %s in %s: %w\n%s", pkg, workDir, err, strings.TrimSpace(string(out)))

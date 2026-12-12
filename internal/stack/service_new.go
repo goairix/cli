@@ -65,7 +65,7 @@ func ApplyNewServiceWithProxy(ctx context.Context, root, name, module, dir strin
 		if err != nil {
 			return err
 		}
-		ctx, err = resolveProxyContext(ctx, askProxy, scaffold.GoModuleProbeURL())
+		ctx, err = resolveProxyContext(ctx, askProxy, scaffold.GoModuleProbeURL(ctx))
 		if err != nil {
 			return err
 		}
@@ -556,7 +556,8 @@ func (t *creation) generateAndMark(stage *os.Root, name string) error {
 	if err := t.save(); err != nil {
 		return err
 	}
-	if err := t.generate(t.ctx, stage, t.project); err != nil {
+	genCtx := scaffold.ContextWithGoProxy(t.ctx, t.manifest.GoProxy)
+	if err := t.generate(genCtx, stage, t.project); err != nil {
 		if e := t.checkPaths(); e != nil {
 			return errors.Join(err, e)
 		}

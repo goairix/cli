@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io"
 	"net"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -32,6 +33,7 @@ type Manifest struct {
 	SchemaVersion  int                `yaml:"schemaVersion"`
 	Name           string             `yaml:"name"`
 	GoModulePrefix string             `yaml:"goModulePrefix,omitempty"`
+	GoProxy        string             `yaml:"goProxy,omitempty"`
 	Infra          *Infra             `yaml:"infra,omitempty"`
 	Gateway        *Gateway           `yaml:"gateway,omitempty"`
 	Services       map[string]Service `yaml:"services,omitempty"`
@@ -277,6 +279,9 @@ func (m Manifest) Validate() error {
 	if _, err := NormalizeGoModulePrefix(m.GoModulePrefix); err != nil {
 		return err
 	}
+	if _, err := NormalizeGoProxy(m.GoProxy); err != nil {
+		return err
+	}
 	usedPorts := map[int]string{}
 	reservePort := func(port int, owner string) error {
 		if port == 0 {
@@ -454,6 +459,45 @@ func NormalizeGoModulePrefix(raw string) (string, error) {
 		return "", locale.Errorf("invalid goModulePrefix %q: %w", "goModulePrefix %q 无效：%w", raw, err)
 	}
 	return prefix, nil
+}
+
+// NormalizeGoProxy trims surrounding whitespace and validates a Go GOPROXY value
+// (comma- or pipe-separated list of http(s)/file URLs, "direct", or "off").
+func NormalizeGoProxy(raw string) (string, error) {
+	v := strings.TrimSpace(raw)
+	if v == "" {
+		return "", nil
+	}
+	if strings.ContainsAny(v, " \t\r\n") {
+		return "", locale.Errorf("invalid goProxy %q (must not contain whitespace)", "goProxy %q 无效（不能包含空白字符）", raw)
+	}
+	parts := strings.FieldsFunc(v, func(r rune) bool { return r == ',' || r == '|' })
+	if len(parts) == 0 || strings.HasPrefix(v, ",") || strings.HasPrefix(v, "|") || strings.HasSuffix(v, ",") || strings.HasSuffix(v, "|") ||
+		strings.Contains(v, ",,") || strings.Contains(v, "||") || strings.Contains(v, ",|") || strings.Contains(v, "|,") {
+		return "", locale.Errorf("invalid goProxy %q (example: https://goproxy.cn,direct)", "goProxy %q 无效（示例：https://goproxy.cn,direct）", raw)
+	}
+	for _, part := range parts {
+		if part == "direct" || part == "off" {
+			continue
+		}
+		u, err := url.Parse(part)
+		if err != nil {
+			return "", locale.Errorf("invalid goProxy entry %q (example: https://goproxy.cn,direct)", "goProxy 项 %q 无效（示例：https://goproxy.cn,direct）", part)
+		}
+		switch strings.ToLower(u.Scheme) {
+		case "http", "https":
+			if u.Host == "" {
+				return "", locale.Errorf("invalid goProxy entry %q (missing host)", "goProxy 项 %q 无效（缺少主机地址）", part)
+			}
+		case "file":
+			if u.Path == "" {
+				return "", locale.Errorf("invalid goProxy entry %q (missing file path)", "goProxy 项 %q 无效（缺少文件路径）", part)
+			}
+		default:
+			return "", locale.Errorf("invalid goProxy entry %q (use http, https, file, direct, or off)", "goProxy 项 %q 无效（请使用 http、https、file、direct 或 off）", part)
+		}
+	}
+	return v, nil
 }
 
 func keys[V any](m map[string]V) []string {

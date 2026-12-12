@@ -138,11 +138,19 @@ func TestProbeDirectAndGoModuleProbeURL(t *testing.T) {
 	}
 
 	t.Setenv("GOPROXY", "")
-	if got := GoModuleProbeURL(); got != "https://proxy.golang.org" {
+	if got := GoModuleProbeURL(t.Context()); got != "https://proxy.golang.org" {
 		t.Fatalf("default GoModuleProbeURL = %q", got)
 	}
 	t.Setenv("GOPROXY", "https://goproxy.cn,direct")
-	if got := GoModuleProbeURL(); got != "https://goproxy.cn" {
+	if got := GoModuleProbeURL(t.Context()); got != "https://goproxy.cn" {
 		t.Fatalf("custom GoModuleProbeURL = %q", got)
+	}
+	ctxGP := ContextWithGoProxy(t.Context(), "https://goproxy.io|https://goproxy.cn,direct")
+	if got := GoModuleProbeURL(ctxGP); got != "https://goproxy.io" {
+		t.Fatalf("context GoModuleProbeURL = %q", got)
+	}
+	env := ApplyGoProxyEnv(ctxGP, []string{"PATH=/usr/bin", "GOPROXY=https://old.example"})
+	if !slices.Contains(env, "GOPROXY=https://goproxy.io|https://goproxy.cn,direct") || slices.Contains(env, "GOPROXY=https://old.example") {
+		t.Fatalf("ApplyGoProxyEnv = %v", env)
 	}
 }

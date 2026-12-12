@@ -199,7 +199,7 @@ goairix stack check          # 巡检全工作区 DDD 合规性与 goairix/* 依
 ### 初始化工作区
 
 ```sh
-goairix --lang=zh stack init shop-dev --go-module-prefix example.com/team
+goairix --lang=zh stack init shop-dev --go-module-prefix example.com/team --go-proxy https://goproxy.cn,direct
 cd shop-dev
 ```
 
@@ -209,6 +209,7 @@ cd shop-dev
 schemaVersion: 2
 name: shop-dev
 goModulePrefix: example.com/team
+goProxy: https://goproxy.cn,direct # 可选：工作区统一 GOPROXY（创建服务、编译、测试、构建镜像时自动生效）
 
 infra:
   etcd:

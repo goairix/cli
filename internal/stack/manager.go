@@ -71,6 +71,9 @@ func ensureManagerImages(ctx context.Context, m Manifest, askProxy ProxyPrompt) 
 				"--build-arg", "https_proxy="+proxy,
 			)
 		}
+		if gp := scaffold.GoProxyFromContext(ctx); gp != "" {
+			args = append(args, "--build-arg", "GOPROXY="+gp)
+		}
 		args = append(args, "https://github.com/goairix/etcd-manager.git#"+managerCommit)
 		if _, err := runDocker(ctx, args...); err != nil {
 			return ctx, err

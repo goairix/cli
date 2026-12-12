@@ -35,7 +35,7 @@ func RunServiceGen(ctx context.Context, serviceDir string, lang locale.Language,
 	if err != nil {
 		return err
 	}
-	env := buildSDKEnv(goRoot)
+	env := scaffold.ApplyGoProxyEnv(ctx, buildSDKEnv(goRoot))
 	ran := false
 
 	if _, err := os.Stat(filepath.Join(dir, "internal", "di", "wire.go")); err == nil {
@@ -96,7 +96,7 @@ func RunServiceTest(ctx context.Context, serviceDir string, lang locale.Language
 		exe = ".exe"
 	}
 	goBin := filepath.Join(goRoot, "bin", "go"+exe)
-	env := buildSDKEnv(goRoot)
+	env := scaffold.ApplyGoProxyEnv(ctx, buildSDKEnv(goRoot))
 
 	if p.Has("grpc-server") {
 		apiDir := filepath.Join(dir, "api")
@@ -137,7 +137,7 @@ func RunServiceLint(ctx context.Context, serviceDir string, lang locale.Language
 	if err != nil {
 		return locale.Errorf("golangci-lint not found in PATH or GOBIN/GOPATH/bin; run `make init` to install it", "未找到 golangci-lint，请先运行 `make init` 安装")
 	}
-	env := buildSDKEnv(goRoot)
+	env := scaffold.ApplyGoProxyEnv(ctx, buildSDKEnv(goRoot))
 	writeProgress(out, lang, "[lint] Running golangci-lint in %s…\n", "[lint] 正在检查 %s…\n", p.Name)
 	if err := runCommandStreaming(ctx, dir, env, out, lintBin, "run", "./..."); err != nil {
 		return fmt.Errorf("lint %s: %w", p.Name, err)
@@ -155,6 +155,7 @@ func WorkspaceRun(ctx context.Context, root, action string, targets []string, la
 	if err != nil {
 		return err
 	}
+	ctx = scaffold.ContextWithGoProxy(ctx, m.GoProxy)
 	for _, t := range targets {
 		if _, ok := m.Services[t]; !ok {
 			return locale.Errorf("unknown stack service %q", "stack 中没有服务 %q", t)

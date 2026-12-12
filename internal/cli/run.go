@@ -261,7 +261,7 @@ func create(ctx context.Context, lang locale.Language, root string, args []strin
 	}
 	if tty {
 		p := stackPrompts{ctx: ctx, lang: lang, read: read, output: out}
-		proxyURL, err := p.askProxy(scaffold.GoModuleProbeURL())
+		proxyURL, err := p.askProxy(scaffold.GoModuleProbeURL(ctx))
 		if err != nil {
 			return err
 		}

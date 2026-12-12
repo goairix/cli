@@ -55,6 +55,7 @@ func stackCommand(ctx context.Context, lang locale.Language, root string, args [
 		m := stack.Manifest{SchemaVersion: stack.CurrentSchemaVersion, Name: args[1]}
 		f := flag.NewFlagSet("stack init", flag.ContinueOnError)
 		f.StringVar(&m.GoModulePrefix, "go-module-prefix", "", lang.Text("default Go module prefix for new services", "新服务的默认 Go 模块前缀"))
+		f.StringVar(&m.GoProxy, "go-proxy", "", lang.Text("workspace GOPROXY (e.g. https://goproxy.cn,direct)", "工作区 GOPROXY（如 https://goproxy.cn,direct）"))
 		if err := parseFlags(f, args[2:], lang, out); err != nil {
 			return err
 		}
@@ -411,6 +412,9 @@ func (p *stackPrompts) initStack(m *stack.Manifest) error {
 	}
 	if m.GoModulePrefix == "" {
 		m.GoModulePrefix = p.ask(p.lang.Text("Go module prefix for new services (optional)", "新服务的 Go 模块前缀（可选）"), "")
+	}
+	if m.GoProxy == "" {
+		m.GoProxy = p.ask(p.lang.Text("GOPROXY for this workspace (optional, e.g. https://goproxy.cn,direct)", "工作区 GOPROXY（可选，如 https://goproxy.cn,direct）"), "")
 	}
 	if p.err != nil {
 		return p.err

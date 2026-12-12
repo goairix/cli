@@ -16,9 +16,43 @@ import (
 
 type proxyContextKey struct{}
 
+type goProxyContextKey struct{}
+
 type proxySetting struct {
 	configured bool
 	url        string
+}
+
+// ContextWithGoProxy attaches a workspace GOPROXY value to ctx for child Go commands and probes.
+func ContextWithGoProxy(ctx context.Context, goProxy string) context.Context {
+	v := strings.TrimSpace(goProxy)
+	if v == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, goProxyContextKey{}, v)
+}
+
+// GoProxyFromContext returns the workspace GOPROXY attached to ctx, or "".
+func GoProxyFromContext(ctx context.Context) string {
+	if ctx == nil {
+		return ""
+	}
+	v, _ := ctx.Value(goProxyContextKey{}).(string)
+	return v
+}
+
+// ApplyGoProxyEnv applies the workspace GOPROXY from ctx to env, or returns env unchanged if unset.
+func ApplyGoProxyEnv(ctx context.Context, env []string) []string {
+	gp := GoProxyFromContext(ctx)
+	if gp == "" {
+		return env
+	}
+	out := slices.Clone(env)
+	out = slices.DeleteFunc(out, func(entry string) bool {
+		k, _, _ := strings.Cut(entry, "=")
+		return k == "GOPROXY" || (runtime.GOOS == "windows" && strings.EqualFold(k, "GOPROXY"))
+	})
+	return append(out, "GOPROXY="+gp)
 }
 
 // ContextWithProxy attaches an explicit proxy choice to ctx for child HTTP clients and subprocesses.
@@ -147,9 +181,14 @@ func detectProxyFromCandidates(ctx context.Context, probeURL string, candidates 
 	return ""
 }
 
-// GoModuleProbeURL returns the primary HTTP(S) Go module proxy URL to probe for Go module downloads.
-func GoModuleProbeURL() string {
-	for raw := range strings.SplitSeq(os.Getenv("GOPROXY"), ",") {
+// GoModuleProbeURL returns the primary HTTP(S) Go module proxy URL to probe for Go module downloads,
+// preferring any workspace GOPROXY attached to ctx over the process GOPROXY environment variable.
+func GoModuleProbeURL(ctx context.Context) string {
+	rawList := GoProxyFromContext(ctx)
+	if rawList == "" {
+		rawList = os.Getenv("GOPROXY")
+	}
+	for _, raw := range strings.FieldsFunc(rawList, func(r rune) bool { return r == ',' || r == '|' }) {
 		raw = strings.TrimSpace(raw)
 		if u, err := url.Parse(raw); err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != "" {
 			return u.Scheme + "://" + u.Host

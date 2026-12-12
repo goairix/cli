@@ -50,7 +50,7 @@ func TestStackGoModulePrefix(t *testing.T) {
 			initArgs := []string{"stack", "init", "demo"}
 			var answers string
 			if tc.wizard {
-				answers = "no\nno\n" + tc.prefix + "\n"
+				answers = "no\nno\n" + tc.prefix + "\n\n"
 			} else {
 				initArgs = append(initArgs, "--go-module-prefix", tc.prefix)
 			}
@@ -107,8 +107,8 @@ func TestStackInitPortableGatewayPath(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			var out bytes.Buffer
-			// yes (gateway) -> path -> default listen -> no (etcd) -> empty prefix
-			answers := "yes\n" + input + "\n\nno\n\n"
+			// yes (gateway) -> path -> default listen -> no (etcd) -> empty prefix -> empty goproxy
+			answers := "yes\n" + input + "\n\nno\n\n\n"
 			if err := Run(t.Context(), parent, []string{"stack", "init", name}, strings.NewReader(answers), &out, true); err != nil {
 				t.Fatal(err)
 			}
@@ -140,8 +140,8 @@ func TestStackInitWizardSetsGatewayConfigMode(t *testing.T) {
 			var out bytes.Buffer
 			// gateway: yes -> default path -> default listen
 			// etcd: yes -> ui: no
-			// gateway discovery: registry -> configMode: tc.answer -> prefix: empty
-			answers := "yes\n\n\nyes\nno\nregistry\n" + tc.answer + "\n\n"
+			// gateway discovery: registry -> configMode: tc.answer -> prefix: empty -> goproxy: empty
+			answers := "yes\n\n\nyes\nno\nregistry\n" + tc.answer + "\n\n\n"
 			if err := Run(t.Context(), parent, []string{"stack", "init", "shop"}, strings.NewReader(answers), &out, true); err != nil {
 				t.Fatal(err)
 			}
@@ -154,6 +154,43 @@ func TestStackInitWizardSetsGatewayConfigMode(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestStackInitGoProxyFlagAndWizard(t *testing.T) {
+	const gp = "https://goproxy.cn,direct"
+	t.Run("flag", func(t *testing.T) {
+		parent := t.TempDir()
+		var out bytes.Buffer
+		if err := Run(t.Context(), parent, []string{"stack", "init", "shop", "--go-proxy", gp}, nil, &out, false); err != nil {
+			t.Fatal(err)
+		}
+		m, err := stack.Load(filepath.Join(parent, "shop"))
+		if err != nil || m.GoProxy != gp {
+			t.Fatalf("goProxy = %q, err = %v", m.GoProxy, err)
+		}
+	})
+	t.Run("wizard", func(t *testing.T) {
+		parent := t.TempDir()
+		var out bytes.Buffer
+		// gateway: no -> etcd: no -> prefix: empty -> goproxy: gp
+		answers := "no\nno\n\n" + gp + "\n"
+		if err := Run(t.Context(), parent, []string{"stack", "init", "shop"}, strings.NewReader(answers), &out, true); err != nil {
+			t.Fatal(err)
+		}
+		m, err := stack.Load(filepath.Join(parent, "shop"))
+		if err != nil || m.GoProxy != gp {
+			t.Fatalf("goProxy = %q, err = %v", m.GoProxy, err)
+		}
+	})
+	t.Run("invalid-flag-no-dir", func(t *testing.T) {
+		parent := t.TempDir()
+		if err := Run(t.Context(), parent, []string{"stack", "init", "shop", "--go-proxy", "ftp://bad"}, nil, &bytes.Buffer{}, false); err == nil {
+			t.Fatal("expected error for invalid --go-proxy")
+		}
+		if _, err := os.Stat(filepath.Join(parent, "shop")); !os.IsNotExist(err) {
+			t.Fatalf("invalid --go-proxy created directory: %v", err)
+		}
+	})
 }
 
 const bindingStackManifest = `schemaVersion: 2
