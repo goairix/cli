@@ -11,8 +11,11 @@ import (
 	"github.com/goairix/cli/internal/scaffold"
 )
 
-// Init publishes a complete stack directory under the parent checked at entry.
+// Init creates a new local development workspace directory under parent.
 func Init(parent string, m Manifest) error {
+	if m.SchemaVersion == 0 {
+		m.SchemaVersion = CurrentSchemaVersion
+	}
 	if err := m.Validate(); err != nil {
 		return err
 	}
@@ -47,13 +50,12 @@ func Init(parent string, m Manifest) error {
 		if err := replaceFile(stage, ".gitignore", nil, []byte(".goairix/\nlocal/\n/.go/\n"), 0644); err != nil {
 			return err
 		}
-		if g := m.Gateway; g != nil && g.Mode == "managed" {
-			// Resolve the checkout against the directory that will contain the published manifest.
+		if m.GatewayEnabled() {
 			root, err := canonicalPath(target)
 			if err != nil {
 				return err
 			}
-			source := g.source().Path
+			source := m.Gateway.source().Path
 			checkout, err := canonicalPath(servicePath(root, source))
 			if err != nil {
 				return err
@@ -63,7 +65,7 @@ func Init(parent string, m Manifest) error {
 				return err
 			}
 			if filepath.IsLocal(relative) && !filepath.IsLocal(source) {
-				gateway := *g
+				gateway := *m.Gateway
 				gateway.Path = relative
 				m.Gateway = &gateway
 			}

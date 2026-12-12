@@ -14,10 +14,10 @@ import (
 	"github.com/goairix/cli/skills"
 )
 
-// Exercise the commands shipped to agents against a stack with a configuration center.
+// Exercise the commands shipped to agents against a v2 local dev workspace.
 func TestSkillStackExamples(t *testing.T) {
 	root := t.TempDir()
-	const manifest = "schemaVersion: 1\nname: shop\nbackends: {shared: {driver: etcd, mode: managed, members: 1}}\nconfigCenter: {backend: shared, keyPrefix: /shop/config/}\n"
+	const manifest = "schemaVersion: 2\nname: shop\ninfra:\n  etcd:\n    enabled: true\n"
 	if err := os.WriteFile(filepath.Join(root, stack.ManifestFile), []byte(manifest), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -29,7 +29,6 @@ func TestSkillStackExamples(t *testing.T) {
 		}
 		return out.String()
 	}
-	// The examples use inline Markdown code and plain, unquoted CLI arguments.
 	examples := strings.Split(skills.CLIGuide(), "`")
 	var args []string
 	for i := 1; i < len(examples); i += 2 {
@@ -51,11 +50,10 @@ func TestSkillStackExamples(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	planOutput := run("stack", "plan")
-	t.Run("config publish", func(t *testing.T) {
-		const key = "/shop/config/catalog"
-		if m.Services["catalog"].ConfigKey != key || !strings.Contains(planOutput, key) {
-			t.Fatalf("catalog has no publishable configuration binding: %+v", m.Services["catalog"])
+	statusOutput := run("stack", "status")
+	t.Run("etcd auto-sync binding", func(t *testing.T) {
+		if m.Services["catalog"].EffectiveConfigMode() != "etcd" || !strings.Contains(statusOutput, "catalog") {
+			t.Fatalf("catalog has no etcd config binding: %+v\n%s", m.Services["catalog"], statusOutput)
 		}
 	})
 	t.Run("fresh stack checkout", func(t *testing.T) {

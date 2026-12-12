@@ -39,7 +39,7 @@ func createFixtureCandidate(_ context.Context, dir *os.Root, p scaffold.Project)
 func TestStackServiceNewDefaultDirectory(t *testing.T) {
 	base := t.TempDir()
 	root := filepath.Join(base, "dao")
-	writeTestFile(t, filepath.Join(root, ManifestFile), "schemaVersion: 1\nname: dao\n")
+	writeTestFile(t, filepath.Join(root, ManifestFile), "schemaVersion: 2\nname: dao\n")
 	writeTestFile(t, filepath.Join(root, ".git", "HEAD"), "ref: refs/heads/main\n")
 	// The old sibling path may already belong to an unrelated repository.
 	writeTestFile(t, filepath.Join(base, "passport", "notes"), "keep")
@@ -79,7 +79,7 @@ func TestStackServiceNewDefaultDirectory(t *testing.T) {
 
 func TestStackServiceNewProtectsStackDirectories(t *testing.T) {
 	root := t.TempDir()
-	writeTestFile(t, filepath.Join(root, ManifestFile), "schemaVersion: 1\nname: dao\n")
+	writeTestFile(t, filepath.Join(root, ManifestFile), "schemaVersion: 2\nname: dao\n")
 	writeTestFile(t, filepath.Join(root, "existing", "go.mod"), "module example.com/existing\n")
 	for _, dir := range []string{".goairix", ".git", ".agents/skills", "local"} {
 		writeTestFile(t, filepath.Join(root, dir, "notes"), "keep")
@@ -95,7 +95,7 @@ func TestStackServiceNewRecovery(t *testing.T) {
 	fresh := func(t *testing.T) (string, string) {
 		base := t.TempDir()
 		root := filepath.Join(base, "stack")
-		writeTestFile(t, filepath.Join(root, ManifestFile), "schemaVersion: 1\nname: test-dev\n")
+		writeTestFile(t, filepath.Join(root, ManifestFile), "schemaVersion: 2\nname: test-dev\n")
 		return root, filepath.Join(base, "store project")
 	}
 	for _, stage := range []string{"prepared", "published", "registered", "unmarked"} {
@@ -155,11 +155,15 @@ func TestStackServiceNewRecovery(t *testing.T) {
 	}
 	t.Run("KeepConfirmedBindings", func(t *testing.T) {
 		root, target := fresh(t)
-		writeTestFile(t, filepath.Join(root, ManifestFile), `schemaVersion: 1
+		writeTestFile(t, filepath.Join(root, ManifestFile), `schemaVersion: 2
 name: test-dev
-backends: {etcd: {driver: etcd, mode: managed, members: 1}}
-configCenter: {backend: etcd, keyPrefix: /dev/config}
-gateway: {mode: managed, listen: '127.0.0.1:8080', discovery: static, routesFrom: {type: file}}
+infra:
+  etcd:
+    enabled: true
+gateway:
+  enabled: true
+  listen: '127.0.0.1:8080'
+  discovery: static
 `)
 		stop := errors.New("interrupt after publish")
 		prompts := 0
@@ -168,11 +172,11 @@ gateway: {mode: managed, listen: '127.0.0.1:8080', discovery: static, routesFrom
 			choose: func(a ServiceAttachment) (Service, error) {
 				prompts++
 				s := a.Binding
-				if s.ConfigKey != "/dev/config/store" || s.HTTP == nil || s.HTTP.Route.Prefix != "/api/store" {
+				if s.ConfigMode != "etcd" || s.Route == nil || s.Route.Prefix != "/api/store" {
 					t.Fatalf("unexpected defaults: %+v", s)
 				}
-				s.ConfigKey = ""
-				s.HTTP.Route = &Route{Prefix: "/shop"}
+				s.ConfigMode = ""
+				s.Route = &Route{Prefix: "/shop", StripPrefix: true}
 				return s, nil
 			},
 			checkpoint: func(stage string) error {
@@ -200,13 +204,13 @@ gateway: {mode: managed, listen: '127.0.0.1:8080', discovery: static, routesFrom
 			t.Fatal(err)
 		}
 		s := m.Services["store"]
-		if prompts != 1 || s.ConfigKey != "" || s.HTTP == nil || s.HTTP.Route == nil || *s.HTTP.Route != (Route{Prefix: "/shop"}) {
+		if prompts != 1 || s.ConfigMode != "" || s.Route == nil || *s.Route != (Route{Prefix: "/shop", StripPrefix: true}) {
 			t.Fatalf("recovery changed selected bindings: prompts=%d, entry=%+v", prompts, s)
 		}
 	})
 	t.Run("StackChangesDuringSelection", func(t *testing.T) {
 		root, target := fresh(t)
-		const changed = "schemaVersion: 1\nname: test-dev\ngateway: {mode: managed, listen: '127.0.0.1:8080', discovery: static, routesFrom: {type: file}}\n"
+		const changed = "schemaVersion: 2\nname: test-dev\ngateway: {enabled: true, listen: '127.0.0.1:8080', discovery: static}\n"
 		c := serviceCreator{
 			generate: func(context.Context, *os.Root, scaffold.Project) error {
 				t.Fatal("generated with unconfirmed stack settings")
@@ -231,10 +235,10 @@ gateway: {mode: managed, listen: '127.0.0.1:8080', discovery: static, routesFrom
 	t.Run("InheritedRouteConflictBeforeGeneration", func(t *testing.T) {
 		root, target := fresh(t)
 		serviceFixture(t, filepath.Join(filepath.Dir(root), "other"), "other", "example.org/other")
-		writeTestFile(t, filepath.Join(root, ManifestFile), `schemaVersion: 1
+		writeTestFile(t, filepath.Join(root, ManifestFile), `schemaVersion: 2
 name: test-dev
-gateway: {mode: managed, listen: '127.0.0.1:8080', discovery: static, routesFrom: {type: file}}
-services: {other: {path: ../other, http: {route: {prefix: /api/store}}}}
+gateway: {enabled: true, listen: '127.0.0.1:8080', discovery: static}
+services: {other: {path: ../other, route: /api/store}}
 `)
 		before := snapshotService(t, filepath.Dir(root))
 		c := serviceCreator{generate: func(context.Context, *os.Root, scaffold.Project) error {
@@ -242,7 +246,7 @@ services: {other: {path: ../other, http: {route: {prefix: /api/store}}}}
 			return nil
 		}}
 		for _, dry := range []bool{true, false} {
-			if err := c.run(t.Context(), root, "store", "example.org/store", target, []string{"http"}, dry); err == nil || !strings.Contains(err.Error(), "HTTP route conflict") {
+			if err := c.run(t.Context(), root, "store", "example.org/store", target, []string{"http"}, dry); err == nil || !strings.Contains(err.Error(), "conflicts between") {
 				t.Fatalf("expected inherited route conflict, got %v", err)
 			}
 		}
@@ -419,7 +423,7 @@ func TestStackServiceNewRecoveryDamagedMarker(t *testing.T) {
 	base := t.TempDir()
 	root := filepath.Join(base, "stack")
 	path := filepath.Join(base, "store")
-	writeTestFile(t, filepath.Join(root, ManifestFile), "schemaVersion: 1\nname: test-dev\n")
+	writeTestFile(t, filepath.Join(root, ManifestFile), "schemaVersion: 2\nname: test-dev\n")
 	stop := errors.New("interrupt")
 	c := serviceCreator{generate: createFixtureCandidate, checkpoint: func(s string) error {
 		if s == "prepared" {
@@ -452,7 +456,7 @@ func TestStackServiceNewRecoveryDamagedMarker(t *testing.T) {
 
 func TestNewServiceIgnoredByStackGit(t *testing.T) {
 	root := t.TempDir()
-	writeTestFile(t, filepath.Join(root, ManifestFile), "schemaVersion: 1\nname: dao\n")
+	writeTestFile(t, filepath.Join(root, ManifestFile), "schemaVersion: 2\nname: dao\n")
 	const existing = "# team rules\nlogs/\n!/passport/"
 	writeTestFile(t, filepath.Join(root, ".gitignore"), existing)
 	git := func(args ...string) string {

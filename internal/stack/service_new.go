@@ -231,7 +231,7 @@ func (t *creation) execute(preview bool, name, module string, components []strin
 	if err := t.checkPaths(); err != nil {
 		return err
 	}
-	previous := t.manifest.deploymentSettings()
+	previous := t.manifest.workspaceSettings()
 	var err error
 	t.manifest, t.original, err = readManifestSnapshot(t.stack, t.root)
 	if err != nil {
@@ -270,7 +270,7 @@ func (t *creation) execute(preview bool, name, module string, components []strin
 			return err
 		}
 	}
-	if !preview && (!bytes.Equal(previousJournal, t.journal) || !reflect.DeepEqual(previous, t.manifest.deploymentSettings())) {
+	if !preview && (!bytes.Equal(previousJournal, t.journal) || !reflect.DeepEqual(previous, t.manifest.workspaceSettings())) {
 		return errors.New("stack deployment or pending creation changed since preview; retry service new")
 	}
 	hash := sha256.Sum256(t.original)
@@ -288,7 +288,7 @@ func (t *creation) execute(preview bool, name, module string, components []strin
 			}
 		}
 		withService := t.manifest.withService(t.project.Name, t.selected)
-		if _, err := buildPlan(t.root, withService, t.resolveService); err != nil {
+		if _, err := buildWorkspacePlan(t.root, withService, t.resolveService); err != nil {
 			return err
 		}
 		if preview {
@@ -351,13 +351,6 @@ func (t *creation) selectBindings(entry Service) error {
 	if err != nil {
 		return err
 	}
-	if name := t.selected.ConfigFile; name != "" {
-		file, ok := files[name]
-		if !ok {
-			return fmt.Errorf("configuration %q is absent from the selected template", name)
-		}
-		t.config = file.Data
-	}
 	return nil
 }
 
@@ -367,12 +360,11 @@ func (t *creation) resolveService(root, alias string, binding Service, m Manifes
 		return previewService(root, alias, binding, m)
 	}
 	s := ServicePlan{
-		Alias:       alias,
-		Path:        t.target,
-		Module:      t.project.Module,
-		Binding:     binding,
-		Environment: map[string]string{},
-		SecretRefs:  map[string]string{},
+		Alias:      alias,
+		Path:       t.target,
+		Module:     t.project.Module,
+		Components: t.project.Components,
+		Binding:    binding,
 	}
 	err := prepareBindings(root, t.project, t.config, &s, m)
 	return s, err

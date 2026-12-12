@@ -84,7 +84,7 @@ var commandSpecs = map[string]commandSpec{
 		},
 	},
 	"stack service": {
-		usage: locale.Message{En: "goairix stack service add <path> [--as alias] | new <name> [--go-module <module>] [--components <list>] [--dir path] [--dry-run]", Zh: "goairix stack service add <路径> 或 goairix stack service new <名称>，使用 --help 查看选项"},
+		usage: locale.Message{En: "goairix stack service add <path> [--as alias] | new <name> [...] | remove <alias>", Zh: "goairix stack service add <路径> | new <名称> | remove <别名>，使用 --help 查看选项"},
 	},
 	"stack service add": {
 		usage:           locale.Message{En: "goairix stack service add <path> [--as alias] [--repo <url> --branch <branch>] [--dry-run]", Zh: "goairix stack service add <路径> [--as <别名>] [--repo <仓库地址> --branch <分支>] [--dry-run]"},
@@ -108,45 +108,34 @@ var commandSpecs = map[string]commandSpec{
 			{name: "-dry-run"},
 		},
 	},
-	"stack config": {
-		usage: locale.Message{En: "goairix stack config render|get|diff|publish <alias|gateway> ...", Zh: "goairix stack config render|get|diff|publish <服务别名|gateway> ..."},
+	"stack service remove": {
+		usage:        locale.Message{En: "goairix stack service remove <alias>", Zh: "goairix stack service remove <服务别名>"},
+		trailingHelp: true,
 	},
-	"stack config publish": {
-		usage:           locale.Message{En: "goairix stack config publish <alias|gateway> --file <yaml>", Zh: "goairix stack config publish <服务别名|gateway> --file <配置文件>"},
-		optionsAfterPos: true,
+	"stack sync": {
+		usage: locale.Message{En: "goairix stack sync", Zh: "goairix stack sync"},
+	},
+	"stack up": {
+		usage:        locale.Message{En: "goairix stack up [alias...] [--exclude <alias,...>]", Zh: "goairix stack up [服务别名...] [--exclude <服务别名,...>]"},
+		trailingHelp: true,
 		options: []optionSpec{
-			{name: "-file", takesVal: true},
+			{name: "-exclude", takesVal: true},
 		},
 	},
-	"stack config diff": {
-		usage:           locale.Message{En: "goairix stack config diff <alias|gateway> --file <yaml>", Zh: "goairix stack config diff <服务别名|gateway> --file <配置文件>"},
-		optionsAfterPos: true,
+	"stack down": {
+		usage:        locale.Message{En: "goairix stack down [--clean]", Zh: "goairix stack down [--clean]"},
+		trailingHelp: true,
 		options: []optionSpec{
-			{name: "-file", takesVal: true},
+			{name: "-clean"},
 		},
 	},
-	"stack config get": {
-		usage:           locale.Message{En: "goairix stack config get <alias|gateway> [--out <file>] [--force]", Zh: "goairix stack config get <服务别名|gateway> [--out <输出文件>] [--force]"},
-		optionsAfterPos: true,
-		options: []optionSpec{
-			{name: "-out", takesVal: true},
-			{name: "-force"},
-		},
-	},
-	"stack config render": {
-		usage:           locale.Message{En: "goairix stack config render <alias|gateway> --out <new-file>", Zh: "goairix stack config render <服务别名|gateway> --out <新文件>"},
-		optionsAfterPos: true,
-		options: []optionSpec{
-			{name: "-out", takesVal: true},
-		},
-	},
-	"stack dev": {
-		usage:        locale.Message{En: "goairix stack dev <alias>", Zh: "goairix stack dev <服务别名>"},
+	"stack restart": {
+		usage:        locale.Message{En: "goairix stack restart <alias|gateway>", Zh: "goairix stack restart <服务别名|gateway>"},
 		trailingHelp: true,
 	},
 	"stack logs": {
-		usage:           locale.Message{En: "goairix stack logs <target> [-f|--follow] [--tail <n>] [--since <duration>] [--timestamps]", Zh: "goairix stack logs <目标> [-f|--follow] [--tail <行数>] [--since <时长>] [--timestamps]"},
-		optionsAfterPos: true,
+		usage:        locale.Message{En: "goairix stack logs [target] [-f|--follow] [--tail <n>] [--since <duration>] [--timestamps]", Zh: "goairix stack logs [目标] [-f|--follow] [--tail <行数>] [--since <时长>] [--timestamps]"},
+		trailingHelp: true,
 		options: []optionSpec{
 			{name: "-f"},
 			{name: "-follow"},
@@ -155,16 +144,6 @@ var commandSpecs = map[string]commandSpec{
 			{name: "-timestamps"},
 		},
 	},
-	"stack up": {
-		usage:        locale.Message{En: "goairix stack up [--bootstrap]", Zh: "goairix stack up [--bootstrap]"},
-		trailingHelp: true,
-		options: []optionSpec{
-			{name: "--bootstrap"},
-		},
-	},
-	"stack down": {
-		usage: locale.Message{En: "goairix stack down", Zh: "goairix stack down"},
-	},
 	"stack status": {
 		usage:        locale.Message{En: "goairix stack status [--json]", Zh: "goairix stack status [--json]"},
 		trailingHelp: true,
@@ -172,11 +151,11 @@ var commandSpecs = map[string]commandSpec{
 			{name: "--json"},
 		},
 	},
-	"stack plan": {
-		usage:        locale.Message{En: "goairix stack plan [--json]", Zh: "goairix stack plan [--json]"},
-		trailingHelp: true,
+	"stack env": {
+		usage:           locale.Message{En: "goairix stack env <alias|gateway> [--format shell|env|json]", Zh: "goairix stack env <服务别名|gateway> [--format shell|env|json]"},
+		optionsAfterPos: true,
 		options: []optionSpec{
-			{name: "--json"},
+			{name: "-format", takesVal: true},
 		},
 	},
 }

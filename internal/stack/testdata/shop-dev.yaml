@@ -1,37 +1,28 @@
-schemaVersion: 1
+schemaVersion: 2
 name: shop-dev
+goModulePrefix: example.com/shop
 
-backends:
-  shared:
-    driver: etcd
-    mode: managed
-    members: 3
-
-configCenter:
-  backend: shared
-  keyPrefix: /shop/dev/config
-
-registry:
-  http: {backend: shared, prefix: /shop/dev/http}
-  grpc: {backend: shared, prefix: /shop/dev/grpc}
+infra:
+  etcd:
+    enabled: true
+    ui: false
+    keyPrefix: /shop/dev
 
 gateway:
-  mode: managed
+  enabled: true
   listen: "127.0.0.1:8080"
-  configFrom: {type: file}
   discovery: registry
 
 services:
   order:
     path: ../example-order
-    configKey: /shop/dev/config/order
-    envFile: ./local/rabbitmq.env
-    http:
-      route: {prefix: /api/order, stripPrefix: true}
+    route: /api/order
+    configMode: etcd
+    envFile: local/rabbitmq.env
     grpcClients:
-      user: {mode: discovery, serviceName: example-user.HelloService}
+      user:
+        target: user
   user:
     path: ../example-user
-    configKey: /shop/dev/config/user
-    envFile: ./local/rabbitmq.env
-    grpc: {register: true}
+    configMode: etcd
+    envFile: local/rabbitmq.env

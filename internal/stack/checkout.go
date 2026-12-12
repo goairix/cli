@@ -1,7 +1,6 @@
 package stack
 
 import (
-	"cmp"
 	"context"
 	"crypto/rand"
 	"errors"
@@ -69,39 +68,15 @@ func validCloneBranch(branch string) bool {
 	return true
 }
 
-// PreviewPlan leaves absent checkouts unresolved; deployment validates their actual contents after cloning.
-func PreviewPlan(root string, m Manifest) (Plan, error) {
-	return buildPlan(root, m, previewService)
-}
-
 func previewService(root, alias string, binding Service, m Manifest) (ServicePlan, error) {
 	path := servicePath(root, binding.Path)
 	if _, err := os.Lstat(path); binding.Repo != "" && errors.Is(err, os.ErrNotExist) {
 		target, err := cloneDestination(root, binding.Path)
 		return ServicePlan{Alias: alias, Path: target, Binding: binding, PendingClone: true}, err
 	}
-	// An env file shared with an absent checkout can only be validated after cloning.
-	if env := binding.EnvFile; env != "" {
-		if g := m.Gateway; g != nil && g.Mode == "managed" {
-			m = m.withService("gateway", g.source())
-		}
-		for _, other := range m.Services {
-			checkout := servicePath(root, other.Path)
-			if other.Repo == "" || !containsPath(checkout, servicePath(root, env)) {
-				continue
-			}
-			if _, err := os.Lstat(checkout); errors.Is(err, os.ErrNotExist) {
-				binding.EnvFile = ""
-				service, err := resolveService(root, alias, binding, m)
-				service.Binding.EnvFile = env
-				return service, err
-			}
-		}
-	}
 	return resolveService(root, alias, binding, m)
 }
 
-// Only absent directories inside this stack can be populated from a shared manifest.
 func cloneDestination(root, name string) (string, error) {
 	root, err := checkStackDirectory(root)
 	if err != nil {
@@ -121,18 +96,27 @@ func cloneDestination(root, name string) (string, error) {
 	return target, nil
 }
 
-func prepareServiceSources(ctx context.Context, root string, m Manifest) (Plan, error) {
+// SyncSources clones any missing repo-backed services and managed gateway without starting processes.
+func SyncSources(ctx context.Context, root string) (WorkspacePlan, []string, error) {
+	m, err := Load(root)
+	if err != nil {
+		return WorkspacePlan{}, nil, err
+	}
+	return prepareServiceSources(ctx, root, m)
+}
+
+func prepareServiceSources(ctx context.Context, root string, m Manifest) (WorkspacePlan, []string, error) {
 	root, err := canonicalPath(root)
 	if err != nil {
-		return Plan{}, err
+		return WorkspacePlan{}, nil, err
 	}
 	preview, err := PreviewPlan(root, m)
 	if err != nil {
-		return Plan{}, err
+		return WorkspacePlan{}, nil, err
 	}
 	var missing []ServicePlan
-	if preview.gateway != nil && preview.gateway.PendingClone {
-		missing = append(missing, *preview.gateway)
+	if preview.Gateway != nil && preview.Gateway.PendingClone {
+		missing = append(missing, *preview.Gateway)
 	}
 	for _, s := range preview.Services {
 		if s.PendingClone {
@@ -140,22 +124,25 @@ func prepareServiceSources(ctx context.Context, root string, m Manifest) (Plan, 
 		}
 	}
 	if len(missing) == 0 {
-		return preview, nil
+		return preview, nil, nil
 	}
 	if err := checkoutMissing(ctx, root, m, missing); err != nil {
-		return Plan{}, err
+		return WorkspacePlan{}, nil, err
 	}
-	return BuildPlan(root, m)
+	cloned := make([]string, 0, len(missing))
+	for _, s := range missing {
+		cloned = append(cloned, s.Alias)
+	}
+	plan, err := BuildPlan(root, m)
+	return plan, cloned, err
 }
 
-// Keep each Git checkout private until the whole deployment plan (including
-// cross-service identities and shared env files) validates against its contents.
 func checkoutMissing(ctx context.Context, root string, m Manifest, services []ServicePlan) (err error) {
-	stack, err := os.OpenRoot(root)
+	stackRoot, err := os.OpenRoot(root)
 	if err != nil {
 		return err
 	}
-	defer func() { _ = stack.Close() }()
+	defer func() { _ = stackRoot.Close() }()
 	type checkout struct {
 		service           ServicePlan
 		parent, candidate *os.Root
@@ -165,11 +152,11 @@ func checkoutMissing(ctx context.Context, root string, m Manifest, services []Se
 	staged := map[string]string{}
 	for _, s := range services {
 		parentPath := filepath.Dir(filepath.Clean(s.Binding.Path))
-		if err := stack.MkdirAll(parentPath, 0755); err != nil {
+		if err := stackRoot.MkdirAll(parentPath, 0755); err != nil {
 			return err
 		}
 		var parent *os.Root
-		parent, err = stack.OpenRoot(parentPath)
+		parent, err = stackRoot.OpenRoot(parentPath)
 		if err != nil {
 			return err
 		}
@@ -189,14 +176,9 @@ func checkoutMissing(ctx context.Context, root string, m Manifest, services []Se
 				err = errors.Join(err, scaffold.RemoveCandidate(parent, candidate, temp))
 			}
 		}()
-		if s.Alias == "gateway" && m.Gateway != nil && m.Gateway.Mode == "managed" && m.Gateway.Repo == "" {
-			var lock imageLock
-			if _, err = readPlanLock(root, &lock); err != nil {
-				return err
-			}
-			ref := cmp.Or(lock.Gateway, gatewayCommit)
-			if err := scaffold.CloneCommit(ctx, candidate, s.Binding.Repo, "stack-gateway", ref); err != nil {
-				return locale.Errorf("clone gateway at %s: %w", "克隆网关提交 %s：%w", ref, err)
+		if s.Alias == "gateway" && m.GatewayEnabled() && m.Gateway.Repo == "" {
+			if err := scaffold.CloneCommit(ctx, candidate, s.Binding.Repo, "stack-gateway", gatewayCommit); err != nil {
+				return locale.Errorf("clone gateway at %s: %w", "克隆网关提交 %s：%w", gatewayCommit, err)
 			}
 		} else {
 			err = scaffold.CloneBranch(ctx, candidate, s.Binding.Repo, s.Binding.Branch)
@@ -208,7 +190,6 @@ func checkoutMissing(ctx context.Context, root string, m Manifest, services []Se
 		pending = append(pending, checkout{s, parent, candidate, temp})
 	}
 
-	// Rebase only paths that point inside an unpublished checkout.
 	rebase := func(path string) (string, error) {
 		if path == "" {
 			return "", nil
@@ -225,9 +206,9 @@ func checkoutMissing(ctx context.Context, root string, m Manifest, services []Se
 		return path, nil
 	}
 	view := m
-	if g := m.Gateway; g != nil && g.Mode == "managed" {
-		gateway := *g
-		if gateway.Path, err = rebase(g.source().Path); err != nil {
+	if m.GatewayEnabled() {
+		gateway := *m.Gateway
+		if gateway.Path, err = rebase(m.Gateway.source().Path); err != nil {
 			return err
 		}
 		view.Gateway = &gateway
@@ -240,14 +221,10 @@ func checkoutMissing(ctx context.Context, root string, m Manifest, services []Se
 		if s.EnvFile, err = rebase(s.EnvFile); err != nil {
 			return err
 		}
-		view.Services[alias] = s
-	}
-	view.Backends = maps.Clone(m.Backends)
-	for alias, b := range view.Backends {
-		if b.TLS.CAFile, err = rebase(b.TLS.CAFile); err != nil {
+		if s.OverrideFile, err = rebase(s.OverrideFile); err != nil {
 			return err
 		}
-		view.Backends[alias] = b
+		view.Services[alias] = s
 	}
 	if _, err := BuildPlan(root, view); err != nil {
 		return err
@@ -268,7 +245,7 @@ func checkoutMissing(ctx context.Context, root string, m Manifest, services []Se
 		if err != nil {
 			return err
 		}
-		if err := ignoreNewService(stack, rel, true); err != nil {
+		if err := ignoreNewService(stackRoot, rel, true); err != nil {
 			return err
 		}
 		if err := scaffold.PublishCandidate(c.parent, c.candidate, c.temp, filepath.Base(target)); err != nil {
