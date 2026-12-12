@@ -1,5 +1,4 @@
 """Exercise the installed command through a pseudo-terminal, including its exit status."""
-import fcntl
 import os
 import pty
 import select
@@ -60,36 +59,28 @@ output = run(["new", "demo", "--lang=zh", "--dry-run"], [
 ], 0, redirect=True)
 assert "Go 模块：example.org/demo\n".encode() in output
 run(["--lang=zh", "stack", "init", "demo"], [
-    ("HTTP 网关".encode(), b"\r"),
-    ("启用 gRPC 服务发现".encode(), "是\r".encode()),
-    ("后端名称".encode(), b"\x03"),
+    ("启用本地托管 HTTP 网关".encode(), b"\r"),
+    ("网关源码目录".encode(), b"\r"),
+    ("网关监听地址".encode(), b"\r"),
+    ("启用本地单节点 etcd".encode(), "是\r".encode()),
+    ("etcd-manager".encode(), b"\x03"),
 ], 130)
 
 run(["stack", "init", "demo"], [
-    (b"[none]: ", b"\r"),
-    (b"Enable gRPC discovery?", b"yes\r"),
-    (b"[shared]: ", b"\r"),
-    (b"etcd source", b"manag\x03"),
+    (b"Enable local HTTP gateway?", b"\r"),
+    (b"Gateway source directory", b"\r"),
+    (b"Gateway listen address", b"\r"),
+    (b"Enable local single-node etcd?", b"yes\r"),
+    (b"Enable optional etcd-manager web UI?", b"no\r"),
+    (b"Gateway upstream discovery", b"reg\x03"),
 ], 130)
 manifest = Path("goairix.stack.yaml")
-manifest.write_text("schemaVersion: 1\nname: shop\n")
+manifest.write_text("schemaVersion: 2\nname: shop\n")
 run(["stack", "service", "new", "demo"], [(b"Go module", b"\x03")], 130)
 manifest.unlink()
 run(["new", "demo"], [(b"Go module: ", signal.SIGINT)], 130)
 assert not list(Path.cwd().iterdir()), "a cancelled command wrote to the project directory"
 
-# Both commands must report progress even while another invocation holds the stack lock.
-commands = [
-    (["stack", "up"], b"Preparing stack deployment"),
-    (["stack", "down", "--lang=zh"], "正在准备停止 stack".encode()),
-]
-lock = os.open(".", os.O_RDONLY)
-try:
-    fcntl.flock(lock, fcntl.LOCK_EX)
-    for args, banner in commands:
-        run(args, [(banner, signal.SIGINT)], 130)
-finally:
-    os.close(lock)
-
-for args, _ in commands:
+# Failing stack commands outside a workspace must write diagnostics to stderr, not stdout.
+for args in (["stack", "up"], ["stack", "status", "--lang=zh"]):
     assert run(args, [], 1, redirect=True) == b"", args

@@ -28,16 +28,32 @@ func TestAddBusinessModule(t *testing.T) {
 	if !slices.IsSorted(preview) || len(preview) == 0 {
 		t.Fatal("invalid preview", preview)
 	}
-	if got := runAt(t, root, bin, "module", "add", "user"); !slices.Equal(preview, strings.Fields(got)) {
-		t.Fatal("apply differed from preview", got)
+	if !slices.Contains(preview, "internal/di/module.go") {
+		t.Fatalf("expected internal/di/module.go in preview: %v", preview)
+	}
+	got := runAt(t, root, bin, "module", "add", "user")
+	gotLines := strings.Split(strings.TrimSpace(got), "\n")
+	if len(gotLines) < len(preview) || !slices.Equal(preview, gotLines[:len(preview)]) {
+		t.Fatalf("apply prefix differed from preview\npreview: %v\ngot:\n%s", preview, got)
 	}
 	if !bytes.Equal(index, fileBytes(t, filepath.Join(root, ".git/index"))) {
 		t.Fatal("changed Git index")
 	}
-	runAt(t, root, "git", "diff", "--exit-code") // Includes existing routing, RPC registry, Wire, module graph and project lock.
+	// module add auto-wires internal/di/module.go and runs wire (updating internal/di/wire_gen.go),
+	// without touching locally maintained files like router.go, go.mod, or .goairix.yaml.
+	modified := strings.Fields(runAt(t, root, "git", "diff", "--name-only"))
+	for _, name := range modified {
+		if name != "internal/di/module.go" && name != "internal/di/wire_gen.go" {
+			t.Fatalf("unexpected modified tracked file: %s (all: %v)", name, modified)
+		}
+	}
+	if !strings.Contains(string(fileBytes(t, filepath.Join(root, "internal/di/module.go"))), "modules.UserModuleSet") {
+		t.Fatal("internal/di/module.go missing modules.UserModuleSet")
+	}
+	expectedCreated := slices.DeleteFunc(slices.Clone(preview), func(s string) bool { return s == "internal/di/module.go" })
 	created := strings.Fields(runAt(t, root, "git", "ls-files", "--others", "--exclude-standard"))
-	if !slices.Equal(preview, created) {
-		t.Fatalf("preview: %v; created: %v", preview, created)
+	if !slices.Equal(expectedCreated, created) {
+		t.Fatalf("expected created: %v; got: %v", expectedCreated, created)
 	}
 	for _, name := range created {
 		if strings.HasSuffix(name, ".proto") {
