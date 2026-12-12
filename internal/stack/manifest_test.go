@@ -79,6 +79,10 @@ func TestManifestValidation(t *testing.T) {
 			yaml: "schemaVersion: 2\nname: demo\ngateway:\n  enabled: true\n  discovery: registry\n",
 		},
 		{
+			name: "gateway configMode etcd without etcd",
+			yaml: "schemaVersion: 2\nname: demo\ngateway:\n  enabled: true\n  configMode: etcd\n",
+		},
+		{
 			name: "etcd configMode without etcd",
 			yaml: "schemaVersion: 2\nname: demo\nservices:\n  api:\n    path: ./api\n    configMode: etcd\n",
 		},

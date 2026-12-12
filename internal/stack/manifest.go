@@ -61,12 +61,13 @@ type EtcdUIImages struct {
 
 // Gateway configures the optional host-native local HTTP gateway.
 type Gateway struct {
-	Enabled   bool   `yaml:"enabled"`
-	Path      string `yaml:"path,omitempty"`
-	Repo      string `yaml:"repo,omitempty"`
-	Branch    string `yaml:"branch,omitempty"`
-	Listen    string `yaml:"listen,omitempty"`
-	Discovery string `yaml:"discovery,omitempty"`
+	Enabled    bool   `yaml:"enabled"`
+	Path       string `yaml:"path,omitempty"`
+	Repo       string `yaml:"repo,omitempty"`
+	Branch     string `yaml:"branch,omitempty"`
+	Listen     string `yaml:"listen,omitempty"`
+	Discovery  string `yaml:"discovery,omitempty"`
+	ConfigMode string `yaml:"configMode,omitempty"` // "" (auto: etcd if infra.etcd enabled, else local) | local | etcd
 }
 
 // Service binds one local Goairix service repository into the workspace.
@@ -170,6 +171,23 @@ func (m Manifest) EffectiveKeyPrefix() string {
 // ConfigKey returns the default etcd configuration key for a service alias.
 func (m Manifest) ConfigKey(alias string) string {
 	return m.EffectiveKeyPrefix() + "/config/" + alias
+}
+
+// GatewayConfigKey returns the etcd configuration key for the managed gateway.
+func (m Manifest) GatewayConfigKey() string {
+	return m.EffectiveKeyPrefix() + "/config/gateway.yaml"
+}
+
+// EffectiveGatewayConfigMode returns "etcd" or "local" for the managed gateway.
+// When omitted, it defaults to "etcd" if infra.etcd is enabled, otherwise "local".
+func (m Manifest) EffectiveGatewayConfigMode() string {
+	if m.Gateway != nil && strings.TrimSpace(m.Gateway.ConfigMode) != "" {
+		return strings.TrimSpace(m.Gateway.ConfigMode)
+	}
+	if m.EtcdEnabled() {
+		return "etcd"
+	}
+	return "local"
 }
 
 // HTTPRegistryPrefix returns the etcd HTTP registry prefix for the workspace.
@@ -325,6 +343,15 @@ func (m Manifest) Validate() error {
 			}
 		default:
 			return locale.Errorf("gateway.discovery must be static or registry", "gateway.discovery 必须为 static 或 registry")
+		}
+		switch strings.TrimSpace(m.Gateway.ConfigMode) {
+		case "", "local":
+		case "etcd":
+			if !m.EtcdEnabled() {
+				return locale.Errorf("gateway.configMode=etcd requires infra.etcd.enabled: true", "gateway.configMode 为 etcd 时必须开启 infra.etcd.enabled: true")
+			}
+		default:
+			return locale.Errorf("gateway.configMode must be local or etcd", "gateway.configMode 必须为 local 或 etcd")
 		}
 		if err := (Service{Repo: m.Gateway.Repo, Branch: m.Gateway.Branch}).ValidateSource(); err != nil {
 			return locale.Errorf("gateway: %w", "gateway：%w", err)

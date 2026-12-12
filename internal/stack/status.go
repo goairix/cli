@@ -37,6 +37,8 @@ type GatewayStatus struct {
 	Path         string `json:"path"`
 	Listen       string `json:"listen"`
 	Discovery    string `json:"discovery"`
+	ConfigMode   string `json:"config_mode"`
+	ConfigKey    string `json:"config_key,omitempty"`
 	Running      bool   `json:"running"`
 	PID          int    `json:"pid,omitempty"`
 	Ready        bool   `json:"ready"`
@@ -112,9 +114,13 @@ func CollectStatus(ctx context.Context, root string) (WorkspaceStatus, error) {
 			Path:         plan.Gateway.Binding.Path,
 			Listen:       listen,
 			Discovery:    m.Gateway.EffectiveDiscovery(),
+			ConfigMode:   m.EffectiveGatewayConfigMode(),
 			Running:      running,
 			PendingClone: plan.Gateway.PendingClone,
 			Ready:        tcpReachable(listen),
+		}
+		if gs.ConfigMode == "etcd" {
+			gs.ConfigKey = m.GatewayConfigKey()
 		}
 		if running {
 			gs.PID = rec.PID
@@ -183,8 +189,12 @@ func Status(ctx context.Context, root string, lang locale.Language, out io.Write
 	if g := report.Gateway; g != nil {
 		state := formatRunState(lang, g.Running, g.Ready, g.PID, g.PendingClone)
 		gitInfo := formatGitInfo(g.GitBranch, g.GitDirty)
-		if _, err := fmt.Fprintf(out, lang.Text("Gateway: %s [%s] listen=http://%s discovery=%s%s\n", "托管网关：%s [%s] 地址=http://%s 发现=%s%s\n"),
-			g.Path, state, g.Listen, g.Discovery, gitInfo); err != nil {
+		cfgInfo := "config=" + g.ConfigMode
+		if g.ConfigKey != "" {
+			cfgInfo += "(" + g.ConfigKey + ")"
+		}
+		if _, err := fmt.Fprintf(out, lang.Text("Gateway: %s [%s] listen=http://%s discovery=%s %s%s\n", "托管网关：%s [%s] 地址=http://%s 发现=%s %s%s\n"),
+			g.Path, state, g.Listen, g.Discovery, cfgInfo, gitInfo); err != nil {
 			return err
 		}
 	}

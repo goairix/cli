@@ -75,9 +75,10 @@ func resolveGateway(root string, g *Gateway, services []ServicePlan) (*ServicePl
 	return p, nil
 }
 
-// SynthesizeGatewayConfig produces the runtime gateway.yaml for the host-native local gateway.
+// SynthesizeGatewayConfig produces the full gateway YAML (for local runs or etcd sync) and the
+// bootstrap runtime YAML passed via -config to the host-native gateway process.
 // Static upstreams point directly to 127.0.0.1:<assignedHTTPPort>; registry mode points to local etcd.
-func SynthesizeGatewayConfig(p WorkspacePlan, ports AllocatedPorts) ([]byte, error) {
+func SynthesizeGatewayConfig(p WorkspacePlan, ports AllocatedPorts) (fullYAML, runtimeYAML []byte, err error) {
 	m := p.Manifest
 	g := m.Gateway
 	routes := []any{}
@@ -97,12 +98,12 @@ func SynthesizeGatewayConfig(p WorkspacePlan, ports AllocatedPorts) ([]byte, err
 		"server": map[string]any{"listen": g.EffectiveListen()},
 		"routes": routes,
 	}
+	etcdURL := fmt.Sprintf("http://127.0.0.1:%d", ports.Etcd)
 	if g.EffectiveDiscovery() == "registry" {
-		etcdAddr := fmt.Sprintf("127.0.0.1:%d", ports.Etcd)
 		cfg["discovery"] = map[string]any{
 			"type": "etcd",
 			"etcd": map[string]any{
-				"endpoints": []string{etcdAddr},
+				"endpoints": []string{etcdURL},
 				"prefix":    m.HTTPRegistryPrefix(),
 				"username":  "",
 				"password":  "",
@@ -126,10 +127,9 @@ func SynthesizeGatewayConfig(p WorkspacePlan, ports AllocatedPorts) ([]byte, err
 		}
 	}
 	if p.Gateway != nil && len(p.Gateway.Config) > 0 {
-		var err error
 		cfg, err = mergeGatewayConfig(p.Gateway.Config, cfg, g)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	}
 	// Ensure Viper decodes an empty static service map instead of dropping it.
@@ -140,5 +140,27 @@ func SynthesizeGatewayConfig(p WorkspacePlan, ports AllocatedPorts) ([]byte, err
 			}
 		}
 	}
-	return yaml.Marshal(cfg)
+	fullYAML, err = yaml.Marshal(cfg)
+	if err != nil {
+		return nil, nil, err
+	}
+	if m.EffectiveGatewayConfigMode() == "etcd" {
+		bootstrap := map[string]any{
+			"config_center": map[string]any{
+				"type": "etcd",
+				"etcd": map[string]any{
+					"endpoints": []string{etcdURL},
+					"key":       m.GatewayConfigKey(),
+					"username":  "",
+					"password":  "",
+				},
+			},
+		}
+		runtimeYAML, err = yaml.Marshal(bootstrap)
+		if err != nil {
+			return nil, nil, err
+		}
+		return fullYAML, runtimeYAML, nil
+	}
+	return fullYAML, fullYAML, nil
 }

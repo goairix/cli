@@ -195,7 +195,7 @@ func TestManagedGatewayCheckout(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg, err := SynthesizeGatewayConfig(p, AllocatedPorts{Services: map[string]ServicePorts{}})
+	cfg, _, err := SynthesizeGatewayConfig(p, AllocatedPorts{Services: map[string]ServicePorts{}})
 	if err != nil || !strings.Contains(string(cfg), "47s") || fixtureGit(t, edge, "branch", "--show-current") != "local" {
 		t.Fatalf("local source: %s, %v", cfg, err)
 	}

@@ -29,11 +29,11 @@ func TestSynthesizeGatewayConfigStaticAndRegistry(t *testing.T) {
 		Etcd:     2379,
 		Services: map[string]ServicePorts{"order": {HTTP: 18081}},
 	}
-	raw, err := SynthesizeGatewayConfig(plan, ports)
+	full, runtimeYAML, err := SynthesizeGatewayConfig(plan, ports)
 	if err != nil {
 		t.Fatal(err)
 	}
-	doc, err := decodeDocument(raw)
+	doc, err := decodeDocument(full)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -51,14 +51,25 @@ func TestSynthesizeGatewayConfigStaticAndRegistry(t *testing.T) {
 	if u["host"] != "127.0.0.1" || u["port"] != 18081 {
 		t.Fatalf("unexpected static upstream: %v", u)
 	}
-
-	// Switch to registry mode and verify etcd endpoints and prefix.
-	plan.Manifest.Gateway.Discovery = "registry"
-	raw, err = SynthesizeGatewayConfig(plan, ports)
+	// With infra.etcd enabled and configMode omitted, gateway defaults to etcd bootstrap config.
+	bootDoc, err := decodeDocument(runtimeYAML)
 	if err != nil {
 		t.Fatal(err)
 	}
-	doc, err = decodeDocument(raw)
+	if got := at(bootDoc, "config_center.type"); got != "etcd" {
+		t.Fatalf("bootstrap config_center.type = %v, want etcd", got)
+	}
+	if got := at(bootDoc, "config_center.etcd.key"); got != "/shop-dev/config/gateway.yaml" {
+		t.Fatalf("bootstrap config_center.etcd.key = %v", got)
+	}
+
+	// Switch to registry mode and verify etcd endpoints and prefix.
+	plan.Manifest.Gateway.Discovery = "registry"
+	full, _, err = SynthesizeGatewayConfig(plan, ports)
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc, err = decodeDocument(full)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -67,6 +78,16 @@ func TestSynthesizeGatewayConfigStaticAndRegistry(t *testing.T) {
 	}
 	if got := at(doc, "discovery.etcd.prefix"); got != "/shop-dev/http/" {
 		t.Fatalf("discovery.etcd.prefix = %v", got)
+	}
+
+	// Explicit configMode=local keeps runtimeYAML identical to full config even when etcd is enabled.
+	plan.Manifest.Gateway.ConfigMode = "local"
+	full, runtimeYAML, err = SynthesizeGatewayConfig(plan, ports)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(full) != string(runtimeYAML) {
+		t.Fatalf("expected runtimeYAML == full in local mode")
 	}
 }
 

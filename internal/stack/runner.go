@@ -176,10 +176,17 @@ func Up(ctx context.Context, root string, opts UpOptions, lang locale.Language, 
 	}
 
 	if m.GatewayEnabled() && plan.Gateway != nil {
-		gwCfgPath, err := writeGatewayRuntimeConfig(root, plan, ports)
+		gwCfgPath, gwFullYAML, err := writeGatewayRuntimeConfig(root, plan, ports)
 		if err != nil {
 			_ = store.save(root)
 			return err
+		}
+		if m.EffectiveGatewayConfigMode() == "etcd" {
+			etcdAddr := fmt.Sprintf("127.0.0.1:%d", ports.Etcd)
+			if err := syncEtcdConfig(ctx, etcdAddr, m.GatewayConfigKey(), gwFullYAML); err != nil {
+				_ = store.save(root)
+				return err
+			}
 		}
 		if shouldStart("gateway") {
 			goRoot, err := ensureSDK()
@@ -247,9 +254,15 @@ func Restart(ctx context.Context, root, alias string, lang locale.Language, out 
 		if plan.Gateway == nil {
 			return locale.Errorf("managed gateway is not configured", "未配置托管网关")
 		}
-		gwCfgPath, err := writeGatewayRuntimeConfig(root, plan, ports)
+		gwCfgPath, gwFullYAML, err := writeGatewayRuntimeConfig(root, plan, ports)
 		if err != nil {
 			return err
+		}
+		if m.EffectiveGatewayConfigMode() == "etcd" {
+			etcdAddr := fmt.Sprintf("127.0.0.1:%d", ports.Etcd)
+			if err := syncEtcdConfig(ctx, etcdAddr, m.GatewayConfigKey(), gwFullYAML); err != nil {
+				return err
+			}
 		}
 		writeProgress(out, lang, "Rebuilding and restarting gateway…\n", "正在重新编译并重启托管网关…\n")
 		rec, err := buildAndStartGateway(ctx, root, goRoot, *plan.Gateway, m.Gateway.EffectiveListen(), gwCfgPath, store.Processes["gateway"])
@@ -372,7 +385,7 @@ func ResolveServiceEnv(root, alias string) (ServiceEnv, error) {
 		return ServiceEnv{}, err
 	}
 	if alias == "gateway" && m.GatewayEnabled() && plan.Gateway != nil {
-		cfgPath, err := writeGatewayRuntimeConfig(root, plan, ports)
+		cfgPath, _, err := writeGatewayRuntimeConfig(root, plan, ports)
 		if err != nil {
 			return ServiceEnv{}, err
 		}
@@ -439,20 +452,20 @@ func writeServiceRuntimeConfig(root string, plan WorkspacePlan, s ServicePlan, p
 	return cfgPath, fullYAML, nil
 }
 
-func writeGatewayRuntimeConfig(root string, plan WorkspacePlan, ports AllocatedPorts) (string, error) {
-	data, err := SynthesizeGatewayConfig(plan, ports)
+func writeGatewayRuntimeConfig(root string, plan WorkspacePlan, ports AllocatedPorts) (string, []byte, error) {
+	fullYAML, runtimeYAML, err := SynthesizeGatewayConfig(plan, ports)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	runDir := filepath.Join(root, ".goairix", "run")
 	if err := os.MkdirAll(runDir, 0700); err != nil {
-		return "", err
+		return "", nil, err
 	}
 	cfgPath := filepath.Join(runDir, "gateway.yaml")
-	if err := os.WriteFile(cfgPath, data, 0600); err != nil {
-		return "", err
+	if err := os.WriteFile(cfgPath, runtimeYAML, 0600); err != nil {
+		return "", nil, err
 	}
-	return cfgPath, nil
+	return cfgPath, fullYAML, nil
 }
 
 func resolveBuildGo(ctx context.Context, root string) (string, error) {
