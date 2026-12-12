@@ -526,6 +526,14 @@ func (p *stackPrompts) initStack(m *stack.Manifest, infraFromFlag bool) error {
 			_ = applyInfraSelection(m, selected, false)
 		}
 	}
+	if m.PostgresEnabled() || m.MySQLEnabled() || m.RedisEnabled() || m.RabbitMQEnabled() || m.MinIOEnabled() {
+		if p.yes(p.lang.Text(
+			"Customize middleware settings (external instance, custom image, port, credentials)?",
+			"自定义中间件配置（外部实例、自定义镜像、端口、账号密码）？",
+		), false) {
+			p.customizeMiddlewares(m)
+		}
+	}
 	if m.GoModulePrefix == "" {
 		m.GoModulePrefix = p.askValidated(p.lang.Text("Go module prefix for new services (optional)", "新服务的 Go 模块前缀（可选）"), "", stack.NormalizeGoModulePrefix)
 	}
@@ -536,6 +544,108 @@ func (p *stackPrompts) initStack(m *stack.Manifest, infraFromFlag bool) error {
 		return p.err
 	}
 	return m.Validate()
+}
+
+func (p *stackPrompts) askOptionalPort(label string, fallback int) int {
+	def := ""
+	if fallback > 0 {
+		def = strconv.Itoa(fallback)
+	}
+	raw := p.askValidated(label, def, func(v string) (string, error) {
+		if v == "" {
+			return "", nil
+		}
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 || n > 65535 {
+			return "", locale.Errorf("invalid port %q (must be 1-65535)", "端口 %q 无效（范围 1-65535）", v)
+		}
+		return v, nil
+	})
+	if raw == "" {
+		return 0
+	}
+	n, _ := strconv.Atoi(raw)
+	return n
+}
+
+func (p *stackPrompts) askNoSpace(label, fallback string) string {
+	return p.askValidated(label, fallback, func(v string) (string, error) {
+		if strings.ContainsAny(v, " \t\r\n") {
+			return "", locale.Errorf("value %q must not contain whitespace", "输入 %q 不能包含空白字符", v)
+		}
+		return v, nil
+	})
+}
+
+func (p *stackPrompts) customizeMiddlewares(m *stack.Manifest) {
+	if m.PostgresEnabled() {
+		pg := m.Infra.Postgres
+		pg.External = p.yes(p.lang.Text("Use external PostgreSQL instance (no local container)?", "PostgreSQL 使用外部已有实例（不启动本地容器）？"), false)
+		if pg.External {
+			pg.Host = p.askNoSpace(p.lang.Text("PostgreSQL host", "PostgreSQL 主机地址"), "127.0.0.1")
+			pg.Port = p.askOptionalPort(p.lang.Text("PostgreSQL port", "PostgreSQL 端口"), 5432)
+		} else {
+			pg.Image = p.askNoSpace(p.lang.Text("PostgreSQL image (empty = postgres:17-alpine)", "PostgreSQL 镜像（留空默认 postgres:17-alpine）"), "")
+			pg.Port = p.askOptionalPort(p.lang.Text("PostgreSQL host port (empty = auto)", "PostgreSQL 本地端口（留空自动分配）"), 0)
+		}
+		pg.Username = p.askNoSpace(p.lang.Text("PostgreSQL username (empty = postgres)", "PostgreSQL 用户名（留空默认 postgres）"), "")
+		pg.Password = p.ask(p.lang.Text("PostgreSQL password (empty = postgres)", "PostgreSQL 密码（留空默认 postgres）"), "")
+	}
+	if m.MySQLEnabled() {
+		my := m.Infra.MySQL
+		my.External = p.yes(p.lang.Text("Use external MySQL instance (no local container)?", "MySQL 使用外部已有实例（不启动本地容器）？"), false)
+		if my.External {
+			my.Host = p.askNoSpace(p.lang.Text("MySQL host", "MySQL 主机地址"), "127.0.0.1")
+			my.Port = p.askOptionalPort(p.lang.Text("MySQL port", "MySQL 端口"), 3306)
+		} else {
+			my.Image = p.askNoSpace(p.lang.Text("MySQL image (empty = mysql:8.4)", "MySQL 镜像（留空默认 mysql:8.4）"), "")
+			my.Port = p.askOptionalPort(p.lang.Text("MySQL host port (empty = auto)", "MySQL 本地端口（留空自动分配）"), 0)
+		}
+		my.Username = p.askNoSpace(p.lang.Text("MySQL username (empty = root)", "MySQL 用户名（留空默认 root）"), "")
+		my.Password = p.ask(p.lang.Text("MySQL password (empty = mysql)", "MySQL 密码（留空默认 mysql）"), "")
+	}
+	if m.RedisEnabled() {
+		rd := m.Infra.Redis
+		rd.External = p.yes(p.lang.Text("Use external Redis instance (no local container)?", "Redis 使用外部已有实例（不启动本地容器）？"), false)
+		if rd.External {
+			rd.Host = p.askNoSpace(p.lang.Text("Redis host", "Redis 主机地址"), "127.0.0.1")
+			rd.Port = p.askOptionalPort(p.lang.Text("Redis port", "Redis 端口"), 6379)
+		} else {
+			rd.Image = p.askNoSpace(p.lang.Text("Redis image (empty = redis:7-alpine)", "Redis 镜像（留空默认 redis:7-alpine）"), "")
+			rd.Port = p.askOptionalPort(p.lang.Text("Redis host port (empty = auto)", "Redis 本地端口（留空自动分配）"), 0)
+		}
+		rd.Password = p.ask(p.lang.Text("Redis password (optional)", "Redis 密码（可选）"), "")
+	}
+	if m.RabbitMQEnabled() {
+		mq := m.Infra.RabbitMQ
+		mq.External = p.yes(p.lang.Text("Use external RabbitMQ instance (no local container)?", "RabbitMQ 使用外部已有实例（不启动本地容器）？"), false)
+		if mq.External {
+			mq.Host = p.askNoSpace(p.lang.Text("RabbitMQ host", "RabbitMQ 主机地址"), "127.0.0.1")
+			mq.Port = p.askOptionalPort(p.lang.Text("RabbitMQ AMQP port", "RabbitMQ AMQP 端口"), 5672)
+		} else {
+			mq.Image = p.askNoSpace(p.lang.Text("RabbitMQ image (empty = rabbitmq:4-management-alpine)", "RabbitMQ 镜像（留空默认 rabbitmq:4-management-alpine）"), "")
+			mq.Port = p.askOptionalPort(p.lang.Text("RabbitMQ AMQP host port (empty = auto)", "RabbitMQ 本地 AMQP 端口（留空自动分配）"), 0)
+			mq.UIPort = p.askOptionalPort(p.lang.Text("RabbitMQ management UI port (empty = auto)", "RabbitMQ 管理页面端口（留空自动分配）"), 0)
+		}
+		mq.Username = p.askNoSpace(p.lang.Text("RabbitMQ username (empty = guest)", "RabbitMQ 用户名（留空默认 guest）"), "")
+		mq.Password = p.ask(p.lang.Text("RabbitMQ password (empty = guest)", "RabbitMQ 密码（留空默认 guest）"), "")
+		mq.VHost = p.askNoSpace(p.lang.Text("RabbitMQ vhost (empty = /)", "RabbitMQ vhost（留空默认 /）"), "")
+	}
+	if m.MinIOEnabled() {
+		mi := m.Infra.MinIO
+		mi.External = p.yes(p.lang.Text("Use external MinIO/S3 instance (no local container)?", "MinIO 使用外部已有实例（不启动本地容器）？"), false)
+		if mi.External {
+			mi.Host = p.askNoSpace(p.lang.Text("MinIO host", "MinIO 主机地址"), "127.0.0.1")
+			mi.Port = p.askOptionalPort(p.lang.Text("MinIO API port", "MinIO API 端口"), 9000)
+		} else {
+			mi.Image = p.askNoSpace(p.lang.Text("MinIO image (empty = minio/minio:latest)", "MinIO 镜像（留空默认 minio/minio:latest）"), "")
+			mi.Port = p.askOptionalPort(p.lang.Text("MinIO API host port (empty = auto)", "MinIO 本地 API 端口（留空自动分配）"), 0)
+			mi.UIPort = p.askOptionalPort(p.lang.Text("MinIO console port (empty = auto)", "MinIO 控制台端口（留空自动分配）"), 0)
+		}
+		mi.AccessKey = p.askNoSpace(p.lang.Text("MinIO access key (empty = minioadmin)", "MinIO AccessKey（留空默认 minioadmin）"), "")
+		mi.SecretKey = p.ask(p.lang.Text("MinIO secret key (empty = minioadmin)", "MinIO SecretKey（留空默认 minioadmin）"), "")
+		mi.Bucket = p.askNoSpace(p.lang.Text("MinIO default bucket (empty = workspace name)", "MinIO 默认 Bucket（留空默认工作区名）"), "")
+	}
 }
 
 func (p *stackPrompts) grpcTargets(m stack.Manifest, s *stack.Service) {

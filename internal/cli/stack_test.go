@@ -516,8 +516,8 @@ func TestInteractivePromptsRetryInvalidInputs(t *testing.T) {
 		// gateway: maybe (invalid) -> yes -> path: default -> listen: bad (invalid) -> 127.0.0.1:8080
 		// etcd: yes -> ui: no
 		// discovery: nope (invalid) -> registry -> configMode: nope (invalid) -> etcd
-		// middlewares: badmw (invalid) -> postgres,redis -> prefix: "" -> goproxy: ftp://bad (invalid) -> https://goproxy.cn,direct
-		answers := "maybe\nyes\n\nbad\n127.0.0.1:8080\nyes\nno\nnope\nregistry\nnope\netcd\nbadmw\npostgres,redis\n\nftp://bad\nhttps://goproxy.cn,direct\n"
+		// middlewares: badmw (invalid) -> postgres,redis -> customize: no -> prefix: "" -> goproxy: ftp://bad (invalid) -> https://goproxy.cn,direct
+		answers := "maybe\nyes\n\nbad\n127.0.0.1:8080\nyes\nno\nnope\nregistry\nnope\netcd\nbadmw\npostgres,redis\nno\n\nftp://bad\nhttps://goproxy.cn,direct\n"
 		if err := Run(t.Context(), parent, []string{"stack", "init", "shop", "--lang=zh"}, strings.NewReader(answers), &out, true); err != nil {
 			t.Fatalf("expected recovery in stack init, got err=%v\nout=%s", err, out.String())
 		}
@@ -527,6 +527,39 @@ func TestInteractivePromptsRetryInvalidInputs(t *testing.T) {
 		}
 		if m.Gateway == nil || m.Gateway.Listen != "127.0.0.1:8080" || m.Gateway.Discovery != "registry" || m.Gateway.ConfigMode != "etcd" || m.GoProxy != "https://goproxy.cn,direct" || !m.PostgresLocal() || !m.RedisLocal() {
 			t.Fatalf("unexpected manifest: %+v", m)
+		}
+	})
+
+	t.Run("stack-init-customize-middlewares", func(t *testing.T) {
+		parent := t.TempDir()
+		var out bytes.Buffer
+		// gateway: no -> etcd: no -> middlewares: postgres,redis,rabbitmq -> customize: yes
+		// postgres: local (no), custom image, invalid port 99999 -> 15432, user dev, pass devpw
+		// redis: external (yes), host 10.0.0.8, port 6379, pass rpw
+		// rabbitmq: local (no), default image, port 15672, uiPort 25672, user rmq, pass mqpw, vhost /dev
+		// prefix: "", goproxy: ""
+		answers := strings.Join([]string{
+			"no", "no", "postgres,redis,rabbitmq", "yes",
+			"no", "mirror.example.com/postgres:17", "99999", "15432", "dev", "devpw",
+			"yes", "10.0.0.8", "6379", "rpw",
+			"no", "", "15672", "25672", "rmq", "mqpw", "/dev",
+			"", "",
+		}, "\n") + "\n"
+		if err := Run(t.Context(), parent, []string{"stack", "init", "custom", "--lang=zh"}, strings.NewReader(answers), &out, true); err != nil {
+			t.Fatalf("customize middlewares failed: %v\nout=%s", err, out.String())
+		}
+		m, err := stack.Load(filepath.Join(parent, "custom"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if m.Infra == nil || m.Infra.Postgres == nil || m.Infra.Postgres.External || m.Infra.Postgres.Image != "mirror.example.com/postgres:17" || m.Infra.Postgres.Port != 15432 || m.Infra.Postgres.Username != "dev" || m.Infra.Postgres.Password != "devpw" {
+			t.Fatalf("unexpected postgres: %+v", m.Infra.Postgres)
+		}
+		if m.Infra.Redis == nil || !m.Infra.Redis.External || m.Infra.Redis.Host != "10.0.0.8" || m.Infra.Redis.Port != 6379 || m.Infra.Redis.Password != "rpw" {
+			t.Fatalf("unexpected redis: %+v", m.Infra.Redis)
+		}
+		if m.Infra.RabbitMQ == nil || m.Infra.RabbitMQ.External || m.Infra.RabbitMQ.Port != 15672 || m.Infra.RabbitMQ.UIPort != 25672 || m.Infra.RabbitMQ.Username != "rmq" || m.Infra.RabbitMQ.Password != "mqpw" || m.Infra.RabbitMQ.VHost != "/dev" {
+			t.Fatalf("unexpected rabbitmq: %+v", m.Infra.RabbitMQ)
 		}
 	})
 
