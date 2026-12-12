@@ -20,20 +20,27 @@ goairix help
 | --- | --- | --- |
 | 任意目录 | `goairix completion <zsh\|bash\|powershell>` | 输出对应 shell 的 Tab 补全脚本 |
 | 任意目录 | `goairix version [--json]` | 查看 CLI 和模板版本（可选 JSON 输出） |
-| 任意已有目录 | `goairix skill install [--dir <path>]` | 安装项目级 AI 技能，默认写入当前目录 |
+| 任意已有目录 | `goairix skill install [--dir <path>] [--update]` | 安装或覆盖升级项目级 AI 技能，默认写入当前目录 |
+| 任意目录 | `goairix doctor [--json]` | 诊断本机开发工具链（Go/Git/wire/golangci-lint/buf/Docker） |
 | 服务的父目录 | `goairix new <name> --go-module <path> [--components <list>] [--dry-run]` | 创建一个独立服务 |
 | 服务根目录 | `goairix add <component...> [--dry-run]` | 追加一个或多个组件 |
-| 服务根目录 | `goairix module add <name> [--dry-run]` | 创建一个业务模块 |
+| 服务根目录 | `goairix upgrade [--dry-run]` | 基于三方合并将服务框架层安全升级到最新模板（保护业务改动） |
+| 服务根目录 | `goairix module add <name> [--dry-run] [--no-wire]` | 创建 DDD 业务模块并自动注册到 `internal/di/module.go` |
+| 服务根目录 | `goairix dev [--config <path>] [--no-watch]` | 本机热重载运行当前服务 |
+| 服务根目录 | `goairix gen` | 统一执行 Wire 与（若启用 `grpc-server`）Buf Proto 生成 |
+| 服务根目录 | `goairix check [--json]` | 检查 DDD 分层依赖红线、模板版本、AI 技能与 Hooks 状态 |
 | stack 的父目录 | `goairix stack init <name> [--go-module-prefix <prefix>]` | 创建本地多微服务开发工作区清单（`schemaVersion: 2`） |
 | stack 根目录 | `goairix stack service add <path> [--as <alias>] [--repo ... --branch ...] [--dry-run]` | 登记已有服务 |
 | stack 根目录 | `goairix stack service new <name> [--go-module <path>] [--components <list>] [--dir <path>] [--dry-run]` | 生成服务并登记 |
 | stack 根目录 | `goairix stack service remove <alias>` | 从清单移除服务登记（保留源码目录） |
 | stack 根目录 | `goairix stack sync` | 拉齐工作区中缺失的服务/网关 Git 仓库 |
-| stack 根目录 | `goairix stack up [alias...] [--exclude <list>]` | 本机原生启动工作区服务与网关（按需启动单节点 etcd） |
+| stack 根目录 | `goairix stack up [alias...] [--exclude <list>] [--watch]` | 本机原生启动工作区服务与网关（`--watch` 开启热重载） |
 | stack 根目录 | `goairix stack restart <alias\|gateway>` | 秒级重新编译并重启单个服务或托管网关 |
 | stack 根目录 | `goairix stack status [--json]` | 查看工作区服务运行状态、本地端口、路由与 Git 状态 |
 | stack 根目录 | `goairix stack logs [target] [-f\|--follow] [--tail <n>]` | 查看单个服务、网关、etcd 或聚合日志 |
 | stack 根目录 | `goairix stack env <alias\|gateway> [--format shell\|env\|json]` | 输出供本机独立运行或 IDE 断点调试使用的参数和环境变量 |
+| stack 根目录 | `goairix stack test\|lint\|gen [alias...]` | 批量对工作区全部或指定服务运行测试、Lint 或代码生成 |
+| stack 根目录 | `goairix stack check [--json]` | 全工作区巡检 DDD 分层合规性、模板版本与 `goairix/*` 依赖漂移 |
 | stack 根目录 | `goairix stack down [--clean]` | 停止本地进程与底座（`--clean` 同时清理本地数据与缓存） |
 
 交互模式按回车接受方括号中的默认值，可用退格键修改输入，按 Ctrl+C 退出向导。自动化脚本使用完整参数。表中 `[ ]` 表示可选参数，执行时省略方括号。
@@ -153,7 +160,37 @@ goairix module add user --dry-run
 goairix module add user
 ```
 
-生成内容覆盖领域层、应用层、对应协议适配器及 `internal/di/modules/user.go`。
+生成内容覆盖领域层、应用层、对应协议适配器及 `internal/di/modules/user.go`，并自动通过 AST 将 `modules.UserModuleSet` 注册到 `internal/di/module.go`（默认自动尝试执行 `wire`，可用 `--no-wire` 跳过）。
+
+## 日常开发与规范治理
+
+```sh
+# 诊断本机工具链环境
+goairix doctor
+
+# 单服务本机热重载开发（编译失败自动保留旧进程）
+goairix dev
+
+# 统一执行 Wire 与 Proto 代码生成
+goairix gen
+
+# 检查 DDD 分层依赖红线、模板版本与规范状态
+goairix check
+
+# 安全升级旧项目模板到最新对齐 app 的基线（三方合并，保护业务代码）
+goairix upgrade --dry-run
+goairix upgrade
+```
+
+在多微服务工作区根目录可执行跨服务统一开发与巡检：
+
+```sh
+goairix stack up --watch     # 多服务文件监听热重载
+goairix stack test           # 批量测试工作区服务
+goairix stack lint           # 批量 Lint
+goairix stack gen            # 批量生成 Wire / Proto
+goairix stack check          # 巡检全工作区 DDD 合规性与 goairix/* 依赖漂移
+```
 
 ## 本地多微服务工作区
 

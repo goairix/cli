@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/goairix/cli/internal/locale"
@@ -234,6 +235,14 @@ func RunSingleDev(ctx context.Context, serviceDir string, opts DevOptions, lang 
 		exe = ".exe"
 	}
 	binPath := filepath.Join(tmpDir, p.Name+exe)
+
+	var outMu sync.Mutex
+	if out != nil {
+		out = &lockedWriter{w: out, mu: &outMu}
+	}
+	if errOut != nil {
+		errOut = &lockedWriter{w: errOut, mu: &outMu}
+	}
 
 	var currentPID int
 	stopCurrent := func() {

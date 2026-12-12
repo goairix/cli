@@ -11,8 +11,9 @@ description: 用 goairix CLI 创建 Go 服务、追加组件和 DDD 模块，或
 
 - 创建独立服务时，从父目录运行 `goairix new greeter --go-module example.com/team/greeter --components http`，把示例 module 换成调用方指定的路径。创建独立服务及工作区服务时，省略 `--components` 等同于 `--components=base`（HTTP 和健康检查）；用 `--components=base,redis` 可再加 Redis；用 `--components=full` 可一次选中全部组件（与 `goairix/app` 的基础设施与协议布局一致）。目标目录须尚未存在。
 - 追加组件时，在服务根目录运行 `goairix add health redis --dry-run` 查看变更，再去掉 `--dry-run` 执行。这里组件名用空格分隔。CLI 按项目记录的模板版本与 SHA-256 合并代码。遇到冲突时检查报告中的本地改动，保留 `.goairix.yaml` 的模板锁。
-- 添加业务模块时，运行 `goairix module add user --dry-run`，确认后执行 `goairix module add user`。生成内容包括应用层、领域层、所选入口的适配器和 Wire provider。需要对外提供用例时，在当前模板的 `internal/di/module.go` 中将 `modules.UserModuleSet` 加入 `ModulesSet`，接入对应处理器并注册路由或 RPC 方法，再运行 `make wire` 和 `make test`。`make test` 会关闭 Go workspace，选择了 `grpc-server` 时会分别测试 `api/` 契约模块和服务主模块。
-- `new`、`add` 和 `module add` 均支持 `--dry-run`。
+- 添加业务模块时，运行 `goairix module add user --dry-run`，确认后执行 `goairix module add user`。生成内容包括应用层、领域层、所选入口的适配器和 Wire provider，并自动将 `modules.UserModuleSet` 注册到 `internal/di/module.go`（默认尝试运行 `wire`，可用 `--no-wire` 跳过）。完成业务实现后运行 `goairix gen` 和 `make test`。
+- 日常开发与规范命令：`goairix dev`（单服务本机热重载）、`goairix gen`（统一执行 Wire / Buf Proto 生成）、`goairix check [--json]`（检查 DDD 分层红线与模板状态）、`goairix doctor`（诊断工具链）、`goairix upgrade [--dry-run]`（安全三方升级框架层模板）。
+- `new`、`add`、`upgrade` 和 `module add` 均支持 `--dry-run`。
 
 ## 管理本地多微服务开发工作区（stack）
 
@@ -26,8 +27,9 @@ description: 用 goairix CLI 创建 Go 服务、追加组件和 DDD 模块，或
 | 在工作区中创建供团队检出的服务 | `goairix stack service new catalog --go-module example.com/team/catalog --components http,grpc-server,config-center --repo https://github.com/YOUR-ORG/catalog.git --branch main --dry-run` |
 | 从清单移除服务登记（保留源码） | `goairix stack service remove catalog` |
 | 拉齐清单中缺失的服务/网关仓库 | `goairix stack sync` |
-| 本机启动、重启、查状态、看日志、停止 | `goairix stack up`、`goairix stack restart <目标>`、`goairix stack status [--json]`、`goairix stack logs [目标]`、`goairix stack down [--clean]` |
+| 本机启动、热重载、重启、查状态、看日志、停止 | `goairix stack up [--watch]`、`goairix stack restart <目标>`、`goairix stack status [--json]`、`goairix stack logs [目标]`、`goairix stack down [--clean]` |
 | 输出 IDE 断点调试参数与环境变量 | `goairix stack env <别名\|gateway> [--format shell\|env\|json]` |
+| 跨服务批量测试、Lint、代码生成与规范漂移巡检 | `goairix stack test\|lint\|gen [别名...]`、`goairix stack check [--json]` |
 
 - 托管网关和业务服务均**本机原生编译运行**，统一使用 `127.0.0.1` 回环端口（自动分配并持久化在 `.goairix/ports.json`）。纯静态上游联调无需 Docker。
 - 启用 `infra.etcd.enabled: true` 时由 Docker Compose 启动单节点本地 etcd；如需在浏览器查看 etcd 内容，可显式开启 `infra.etcd.ui: true`（默认关闭）。
@@ -35,4 +37,4 @@ description: 用 goairix CLI 创建 Go 服务、追加组件和 DDD 模块，或
 - 需要在 IDE 中对单个服务打断点调试时，运行 `goairix stack up --exclude catalog` 启动其余服务与网关，再运行 `goairix stack env catalog` 获取 `-config` 与环境变量，在 IDE 中直接启动调试即可。
 - 停止工作区使用 `goairix stack down`；需要清空本地 etcd 数据卷和 `.goairix/` 运行缓存时执行 `goairix stack down --clean`。
 
-已有目录用 `goairix skill install` 安装本技能。完整选项见[使用手册](https://github.com/goairix/cli/blob/main/docs/user-guide.md)。
+已有目录用 `goairix skill install` 安装本技能，升级可用 `goairix skill install --update`。完整选项见[使用手册](https://github.com/goairix/cli/blob/main/docs/user-guide.md)。
