@@ -112,10 +112,15 @@ func (p *Pack) Render(project Project) (map[string]File, error) {
 		}
 		files[f.Target] = File{b, f.Mode}
 	}
-	record, err := yaml.Marshal(project)
-	if err != nil {
+	var recBuf bytes.Buffer
+	enc := yaml.NewEncoder(&recBuf)
+	enc.SetIndent(2)
+	if err := enc.Encode(project); err != nil {
 		return nil, err
 	}
-	files[".goairix.yaml"] = File{record, 0644}
+	if err := enc.Close(); err != nil {
+		return nil, err
+	}
+	files[".goairix.yaml"] = File{recBuf.Bytes(), 0644}
 	return files, nil
 }

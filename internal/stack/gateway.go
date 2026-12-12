@@ -5,8 +5,6 @@ import (
 	"fmt"
 	"os"
 
-	"gopkg.in/yaml.v3"
-
 	"github.com/goairix/cli/internal/locale"
 )
 
@@ -140,7 +138,7 @@ func SynthesizeGatewayConfig(p WorkspacePlan, ports AllocatedPorts) (fullYAML, r
 			}
 		}
 	}
-	fullYAML, err = yaml.Marshal(cfg)
+	fullYAML, err = marshalYAML2(cfg)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -156,7 +154,7 @@ func SynthesizeGatewayConfig(p WorkspacePlan, ports AllocatedPorts) (fullYAML, r
 				},
 			},
 		}
-		runtimeYAML, err = yaml.Marshal(bootstrap)
+		runtimeYAML, err = marshalYAML2(bootstrap)
 		if err != nil {
 			return nil, nil, err
 		}

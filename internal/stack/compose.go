@@ -9,8 +9,6 @@ import (
 	"path/filepath"
 	"strings"
 
-	"gopkg.in/yaml.v3"
-
 	"github.com/goairix/cli/internal/locale"
 )
 
@@ -66,7 +64,7 @@ func writeInfraCompose(root string, m Manifest, ports AllocatedPorts) (string, e
 			return "", err
 		}
 	}
-	b, err := yaml.Marshal(doc)
+	b, err := marshalYAML2(doc)
 	if err != nil {
 		return "", err
 	}

@@ -89,6 +89,9 @@ func TestSynthesizeGatewayConfigStaticAndRegistry(t *testing.T) {
 	if string(full) != string(runtimeYAML) {
 		t.Fatalf("expected runtimeYAML == full in local mode")
 	}
+	if strings.Contains(string(full), "\t") || !strings.Contains(string(full), "\n  type: etcd\n") || strings.Contains(string(full), "\n    type: etcd\n") {
+		t.Fatalf("expected 2-space YAML indentation (no tabs / no 4-space indent):\n%s", full)
+	}
 }
 
 func TestWriteInfraComposeOptionalManagerUI(t *testing.T) {

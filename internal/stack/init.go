@@ -6,8 +6,6 @@ import (
 	"os"
 	"path/filepath"
 
-	"gopkg.in/yaml.v3"
-
 	"github.com/goairix/cli/internal/scaffold"
 )
 
@@ -73,7 +71,7 @@ func Init(parent string, m Manifest) error {
 				return err
 			}
 		}
-		manifest, err := yaml.Marshal(m)
+		manifest, err := marshalYAML2(m)
 		if err != nil {
 			return err
 		}

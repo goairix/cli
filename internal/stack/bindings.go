@@ -355,7 +355,7 @@ func SynthesizeServiceConfig(root string, p WorkspacePlan, s ServicePlan, ports 
 		}
 	}
 
-	fullYAML, err = yaml.Marshal(doc)
+	fullYAML, err = marshalYAML2(doc)
 	if err != nil {
 		return nil, nil, err
 	}
