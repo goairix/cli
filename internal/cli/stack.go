@@ -22,14 +22,14 @@ const stackHelpZH = `用法：goairix stack <命令>
   service new <名称>     创建服务并登记
   service remove <别名>  从清单移除服务登记（保留源码目录）
   sync                   拉齐工作区中缺失的 Git 仓库
-  up [别名...]           启动本地开发工作区（支持 --exclude 跳过指定服务供 IDE 调试）
+  up [别名...]           启动本地开发工作区（支持 --exclude 跳过服务供 IDE 调试，--watch 开启热重载）
   restart <别名|gateway> 重新编译并重启单个服务或托管网关
   logs [目标]            查看服务、网关或本地 etcd 日志
   status [--json]        查看工作区各服务的运行、端口与 Git 状态
   env <别名|gateway>     输出本机独立运行或 IDE 断点调试所需的参数和环境变量
   down [--clean]         停止工作区进程与本地底座（--clean 同时清理本地数据）`
 
-const stackUsage = "goairix stack init <name> | service add|new|remove | sync | up [alias...] [--exclude <list>] | restart <alias|gateway> | logs [target] | status [--json] | env <alias|gateway> | down [--clean]"
+const stackUsage = "goairix stack init <name> | service add|new|remove | sync | up [alias...] [--exclude <list>] [--watch] | restart <alias|gateway> | logs [target] | status [--json] | env <alias|gateway> | down [--clean]"
 
 func stackCommand(ctx context.Context, lang locale.Language, root string, args []string, in io.Reader, out io.Writer, tty bool) error {
 	help := lang.Text(stackUsage, stackHelpZH)
@@ -174,6 +174,7 @@ func stackCommand(ctx context.Context, lang locale.Language, root string, args [
 		var targets []string
 		var excludeRaw []string
 		f := flag.NewFlagSet("stack up", flag.ContinueOnError)
+		watch := f.Bool("watch", false, lang.Text("watch files and hot-reload changed services", "监听文件变更并自动热重载"))
 		f.Func("exclude", lang.Text("comma-separated service aliases to skip (for IDE debugging)", "跳过启动的服务别名（逗号分隔，方便 IDE 断点调试）"), func(v string) error {
 			for item := range strings.SplitSeq(v, ",") {
 				if item = strings.TrimSpace(item); item != "" {
@@ -182,7 +183,7 @@ func stackCommand(ctx context.Context, lang locale.Language, root string, args [
 			}
 			return nil
 		})
-		// Support positional targets before or after --exclude.
+		// Support positional targets before or after flags.
 		var flagArgs []string
 		for i := 1; i < len(args); i++ {
 			a := args[i]
@@ -200,7 +201,11 @@ func stackCommand(ctx context.Context, lang locale.Language, root string, args [
 			return err
 		}
 		targets = append(targets, f.Args()...)
-		return stack.Up(ctx, root, stack.UpOptions{Targets: targets, Exclude: excludeRaw}, lang, out)
+		opts := stack.UpOptions{Targets: targets, Exclude: excludeRaw}
+		if *watch {
+			return stack.UpAndWatch(ctx, root, opts, lang, out)
+		}
+		return stack.Up(ctx, root, opts, lang, out)
 	case "down":
 		f := flag.NewFlagSet("stack down", flag.ContinueOnError)
 		clean := f.Bool("clean", false, lang.Text("also remove local etcd volumes and runtime cache", "同时清理本地 etcd 数据卷和运行缓存"))

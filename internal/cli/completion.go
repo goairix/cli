@@ -154,6 +154,8 @@ func writeCompletions(root string, words []string, out io.Writer) error {
 			candidates = []string{"en", "zh"}
 		case "--dir":
 			candidates = []string{":directories"}
+		case "--config":
+			candidates = []string{":files"}
 		case "--format":
 			candidates = []string{"shell", "env", "json"}
 		case "--exclude":

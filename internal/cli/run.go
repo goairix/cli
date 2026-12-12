@@ -18,12 +18,14 @@ import (
 
 	"github.com/goairix/cli/internal/locale"
 	"github.com/goairix/cli/internal/scaffold"
+	"github.com/goairix/cli/internal/stack"
 )
 
 const helpZH = `用法：goairix [--lang=zh] <命令>
   new <名称>         创建服务并选择组件
   add <组件...>      为已有服务追加组件
   module add <名称>  添加 DDD 业务模块
+  dev                本机热重载运行当前服务
   stack              管理本地多微服务开发工作区，运行 goairix --lang=zh stack help 查看子命令
   skill install      在指定目录安装项目级 CLI 使用技能
   completion <shell>  输出 zsh、Bash 或 PowerShell 补全脚本
@@ -33,7 +35,7 @@ const skillUsage = "goairix skill install [--dir <path>]"
 
 const moduleUsage = "goairix module add <name> [--dry-run]"
 
-const usage = "goairix new <name> --go-module <path> [--components <list>] [--dry-run]\ngoairix add <component...> [--dry-run]\n" + moduleUsage + "\n" + stackUsage + "\n" + skillUsage + "\n" + completionUsage + "\ngoairix version"
+const usage = "goairix new <name> --go-module <path> [--components <list>] [--dry-run]\ngoairix add <component...> [--dry-run]\n" + moduleUsage + "\ngoairix dev [--config <path>] [--no-watch]\n" + stackUsage + "\n" + skillUsage + "\n" + completionUsage + "\ngoairix version"
 
 // Run executes one command in root. Interactive prompts share flag validation.
 func Run(ctx context.Context, root string, args []string, in io.Reader, out io.Writer, tty bool) (result error) {
@@ -101,6 +103,8 @@ func Run(ctx context.Context, root string, args []string, in io.Reader, out io.W
 		return create(ctx, lang, root, args[1:], in, out, tty)
 	case "module":
 		return addModule(ctx, lang, root, args[1:], out)
+	case "dev":
+		return runDev(ctx, lang, root, args[1:], out)
 	case "add":
 		return add(ctx, lang, root, args[1:], out)
 	default:
@@ -280,6 +284,20 @@ func add(ctx context.Context, lang locale.Language, root string, args []string, 
 		return nil
 	}
 	return scaffold.ApplyAdd(ctx, root, changes)
+}
+
+func runDev(ctx context.Context, lang locale.Language, root string, args []string, out io.Writer) error {
+	f := flag.NewFlagSet("dev", flag.ContinueOnError)
+	var opts stack.DevOptions
+	f.StringVar(&opts.ConfigPath, "config", "", lang.Text("path to config YAML", "配置文件路径"))
+	f.BoolVar(&opts.NoWatch, "no-watch", false, lang.Text("run once without watching for file changes", "仅运行一次，不监听文件变更"))
+	if err := parseFlags(f, args, lang, out); err != nil {
+		return err
+	}
+	if f.NArg() != 0 {
+		return errors.New(commandUsage(lang, "dev"))
+	}
+	return stack.RunSingleDev(ctx, root, opts, lang, out, out)
 }
 
 func addModule(ctx context.Context, lang locale.Language, root string, args []string, out io.Writer) error {

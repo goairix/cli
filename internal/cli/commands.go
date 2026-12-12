@@ -60,6 +60,14 @@ var commandSpecs = map[string]commandSpec{
 			{name: "--dry-run"},
 		},
 	},
+	"dev": {
+		usage:        locale.Message{En: "goairix dev [--config <path>] [--no-watch]", Zh: "goairix dev [--config <配置文件>] [--no-watch]"},
+		trailingHelp: true,
+		options: []optionSpec{
+			{name: "-config", takesVal: true},
+			{name: "-no-watch"},
+		},
+	},
 	"skill": {
 		usage: locale.Message{En: skillUsage, Zh: "goairix skill install [--dir <项目目录>]"},
 	},
@@ -116,10 +124,11 @@ var commandSpecs = map[string]commandSpec{
 		usage: locale.Message{En: "goairix stack sync", Zh: "goairix stack sync"},
 	},
 	"stack up": {
-		usage:        locale.Message{En: "goairix stack up [alias...] [--exclude <alias,...>]", Zh: "goairix stack up [服务别名...] [--exclude <服务别名,...>]"},
+		usage:        locale.Message{En: "goairix stack up [alias...] [--exclude <alias,...>] [--watch]", Zh: "goairix stack up [服务别名...] [--exclude <服务别名,...>] [--watch]"},
 		trailingHelp: true,
 		options: []optionSpec{
 			{name: "-exclude", takesVal: true},
+			{name: "-watch"},
 		},
 	},
 	"stack down": {
