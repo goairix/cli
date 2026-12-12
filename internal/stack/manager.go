@@ -14,6 +14,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/goairix/cli/internal/scaffold"
 )
 
 // Optional etcd-manager UI (disabled by default via infra.etcd.ui: false).
@@ -41,7 +43,7 @@ func resolvedManagerImage(m Manifest, role string) (image string, custom bool) {
 	return managerImage(role), false
 }
 
-func ensureManagerImages(ctx context.Context, m Manifest) error {
+func ensureManagerImages(ctx context.Context, m Manifest, askProxy ProxyPrompt) (context.Context, error) {
 	for _, role := range []string{"backend", "frontend"} {
 		image, custom := resolvedManagerImage(m, role)
 		if custom {
@@ -51,15 +53,30 @@ func ensureManagerImages(ctx context.Context, m Manifest) error {
 		if err == nil && rev == managerCommit {
 			continue
 		}
-		if _, err := runDocker(ctx, "buildx", "build", "--load",
-			"--label", "org.opencontainers.image.revision="+managerCommit,
+		ctx, err = resolveProxyContext(ctx, askProxy)
+		if err != nil {
+			return ctx, err
+		}
+		args := []string{
+			"buildx", "build", "--load",
+			"--label", "org.opencontainers.image.revision=" + managerCommit,
 			"-t", image,
-			"-f", "docker/"+role+"/Dockerfile",
-			"https://github.com/goairix/etcd-manager.git#"+managerCommit); err != nil {
-			return err
+			"-f", "docker/" + role + "/Dockerfile",
+		}
+		if proxy := scaffold.ProxyFromContext(ctx); proxy != "" {
+			args = append(args,
+				"--build-arg", "HTTP_PROXY="+proxy,
+				"--build-arg", "HTTPS_PROXY="+proxy,
+				"--build-arg", "http_proxy="+proxy,
+				"--build-arg", "https_proxy="+proxy,
+			)
+		}
+		args = append(args, "https://github.com/goairix/etcd-manager.git#"+managerCommit)
+		if _, err := runDocker(ctx, args...); err != nil {
+			return ctx, err
 		}
 	}
-	return nil
+	return ctx, nil
 }
 
 func managerDir(root string) string {

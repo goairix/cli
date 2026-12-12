@@ -96,23 +96,54 @@ func cloneDestination(root, name string) (string, error) {
 	return target, nil
 }
 
+func isRemoteRepo(repo string) bool {
+	if repo == "" || filepath.IsAbs(repo) {
+		return false
+	}
+	if u, err := url.Parse(repo); err == nil && strings.EqualFold(u.Scheme, "file") {
+		return false
+	}
+	return true
+}
+
+func hasRemoteRepo(missing []ServicePlan) bool {
+	for _, s := range missing {
+		if isRemoteRepo(s.Binding.Repo) {
+			return true
+		}
+	}
+	return false
+}
+
 // SyncSources clones any missing repo-backed services and managed gateway without starting processes.
 func SyncSources(ctx context.Context, root string) (WorkspacePlan, []string, error) {
+	return SyncSourcesWithProxy(ctx, root, nil)
+}
+
+// SyncSourcesWithProxy clones any missing repo-backed services and managed gateway,
+// optionally asking for a network proxy when remote repositories must be fetched.
+func SyncSourcesWithProxy(ctx context.Context, root string, askProxy ProxyPrompt) (WorkspacePlan, []string, error) {
 	m, err := Load(root)
 	if err != nil {
 		return WorkspacePlan{}, nil, err
 	}
-	return prepareServiceSources(ctx, root, m)
+	_, plan, cloned, err := prepareServiceSourcesWithProxy(ctx, root, m, askProxy)
+	return plan, cloned, err
 }
 
 func prepareServiceSources(ctx context.Context, root string, m Manifest) (WorkspacePlan, []string, error) {
+	_, plan, cloned, err := prepareServiceSourcesWithProxy(ctx, root, m, nil)
+	return plan, cloned, err
+}
+
+func prepareServiceSourcesWithProxy(ctx context.Context, root string, m Manifest, askProxy ProxyPrompt) (context.Context, WorkspacePlan, []string, error) {
 	root, err := canonicalPath(root)
 	if err != nil {
-		return WorkspacePlan{}, nil, err
+		return ctx, WorkspacePlan{}, nil, err
 	}
 	preview, err := PreviewPlan(root, m)
 	if err != nil {
-		return WorkspacePlan{}, nil, err
+		return ctx, WorkspacePlan{}, nil, err
 	}
 	var missing []ServicePlan
 	if preview.Gateway != nil && preview.Gateway.PendingClone {
@@ -124,17 +155,23 @@ func prepareServiceSources(ctx context.Context, root string, m Manifest) (Worksp
 		}
 	}
 	if len(missing) == 0 {
-		return preview, nil, nil
+		return ctx, preview, nil, nil
+	}
+	if hasRemoteRepo(missing) {
+		ctx, err = resolveProxyContext(ctx, askProxy)
+		if err != nil {
+			return ctx, WorkspacePlan{}, nil, err
+		}
 	}
 	if err := checkoutMissing(ctx, root, m, missing); err != nil {
-		return WorkspacePlan{}, nil, err
+		return ctx, WorkspacePlan{}, nil, err
 	}
 	cloned := make([]string, 0, len(missing))
 	for _, s := range missing {
 		cloned = append(cloned, s.Alias)
 	}
 	plan, err := BuildPlan(root, m)
-	return plan, cloned, err
+	return ctx, plan, cloned, err
 }
 
 func checkoutMissing(ctx context.Context, root string, m Manifest, services []ServicePlan) (err error) {

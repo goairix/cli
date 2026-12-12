@@ -9,6 +9,7 @@ import (
 	"io"
 	"io/fs"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -18,6 +19,7 @@ import (
 	"golang.org/x/mod/sumdb/dirhash"
 
 	"github.com/goairix/cli/internal/locale"
+	"github.com/goairix/cli/internal/scaffold"
 )
 
 // archive is the official SHA-256. tree is the Go dirhash of the files in that verified archive.
@@ -67,7 +69,25 @@ func (r goRelease) verifyTree(ctx context.Context, dir string) error {
 	return nil
 }
 
-func (r goRelease) install(ctx context.Context, cache, name, url string) (string, error) {
+func downloadClient(ctx context.Context) (*http.Client, error) {
+	proxyStr, configured := scaffold.ProxySettingFromContext(ctx)
+	if !configured {
+		return http.DefaultClient, nil
+	}
+	tr := http.DefaultTransport.(*http.Transport).Clone()
+	if proxyStr == "" {
+		tr.Proxy = nil
+		return &http.Client{Transport: tr}, nil
+	}
+	proxyURL, err := url.Parse(proxyStr)
+	if err != nil {
+		return nil, err
+	}
+	tr.Proxy = http.ProxyURL(proxyURL)
+	return &http.Client{Transport: tr}, nil
+}
+
+func (r goRelease) install(ctx context.Context, cache, name, rawURL string) (string, error) {
 	dest := filepath.Join(cache, name)
 	info, err := os.Lstat(dest)
 	if err == nil {
@@ -86,17 +106,21 @@ func (r goRelease) install(ctx context.Context, cache, name, url string) (string
 	defer func() { _ = os.RemoveAll(stage) }()
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	client, err := downloadClient(ctx)
 	if err != nil {
 		return "", err
 	}
-	res, err := http.DefaultClient.Do(req)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
+	if err != nil {
+		return "", err
+	}
+	res, err := client.Do(req)
 	if err != nil {
 		return "", err
 	}
 	defer func() { _ = res.Body.Close() }()
 	if res.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("download %s: %s", url, res.Status)
+		return "", fmt.Errorf("download %s: %s", rawURL, res.Status)
 	}
 	archive := filepath.Join(stage, "sdk.archive")
 	file, err := os.Create(archive)
@@ -109,9 +133,9 @@ func (r goRelease) install(ctx context.Context, cache, name, url string) (string
 		return "", err
 	}
 	if fmt.Sprintf("%x", hash.Sum(nil)) != r.archive {
-		return "", locale.Errorf("download checksum mismatch: %s", "下载文件校验失败：%s", url)
+		return "", locale.Errorf("download checksum mismatch: %s", "下载文件校验失败：%s", rawURL)
 	}
-	if strings.HasSuffix(url, ".zip") {
+	if strings.HasSuffix(rawURL, ".zip") {
 		z, err := zip.OpenReader(archive)
 		if err != nil {
 			return "", err

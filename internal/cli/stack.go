@@ -14,6 +14,7 @@ import (
 
 	"github.com/goairix/cli/internal/check"
 	"github.com/goairix/cli/internal/locale"
+	"github.com/goairix/cli/internal/scaffold"
 	"github.com/goairix/cli/internal/stack"
 )
 
@@ -146,10 +147,12 @@ func stackCommand(ctx context.Context, lang locale.Language, root string, args [
 				return err
 			}
 			var chooseGo stack.LocalGoChoice
+			var askProxy stack.ProxyPrompt
 			if tty {
 				chooseGo = prompts.selectGo
+				askProxy = prompts.askProxy
 			}
-			if err := stack.ApplyNewService(ctx, root, args[2], *module, *dir, choices, choose, chooseGo, false); err != nil {
+			if err := stack.ApplyNewServiceWithProxy(ctx, root, args[2], *module, *dir, choices, choose, chooseGo, askProxy, false); err != nil {
 				return err
 			}
 		default:
@@ -165,7 +168,11 @@ func stackCommand(ctx context.Context, lang locale.Language, root string, args [
 		if len(args) != 1 {
 			return errors.New(commandUsage(lang, "stack sync"))
 		}
-		_, cloned, err := stack.SyncSources(ctx, root)
+		var askProxy stack.ProxyPrompt
+		if tty {
+			askProxy = prompts.askProxy
+		}
+		_, cloned, err := stack.SyncSourcesWithProxy(ctx, root, askProxy)
 		if err != nil {
 			return err
 		}
@@ -207,6 +214,9 @@ func stackCommand(ctx context.Context, lang locale.Language, root string, args [
 		}
 		targets = append(targets, f.Args()...)
 		opts := stack.UpOptions{Targets: targets, Exclude: excludeRaw}
+		if tty {
+			opts.AskProxy = prompts.askProxy
+		}
 		if *watch {
 			return stack.UpAndWatch(ctx, root, opts, lang, out)
 		}
@@ -451,4 +461,45 @@ func (p *stackPrompts) selectGo(installed []stack.LocalSDK) (string, error) {
 	}
 	_, err := fmt.Fprintln(p.output, p.lang.Text("Using the stack SDK in .go/ (download on first use).", "使用 stack 的 .go/ 工具链，首次使用时下载。"))
 	return "", err
+}
+
+func (p *stackPrompts) askProxy() (string, error) {
+	def := scaffold.DefaultEnvProxy()
+	useProxy := p.yes(p.lang.Text(
+		"This step requires network access. Use a network proxy?",
+		"此步骤需要访问网络，是否使用网络代理？",
+	), def != "")
+	if p.err != nil {
+		return "", p.err
+	}
+	if !useProxy {
+		return "", nil
+	}
+	label := p.lang.Text(
+		"Network proxy URL (e.g. http://127.0.0.1:7890)",
+		"网络代理地址（如 http://127.0.0.1:7890）",
+	)
+	for {
+		raw := p.ask(label, def)
+		if p.err != nil {
+			return "", p.err
+		}
+		if raw == "" {
+			if _, err := fmt.Fprintln(p.output, p.lang.Text(
+				"Please enter a proxy URL (e.g. http://127.0.0.1:7890).",
+				"请输入有效的代理地址（例如 http://127.0.0.1:7890）。",
+			)); err != nil {
+				return "", err
+			}
+			continue
+		}
+		validated, err := scaffold.ValidateProxyURL(raw)
+		if err != nil {
+			if _, werr := fmt.Fprintln(p.output, p.lang.Localize(err).Error()); werr != nil {
+				return "", werr
+			}
+			continue
+		}
+		return validated, nil
+	}
 }

@@ -336,3 +336,55 @@ func TestSelectStackGo(t *testing.T) {
 		}
 	}
 }
+
+func TestAskProxy(t *testing.T) {
+	for _, key := range []string{"HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"} {
+		t.Setenv(key, "")
+	}
+	t.Run("default-no", func(t *testing.T) {
+		var out bytes.Buffer
+		p := &stackPrompts{lang: "en", read: newPromptReader(t.Context(), "en", strings.NewReader("\n"), &out), output: &out}
+		got, err := p.askProxy()
+		if err != nil || got != "" {
+			t.Fatalf("got (%q, %v), out=%s", got, err, out.String())
+		}
+	})
+	t.Run("zh-yes-http", func(t *testing.T) {
+		var out bytes.Buffer
+		p := &stackPrompts{lang: "zh", read: newPromptReader(t.Context(), "zh", strings.NewReader("是\nhttp://127.0.0.1:7890\n"), &out), output: &out}
+		got, err := p.askProxy()
+		if err != nil || got != "http://127.0.0.1:7890" {
+			t.Fatalf("got (%q, %v), out=%s", got, err, out.String())
+		}
+		if !strings.Contains(out.String(), "是否使用网络代理") {
+			t.Fatalf("missing zh prompt: %s", out.String())
+		}
+	})
+	t.Run("retry-invalid-url", func(t *testing.T) {
+		var out bytes.Buffer
+		p := &stackPrompts{lang: "en", read: newPromptReader(t.Context(), "en", strings.NewReader("yes\nftp://bad\nsocks5://127.0.0.1:1080\n"), &out), output: &out}
+		got, err := p.askProxy()
+		if err != nil || got != "socks5://127.0.0.1:1080" {
+			t.Fatalf("got (%q, %v), out=%s", got, err, out.String())
+		}
+		if !strings.Contains(out.String(), "unsupported proxy scheme") {
+			t.Fatalf("expected validation feedback: %s", out.String())
+		}
+	})
+	t.Run("env-default-accept-and-decline", func(t *testing.T) {
+		t.Setenv("HTTPS_PROXY", "http://127.0.0.1:7890")
+		var out bytes.Buffer
+		p := &stackPrompts{lang: "en", read: newPromptReader(t.Context(), "en", strings.NewReader("\n\n"), &out), output: &out}
+		got, err := p.askProxy()
+		if err != nil || got != "http://127.0.0.1:7890" {
+			t.Fatalf("accept env default: got (%q, %v), out=%s", got, err, out.String())
+		}
+
+		out.Reset()
+		p2 := &stackPrompts{lang: "en", read: newPromptReader(t.Context(), "en", strings.NewReader("no\n"), &out), output: &out}
+		got, err = p2.askProxy()
+		if err != nil || got != "" {
+			t.Fatalf("decline env default: got (%q, %v), out=%s", got, err, out.String())
+		}
+	})
+}

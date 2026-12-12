@@ -198,3 +198,99 @@ func TestStackGoRejectsLinkedCache(t *testing.T) {
 		t.Fatalf("external directory touched: %v %v", entries, err)
 	}
 }
+
+func TestStackSDKDownloadUsesContextProxy(t *testing.T) {
+	cache := t.TempDir()
+	data := "proxied go"
+	var buf bytes.Buffer
+	gz := gzip.NewWriter(&buf)
+	w := tar.NewWriter(gz)
+	if err := w.WriteHeader(&tar.Header{Name: "go/bin/go", Mode: 0755, Size: int64(len(data))}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.WriteString(w, data); err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(w.Close(), gz.Close()); err != nil {
+		t.Fatal(err)
+	}
+	tree, err := dirhash.Hash1([]string{"go/bin/go"}, func(string) (io.ReadCloser, error) { return io.NopCloser(strings.NewReader(data)), nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	release := goRelease{fmt.Sprintf("%x", sha256.Sum256(buf.Bytes())), tree}
+
+	var seenHost string
+	proxySrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seenHost = r.Host
+		_, _ = w.Write(buf.Bytes())
+	}))
+	defer proxySrv.Close()
+
+	ctx := scaffold.ContextWithProxy(t.Context(), proxySrv.URL)
+	if _, err := release.install(ctx, cache, "proxied", "http://example.invalid/go.tar.gz"); err != nil {
+		t.Fatalf("proxied install failed: %v", err)
+	}
+	if seenHost != "example.invalid" {
+		t.Fatalf("proxy saw host %q, want example.invalid", seenHost)
+	}
+}
+
+func TestResolveProxyContextPromptsOnce(t *testing.T) {
+	calls := 0
+	ask := func() (string, error) {
+		calls++
+		return "http://127.0.0.1:7890", nil
+	}
+	ctx, err := resolveProxyContext(t.Context(), ask)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, err = resolveProxyContext(ctx, ask)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if calls != 1 || scaffold.ProxyFromContext(ctx) != "http://127.0.0.1:7890" {
+		t.Fatalf("calls=%d proxy=%q", calls, scaffold.ProxyFromContext(ctx))
+	}
+
+	// Explicit direct ("") is also cached so subsequent steps do not re-prompt.
+	directCalls := 0
+	askDirect := func() (string, error) {
+		directCalls++
+		return "", nil
+	}
+	dctx, err := resolveProxyContext(t.Context(), askDirect)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dctx, err = resolveProxyContext(dctx, askDirect)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if directCalls != 1 {
+		t.Fatalf("directCalls=%d, want 1", directCalls)
+	}
+	if url, ok := scaffold.ProxySettingFromContext(dctx); !ok || url != "" {
+		t.Fatalf("direct setting = (%q, %v)", url, ok)
+	}
+}
+
+func TestIsRemoteRepo(t *testing.T) {
+	for _, tc := range []struct {
+		repo string
+		want bool
+	}{
+		{"", false},
+		{"/tmp/local/repo", false},
+		{"file:///tmp/local/repo", false},
+		{"https://github.com/goairix/gateway.git", true},
+		{"http://git.example.com/team/svc.git", true},
+		{"ssh://git@example.com/team/svc.git", true},
+		{"git@github.com:goairix/gateway.git", true},
+	} {
+		if got := isRemoteRepo(tc.repo); got != tc.want {
+			t.Fatalf("isRemoteRepo(%q) = %v, want %v", tc.repo, got, tc.want)
+		}
+	}
+}

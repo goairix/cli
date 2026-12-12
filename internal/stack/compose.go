@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/goairix/cli/internal/locale"
+	"github.com/goairix/cli/internal/scaffold"
 )
 
 const (
@@ -77,6 +78,7 @@ func writeInfraCompose(root string, m Manifest, ports AllocatedPorts) (string, e
 
 func runDocker(ctx context.Context, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, "docker", args...)
+	cmd.Env = scaffold.ApplyContextProxyEnv(ctx, cmd.Environ())
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		msg := strings.TrimSpace(string(out))
@@ -88,38 +90,40 @@ func runDocker(ctx context.Context, args ...string) (string, error) {
 	return strings.TrimSpace(string(out)), nil
 }
 
-func startInfra(ctx context.Context, root string, m Manifest, ports AllocatedPorts) error {
+func startInfra(ctx context.Context, root string, m Manifest, ports AllocatedPorts, askProxy ProxyPrompt) (context.Context, error) {
 	if !m.EtcdEnabled() {
-		return nil
+		return ctx, nil
 	}
 	if _, err := exec.LookPath("docker"); err != nil {
-		return locale.Errorf(
+		return ctx, locale.Errorf(
 			"infra.etcd is enabled but docker was not found in PATH; install Docker or disable infra.etcd for static local dev",
 			"已启用 infra.etcd，但 PATH 中未找到 docker；请安装并启动 Docker，或关闭 infra.etcd 以纯本机模式开发",
 		)
 	}
 	if m.EtcdUIEnabled() {
-		if err := ensureManagerImages(ctx, m); err != nil {
-			return err
+		var err error
+		ctx, err = ensureManagerImages(ctx, m, askProxy)
+		if err != nil {
+			return ctx, err
 		}
 	}
 	composePath, err := writeInfraCompose(root, m, ports)
 	if err != nil {
-		return err
+		return ctx, err
 	}
 	if _, err := runDocker(ctx, "compose", "-f", composePath, "up", "-d", "--remove-orphans"); err != nil {
-		return err
+		return ctx, err
 	}
 	endpoint := fmt.Sprintf("127.0.0.1:%d", ports.Etcd)
 	if err := waitEtcdReady(ctx, endpoint); err != nil {
-		return err
+		return ctx, err
 	}
 	if m.EtcdUIEnabled() {
 		if err := initManagerIfNeeded(ctx, root, m, ports); err != nil {
-			return err
+			return ctx, err
 		}
 	}
-	return nil
+	return ctx, nil
 }
 
 func stopInfra(ctx context.Context, root string, clean bool) error {

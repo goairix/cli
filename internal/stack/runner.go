@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/goairix/cli/internal/locale"
+	"github.com/goairix/cli/internal/scaffold"
 )
 
 const pidsFile = "pids.json"
@@ -71,8 +72,9 @@ func (s *pidStore) save(root string) error {
 
 // UpOptions configures which workspace services stack up should launch.
 type UpOptions struct {
-	Targets []string
-	Exclude []string
+	Targets  []string
+	Exclude  []string
+	AskProxy ProxyPrompt
 }
 
 // Up prepares sources, starts optional local etcd/UI, synthesizes configs, and launches host-native services and gateway.
@@ -85,7 +87,7 @@ func Up(ctx context.Context, root string, opts UpOptions, lang locale.Language, 
 	if err != nil {
 		return err
 	}
-	plan, cloned, err := prepareServiceSources(ctx, root, m)
+	ctx, plan, cloned, err := prepareServiceSourcesWithProxy(ctx, root, m, opts.AskProxy)
 	if err != nil {
 		return err
 	}
@@ -107,7 +109,7 @@ func Up(ctx context.Context, root string, opts UpOptions, lang locale.Language, 
 	}
 	if m.EtcdEnabled() {
 		writeProgress(out, lang, "Starting local etcd on 127.0.0.1:%d…\n", "正在启动本地单节点 etcd（127.0.0.1:%d）…\n", ports.Etcd)
-		if err := startInfra(ctx, root, m, ports); err != nil {
+		if ctx, err = startInfra(ctx, root, m, ports, opts.AskProxy); err != nil {
 			return err
 		}
 		if m.EtcdUIEnabled() {
@@ -136,7 +138,7 @@ func Up(ctx context.Context, root string, opts UpOptions, lang locale.Language, 
 			return sdk, nil
 		}
 		var sdkErr error
-		sdk, sdkErr = resolveBuildGo(ctx, root)
+		ctx, sdk, sdkErr = resolveBuildGoWithProxy(ctx, root, opts.AskProxy)
 		return sdk, sdkErr
 	}
 
@@ -520,6 +522,11 @@ func writeGatewayRuntimeConfig(root string, plan WorkspacePlan, ports AllocatedP
 }
 
 func resolveBuildGo(ctx context.Context, root string) (string, error) {
+	_, sdk, err := resolveBuildGoWithProxy(ctx, root, nil)
+	return sdk, err
+}
+
+func resolveBuildGoWithProxy(ctx context.Context, root string, askProxy ProxyPrompt) (context.Context, string, error) {
 	platform := runtime.GOOS + "-" + runtime.GOARCH
 	exe := ""
 	if runtime.GOOS == "windows" {
@@ -527,12 +534,12 @@ func resolveBuildGo(ctx context.Context, root string) (string, error) {
 	}
 	privateRoot := filepath.Join(root, ".go", minimumGo+"."+platform)
 	if _, err := os.Stat(filepath.Join(privateRoot, "bin", "go"+exe)); err == nil {
-		return privateRoot, nil
+		return ctx, privateRoot, nil
 	}
 	if installed := localGo(ctx, root); len(installed) > 0 {
-		return installed[0].Root, nil
+		return ctx, installed[0].Root, nil
 	}
-	return stackGo(ctx, root, nil)
+	return stackGoWithProxy(ctx, root, nil, askProxy)
 }
 
 func buildGoBinary(ctx context.Context, goRoot, workDir, pkg, outPath string) error {
@@ -546,7 +553,7 @@ func buildGoBinary(ctx context.Context, goRoot, workDir, pkg, outPath string) er
 	}
 	cmd := exec.CommandContext(ctx, goBin, "build", "-o", outPath, pkg)
 	cmd.Dir = workDir
-	cmd.Env = buildSDKEnv(goRoot)
+	cmd.Env = scaffold.ApplyContextProxyEnv(ctx, buildSDKEnv(goRoot))
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("go build %s in %s: %w\n%s", pkg, workDir, err, strings.TrimSpace(string(out)))

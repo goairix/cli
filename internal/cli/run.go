@@ -259,6 +259,14 @@ func create(ctx context.Context, lang locale.Language, root string, args []strin
 		}
 		return nil
 	}
+	if tty {
+		p := stackPrompts{lang: lang, read: read, output: out}
+		proxyURL, err := p.askProxy()
+		if err != nil {
+			return err
+		}
+		ctx = scaffold.ContextWithProxy(ctx, proxyURL)
+	}
 	return scaffold.Create(ctx, root, project)
 }
 

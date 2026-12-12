@@ -48,14 +48,24 @@ func NewService(ctx context.Context, root, name, module, dir string, components 
 
 // ApplyNewService journals the requested bindings together with the generated project identity.
 func ApplyNewService(ctx context.Context, root, name, module, dir string, components []string, choose BindingSelector, chooseGo LocalGoChoice, dry bool) error {
+	return ApplyNewServiceWithProxy(ctx, root, name, module, dir, components, choose, chooseGo, nil, dry)
+}
+
+// ApplyNewServiceWithProxy journals the requested bindings and optionally asks for a network proxy
+// before downloading a Go SDK or generating the candidate service.
+func ApplyNewServiceWithProxy(ctx context.Context, root, name, module, dir string, components []string, choose BindingSelector, chooseGo LocalGoChoice, askProxy ProxyPrompt, dry bool) error {
 	generate := func(ctx context.Context, dir *os.Root, project scaffold.Project) error {
 		var sdk string
 		var err error
 		if chooseGo != nil {
-			sdk, err = stackGo(ctx, root, chooseGo)
+			ctx, sdk, err = stackGoWithProxy(ctx, root, chooseGo, askProxy)
 		} else {
-			sdk, err = resolveBuildGo(ctx, root)
+			ctx, sdk, err = resolveBuildGoWithProxy(ctx, root, askProxy)
 		}
+		if err != nil {
+			return err
+		}
+		ctx, err = resolveProxyContext(ctx, askProxy)
 		if err != nil {
 			return err
 		}
