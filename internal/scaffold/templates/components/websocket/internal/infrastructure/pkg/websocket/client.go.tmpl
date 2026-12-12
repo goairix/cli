@@ -15,7 +15,9 @@ import (
 )
 
 const (
-	writeWait = 10 * time.Second
+	writeWait      = 10 * time.Second
+	pongWait       = 60 * time.Second
+	pingPeriod     = 20 * time.Second
 	maxMessageSize = 1024 * 1024
 )
 
@@ -37,22 +39,31 @@ func (c *Client) close() {
 
 func (c *Client) readMessage() {
 	c.conn.SetReadLimit(maxMessageSize)
+	_ = c.conn.SetReadDeadline(time.Now().Add(pongWait))
+	c.conn.SetPongHandler(func(string) error {
+		return c.conn.SetReadDeadline(time.Now().Add(pongWait))
+	})
 	for {
+		typ, data, err := c.conn.ReadMessage()
+		if err != nil {
+{{- if .Has "observability"}}
+			expectedClose := c.ctx.Err() != nil || websocket.IsCloseError(
+				err,
+				websocket.CloseNormalClosure,
+				websocket.CloseGoingAway,
+			)
+			if !expectedClose {
+				c.recordError("read_message")
+			}
+{{- end}}
+			return
+		}
+		_ = c.conn.SetReadDeadline(time.Now().Add(pongWait))
 {{- if .Has "observability"}}
 		ctx, span := c.hub.tracer.Start(c.ctx, "websocket.ReadMessage")
 {{- else}}
 		ctx := c.ctx
 {{- end}}
-		typ, data, err := c.conn.ReadMessage()
-		if err != nil {
-{{- if .Has "observability"}}
-			c.recordError("read_message")
-			span.RecordError(err)
-			span.SetStatus(codes.Error, err.Error())
-			span.End()
-{{- end}}
-			return
-		}
 {{- if .Has "observability"}}
 		if c.hub.messagesReceivedTotal != nil {
 			c.hub.messagesReceivedTotal.Add(ctx, 1, metric.WithAttributes(attribute.Int("message_type", typ)))
@@ -88,10 +99,12 @@ func (c *Client) recordError(label string) {
 	}
 }
 {{end}}
-// writeMessage serializes application frames and heartbeats.
+// writeMessage serializes application frames, protocol pings, and heartbeats.
 func (c *Client) writeMessage() {
-	ticker := time.NewTicker(5 * time.Second)
-	defer ticker.Stop()
+	heartbeatTicker := time.NewTicker(5 * time.Second)
+	defer heartbeatTicker.Stop()
+	pingTicker := time.NewTicker(pingPeriod)
+	defer pingTicker.Stop()
 	for {
 		var err error
 {{- if .Has "observability"}}
@@ -108,7 +121,13 @@ func (c *Client) writeMessage() {
 				c.hub.messagesSentTotal.Add(c.ctx, 1)
 			}
 {{- end}}
-		case <-ticker.C:
+		case <-pingTicker.C:
+{{- if .Has "observability"}}
+			label = "ping"
+{{- end}}
+			_ = c.conn.SetWriteDeadline(time.Now().Add(writeWait))
+			err = c.conn.WriteMessage(websocket.PingMessage, nil)
+		case <-heartbeatTicker.C:
 {{- if .Has "observability"}}
 			label = "heartbeat"
 {{- end}}

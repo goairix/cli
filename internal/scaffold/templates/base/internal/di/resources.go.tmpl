@@ -8,12 +8,6 @@ import (
 	"fmt"
 
 	"go.uber.org/zap"
-{{- if .Has "storage"}}
-	"github.com/goairix/fs/driver/local"
-{{- if .Has "redis"}}
-	multipartredis "github.com/goairix/fs/driver/local/redis"
-{{- end}}
-{{- end}}
 
 	"{{.Module}}/internal/di/provider"
 	"{{.Module}}/internal/infrastructure/config"
@@ -115,20 +109,15 @@ func provideGreetingCache(cfg *config.Config, req requirements, clients redisRol
 {{- end}}
 {{- if .Has "storage"}}
 
-func provideStorage(cfg *config.Config, req requirements{{if .Has "redis"}}, clients redisRoles{{end}}) (*storage.Storage, error) {
+func provideStorage(cfg *config.Config, req requirements{{if .Has "redis"}}, clients redisRoles{{end}}, owner *lifetime) (*storage.Storage, error) {
 	if !req.storage {
 		return nil, nil
 	}
-	var parts local.MultipartStorage
-{{- if .Has "redis"}}
-	if cfg.Storage.Driver == "local" && cfg.Storage.Local.MultipartStorage == "redis" && clients.main != nil {
-		parts = multipartredis.New(clients.main, "")
-	}
-{{- end}}
-	store, err := storage.Open(cfg, parts)
+	store, err := storage.Open(cfg{{if .Has "redis"}}, clients.main{{end}})
 	if err != nil {
 		return nil, fmt.Errorf("storage: %w", err)
 	}
+	owner.own(store.Close)
 	return store, nil
 }
 {{- end}}

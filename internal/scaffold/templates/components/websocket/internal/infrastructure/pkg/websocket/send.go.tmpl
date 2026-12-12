@@ -3,9 +3,12 @@ package websocket
 import (
 	"encoding/json"
 	"fmt"
+	"time"
 
 	"{{.Module}}/internal/infrastructure/pkg/websocket/message"
 )
+
+const sendQueueTimeout = 5 * time.Second
 
 // SendMessage sends the shared WebSocket message envelope.
 func (h *Hub) SendMessage(clientID string, typ message.Type, data string) error {
@@ -24,10 +27,22 @@ func (h *Hub) SendJSON(clientID string, data any) error {
 	if c == nil {
 		return fmt.Errorf("client not found: %s", clientID)
 	}
+	msg := BytesToString(payload)
 	select {
 	case <-c.ctx.Done():
 		return c.ctx.Err()
-	case c.send <- BytesToString(payload):
+	case c.send <- msg:
 		return nil
+	default:
+	}
+	timer := time.NewTimer(sendQueueTimeout)
+	defer timer.Stop()
+	select {
+	case <-c.ctx.Done():
+		return c.ctx.Err()
+	case c.send <- msg:
+		return nil
+	case <-timer.C:
+		return fmt.Errorf("client send buffer full: %s", clientID)
 	}
 }

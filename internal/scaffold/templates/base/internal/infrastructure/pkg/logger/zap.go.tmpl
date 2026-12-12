@@ -1,6 +1,7 @@
 package logger
 
 import (
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -18,7 +19,11 @@ import (
 	"{{.Module}}/internal/infrastructure/config"
 )
 
-const logFileExt = ".log"
+const (
+	logFileExt       = ".log"
+	logBufferSize    = 256 * 1024
+	logFlushInterval = time.Second
+)
 
 func newZapLogger(cfg *config.Config{{if .Has "observability"}}, exportLogs bool{{end}}) (*zap.Logger, func() error, error) {
 	zapEncoderConfig := zapcore.EncoderConfig{
@@ -41,13 +46,23 @@ func newZapLogger(cfg *config.Config{{if .Has "observability"}}, exportLogs bool
 		return nil, nil, err
 	}
 
+	// 使用缓冲写入降低高并发下 file-rotatelogs 的全局锁竞争与双系统调用开销。
+	buffered := &zapcore.BufferedWriteSyncer{
+		WS:            zapcore.AddSync(fileWriter),
+		Size:          logBufferSize,
+		FlushInterval: logFlushInterval,
+	}
+
 	level := zapcore.InfoLevel
-	output := zapcore.AddSync(fileWriter)
+	var output zapcore.WriteSyncer = buffered
 	if cfg.App.Debug {
 		level = zapcore.DebugLevel
-		output = zapcore.NewMultiWriteSyncer(zapcore.AddSync(os.Stdout), output)
+		output = zapcore.NewMultiWriteSyncer(zapcore.AddSync(os.Stdout), buffered)
 	}
 	local := zapcore.NewCore(zapcore.NewJSONEncoder(zapEncoderConfig), output, level)
+	closeLog := func() error {
+		return errors.Join(buffered.Stop(), fileWriter.Close())
+	}
 {{if .Has "observability"}}	var provider otellog.LoggerProvider
 	if exportLogs {
 		provider = otel.GetLoggerProvider()
@@ -57,9 +72,9 @@ func newZapLogger(cfg *config.Config{{if .Has "observability"}}, exportLogs bool
 		"{{.Module}}",
 		provider,
 		zap.AddCaller(),
-		zap.AddStacktrace(zap.WarnLevel),
-	), fileWriter.Close, nil
-{{else}}	return zap.New(local, zap.AddCaller(), zap.AddStacktrace(zap.WarnLevel)), fileWriter.Close, nil
+		zap.AddStacktrace(zap.ErrorLevel),
+	), closeLog, nil
+{{else}}	return zap.New(local, zap.AddCaller(), zap.AddStacktrace(zap.ErrorLevel)), closeLog, nil
 {{end}}}
 
 func logFileWriter(name string) (io.WriteCloser, error) {

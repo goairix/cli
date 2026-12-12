@@ -2,11 +2,14 @@ package event
 
 import (
 	"context"
+	"time"
 
 	diEvent "{{.Module}}/internal/di/event"
 	"{{.Module}}/internal/infrastructure/config"
 	"{{.Module}}/internal/infrastructure/event"
 )
+
+const defaultStartTimeout = 30 * time.Second
 
 // Server 事件消费者服务
 type Server struct {
@@ -49,7 +52,9 @@ func (s *Server) Start() error {
 			return err
 		}
 	}
-	return s.eventConsumer.Start(s.startup)
+	ctx, cancel := context.WithTimeout(s.startup, defaultStartTimeout)
+	defer cancel()
+	return s.eventConsumer.Start(ctx)
 }
 
 func (s *Server) Stop(ctx context.Context) error {

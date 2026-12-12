@@ -148,6 +148,7 @@ func checkAppConfig(t *testing.T, p Project, rendered []byte) {
 		t.Fatal(err)
 	}
 	delete(want, "third_party") // WeChat and TTS belong to the original app's business modules.
+	delete(want, "file")        // File upload policies belong to the original app's file module.
 	delete(got, "hello")
 	for key, component := range map[string]string{"config_center": "config-center", "database": "database", "redis": "redis", "cache": "redis", "etcd": "registry", "grpc_client": "grpc-client", "gateway": "gateway", "monitor": "observability", "storage": "storage", "message_queue": "mq", "security": "websocket"} {
 		if !p.Has(component) {

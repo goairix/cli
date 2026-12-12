@@ -16,6 +16,9 @@ import (
 {{- if or (.Has "http") (.Has "grpc-server") (.Has "websocket") (.Has "mq") (.Has "health")}}
 	"{{.Module}}/internal/infrastructure/config"
 {{- end}}
+{{- if and (.Has "http") (.Has "storage")}}
+	"{{.Module}}/internal/infrastructure/pkg/storage"
+{{- end}}
 {{- if .Has "http"}}
 	httpServer "{{.Module}}/internal/infrastructure/server/http"
 	"{{.Module}}/internal/interfaces/http"
@@ -81,11 +84,11 @@ var ServerSet = wire.NewSet(
 {{- end}}
 {{- if .Has "http"}}
 
-func provideHTTPServer(cfg *config.Config, registry *http.HandlerRegistry) *httpServer.Server {
+func provideHTTPServer(cfg *config.Config, registry *http.HandlerRegistry{{if .Has "storage"}}, st *storage.Storage{{end}}) *httpServer.Server {
 	if !cfg.Server.HTTP.Enabled {
 		return nil
 	}
-	return httpServer.NewServer(cfg, registry)
+	return httpServer.NewServer(cfg, registry{{if .Has "storage"}}, st{{end}})
 }
 {{- end}}
 {{- if .Has "grpc-server"}}

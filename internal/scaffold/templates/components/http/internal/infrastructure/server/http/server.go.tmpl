@@ -3,15 +3,25 @@ package http
 import (
 	"context"
 	"errors"
+{{- if .Has "storage"}}
+	"io/fs"
+{{- end}}
 	"net/http"
 	"time"
 
 	"github.com/gin-gonic/gin"
+{{- if .Has "storage"}}
+	goairixfs "github.com/goairix/fs/v2"
+	"github.com/goairix/fs/v2/driver/local"
+{{- end}}
 {{- if .Has "observability"}}
 	"go.opentelemetry.io/otel"
 {{- end}}
 
 	"{{.Module}}/internal/infrastructure/config"
+{{- if .Has "storage"}}
+	"{{.Module}}/internal/infrastructure/pkg/storage"
+{{- end}}
 	"{{.Module}}/internal/infrastructure/pkg/telemetry/trace"
 	"{{.Module}}/internal/infrastructure/server"
 	httpInterfaces "{{.Module}}/internal/interfaces/http"
@@ -25,15 +35,22 @@ type Server struct {
 	config          *config.Config
 	engine          *gin.Engine
 	handlerRegistry *httpInterfaces.HandlerRegistry
+{{- if .Has "storage"}}
+	storage         *storage.Storage
+	ownedStaticFS   goairixfs.FS
+{{- end}}
 	httpServer      *http.Server
 	serving         *server.Serving
 }
 
 // NewServer 创建HTTP服务
-func NewServer(config *config.Config, handlerRegistry *httpInterfaces.HandlerRegistry) *Server {
+func NewServer(cfg *config.Config, handlerRegistry *httpInterfaces.HandlerRegistry{{if .Has "storage"}}, st *storage.Storage{{end}}) *Server {
 	return &Server{
-		config:          config,
+		config:          cfg,
 		handlerRegistry: handlerRegistry,
+{{- if .Has "storage"}}
+		storage:         st,
+{{- end}}
 	}
 }
 
@@ -70,48 +87,117 @@ func (s *Server) Start() error {
 
 	engine := gin.New()
 	tp := trace.PropagationProvider()
-{{if .Has "observability"}}	if s.config.Monitor.IsEnabled() {
+{{- if .Has "observability"}}
+	if s.config.Monitor.IsEnabled() {
 		tp = otel.GetTracerProvider()
 	}
-{{end}}	handler := middleware.TraceHandler(engine, tp, s.config.App.Name)
+{{- end}}
+	handler := middleware.TraceHandler(engine, tp, s.config.App.Name)
 	engine.Use(middleware.Recovery())
 	engine.Use(middleware.Logger())
 	engine.Use(middleware.CORS())
-{{if .Has "observability"}}	if s.config.Monitor.IsEnabled() {
+{{- if .Has "observability"}}
+	if s.config.Monitor.IsEnabled() {
 		engine.Use(middleware.Metrics())
 	}
-{{end}}
-{{if .Has "storage"}}
-	storage := &s.config.Storage
-	if storage.Driver == "local" && storage.Local.StaticEnabled && (storage.Enabled == nil || *storage.Enabled) {
-		engine.Static("/uploads", storage.Local.Root())
+{{- end}}
+{{- if .Has "storage"}}
+
+	if err := s.mountLocalStatic(engine); err != nil {
+		return err
 	}
-{{end}}
+{{- end}}
+
 	// 注册路由
 	router.RegisterRouter(engine, s.handlerRegistry)
 
 	listener, err := server.ListenTCP(s.Addr())
 	if err != nil {
+{{- if .Has "storage"}}
+		s.closeOwnedStaticFS()
+{{- end}}
 		return err
 	}
 
-	// 创建http服务器
+	// 创建http服务器；IdleTimeout 回收空闲 Keep-Alive 连接，避免连接与协程长期滞留。
 	s.engine = engine
 	s.httpServer = &http.Server{
 		Addr:              listener.Addr().String(),
 		Handler:           handler,
 		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       90 * time.Second,
 	}
 
 	s.serving = server.Serve(listener, s.httpServer.Serve)
 	return nil
 }
+{{- if .Has "storage"}}
+
+// mountLocalStatic 通过 fs/v2 的 ToIOFS 挂载本地静态文件服务：
+// 基于 os.Root 沙箱自动隐藏 .fs/ 内部目录、防符号链接逃逸，并禁止列举目录且支持 HTTP 206 Range。
+func (s *Server) mountLocalStatic(engine *gin.Engine) error {
+	stCfg := &s.config.Storage
+	if stCfg.Driver != "local" || !stCfg.Local.StaticEnabled || (stCfg.Enabled != nil && !*stCfg.Enabled) {
+		return nil
+	}
+
+	var fsys goairixfs.FS
+	if s.storage != nil && s.storage.FS() != nil {
+		fsys = s.storage.FS()
+	} else {
+		drv, err := local.New(local.Config{
+			RootPath: stCfg.Local.Root(),
+			SubPath:  stCfg.SubPath,
+		})
+		if err != nil {
+			return err
+		}
+		s.ownedStaticFS = drv
+		fsys = drv
+	}
+
+	engine.StaticFS("/uploads", noDirListingFS{base: http.FS(goairixfs.ToIOFS(context.Background(), fsys))})
+	return nil
+}
+
+func (s *Server) closeOwnedStaticFS() {
+	if s.ownedStaticFS != nil {
+		_ = s.ownedStaticFS.Close()
+		s.ownedStaticFS = nil
+	}
+}
+
+// noDirListingFS 禁止 HTTP 静态服务返回目录清单，仅允许访问普通文件。
+type noDirListingFS struct {
+	base http.FileSystem
+}
+
+func (f noDirListingFS) Open(name string) (http.File, error) {
+	file, err := f.base.Open(name)
+	if err != nil {
+		return nil, err
+	}
+	info, err := file.Stat()
+	if err != nil {
+		_ = file.Close()
+		return nil, err
+	}
+	if info.IsDir() {
+		_ = file.Close()
+		return nil, fs.ErrNotExist
+	}
+	return file, nil
+}
+{{- end}}
 
 // Serving reports readiness and the final Serve result to the application lifecycle.
 func (s *Server) Serving() *server.Serving { return s.serving }
 
 // Stop 停止HTTP服务
 func (s *Server) Stop(ctx context.Context) error {
+{{- if .Has "storage"}}
+	defer s.closeOwnedStaticFS()
+{{- end}}
 	if err := s.httpServer.Shutdown(ctx); err != nil {
 		return errors.Join(err, s.httpServer.Close())
 	}

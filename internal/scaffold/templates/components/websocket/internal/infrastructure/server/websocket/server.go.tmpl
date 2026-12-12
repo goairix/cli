@@ -32,6 +32,8 @@ func NewServer(cfg *config.Config, handler *entry.Handler) *Server {
 		wsServer: &http.Server{
 			Handler:           handler,
 			ReadHeaderTimeout: 3 * time.Second,
+			WriteTimeout:      10 * time.Second,
+			IdleTimeout:       60 * time.Second,
 			BaseContext:       func(net.Listener) context.Context { return ctx },
 		},
 	}

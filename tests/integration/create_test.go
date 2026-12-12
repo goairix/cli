@@ -146,7 +146,7 @@ func TestComponentMatrix(t *testing.T) {
 			dir := filepath.Join(root, p.Name)
 			runAt(t, dir, "go", "test", "./...")
 			mods := strings.Fields(runAt(t, dir, "go", "list", "-m", "-f", `{{if not .Indirect}}{{.Path}}{{end}}`, "all"))
-			for component, path := range map[string]string{"mq": "github.com/goairix/mq/v2", "redis": "github.com/redis/go-redis/v9", "database": "gorm.io/gorm", "storage": "github.com/goairix/fs", "observability": "github.com/goairix/observability", "config-center": "github.com/goairix/config/source/etcd", "http": "github.com/gin-gonic/gin"} {
+			for component, path := range map[string]string{"mq": "github.com/goairix/mq/v2", "redis": "github.com/redis/go-redis/v9", "database": "gorm.io/gorm", "storage": "github.com/goairix/fs/v2", "observability": "github.com/goairix/observability", "config-center": "github.com/goairix/config/source/etcd", "http": "github.com/gin-gonic/gin"} {
 				if p.Has(component) != slices.Contains(mods, path) {
 					t.Errorf("%s: direct module %s", component, path)
 				}

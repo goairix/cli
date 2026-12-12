@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/goairix/fs"
+	"github.com/goairix/fs/v2"
 	mq "github.com/goairix/mq/v2"
 	"github.com/stretchr/testify/require"
 	"github.com/vmihailenco/msgpack/v5"
@@ -194,14 +194,15 @@ func TestRealAdapters(t *testing.T) {
 		if _, err := resolveComponents(cfg); err != nil {
 			t.Fatal(err)
 		}
-		st, err := provideStorage(cfg, requirements{storage: true}, clients)
+		st, err := provideStorage(cfg, requirements{storage: true}, clients, owner)
 		if err != nil {
 			t.Fatal(err)
 		}
-		store := st.FileSystem()
-		up := store.Uploader()
+		store := st.FS()
+		up, ok := st.MultipartUploader()
+		require.True(t, ok)
 		path := "hello.txt"
-		id, err := up.InitMultipartUpload(t.Context(), path)
+		id, err := up.InitMultipart(t.Context(), path)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -214,14 +215,14 @@ func TestRealAdapters(t *testing.T) {
 				t.Fatalf("multipart state on redis.cache: %d, %v", exists, err)
 			}
 		}
-		etag, err := up.UploadPart(t.Context(), path, id, 1, strings.NewReader("greeting"))
+		part, err := up.UploadPart(t.Context(), path, id, 1, strings.NewReader("greeting"), int64(len("greeting")))
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err = up.CompleteMultipartUpload(t.Context(), path, id, []fs.MultipartPart{{PartNumber: 1, ETag: etag}}); err != nil {
+		if err = up.CompleteMultipart(t.Context(), path, id, []fs.MultipartPart{part}); err != nil {
 			t.Fatal(err)
 		}
-		f, err := store.Open(t.Context(), path)
+		f, err := store.Get(t.Context(), path)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -307,7 +308,7 @@ func TestRealAdaptersStaticUploads(t *testing.T) {
 		cfg.Server.HTTP.Host = "127.0.0.1"
 		cfg.Storage.Driver = tc.driver
 		cfg.Storage.Local.StaticEnabled = tc.enabled
-		s := httpServer.NewServer(cfg, &httpInterfaces.HandlerRegistry{})
+		s := httpServer.NewServer(cfg, &httpInterfaces.HandlerRegistry{}, nil)
 		require.NoError(t, s.Start())
 		res := httptest.NewRecorder()
 		s.Engine().ServeHTTP(res, httptest.NewRequest(http.MethodGet, "/uploads/hello.txt", nil))
