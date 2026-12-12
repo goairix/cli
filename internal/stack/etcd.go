@@ -2,10 +2,12 @@ package stack
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
 	clientv3 "go.etcd.io/etcd/client/v3"
+	"go.uber.org/zap"
 
 	"github.com/goairix/cli/internal/locale"
 )
@@ -32,11 +34,15 @@ func waitEtcdReady(ctx context.Context, endpoint string) error {
 }
 
 func pingEtcd(ctx context.Context, endpoint string) error {
+	if !tcpReachable(endpoint) {
+		return errors.New("etcd port unreachable")
+	}
 	dialCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	cli, err := clientv3.New(clientv3.Config{
 		Endpoints:   []string{endpoint},
 		DialTimeout: 2 * time.Second,
+		Logger:      zap.NewNop(),
 	})
 	if err != nil {
 		return err
@@ -53,6 +59,7 @@ func syncEtcdConfig(ctx context.Context, endpoint, key string, data []byte) erro
 	cli, err := clientv3.New(clientv3.Config{
 		Endpoints:   []string{endpoint},
 		DialTimeout: 3 * time.Second,
+		Logger:      zap.NewNop(),
 	})
 	if err != nil {
 		return fmt.Errorf("connect local etcd %s: %w", endpoint, err)

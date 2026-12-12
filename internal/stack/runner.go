@@ -167,7 +167,7 @@ func Up(ctx context.Context, root string, opts UpOptions, lang locale.Language, 
 			return err
 		}
 		writeProgress(out, lang, "Building and starting %s…\n", "正在编译并启动服务 %s…\n", s.Alias)
-		rec, err := buildAndStartService(ctx, root, goRoot, s, cfgPath, ports.Services[s.Alias], store.Processes[s.Alias])
+		rec, err := buildAndStartService(ctx, root, goRoot, m, s, cfgPath, ports, store.Processes[s.Alias])
 		if err != nil {
 			_ = store.save(root)
 			return err
@@ -195,7 +195,7 @@ func Up(ctx context.Context, root string, opts UpOptions, lang locale.Language, 
 				return err
 			}
 			writeProgress(out, lang, "Building and starting gateway (%s)…\n", "正在编译并启动托管网关（%s）…\n", m.Gateway.EffectiveListen())
-			rec, err := buildAndStartGateway(ctx, root, goRoot, *plan.Gateway, m.Gateway.EffectiveListen(), gwCfgPath, store.Processes["gateway"])
+			rec, err := buildAndStartGateway(ctx, root, goRoot, m, *plan.Gateway, gwCfgPath, ports, store.Processes["gateway"])
 			if err != nil {
 				_ = store.save(root)
 				return err
@@ -265,7 +265,7 @@ func Restart(ctx context.Context, root, alias string, lang locale.Language, out 
 			}
 		}
 		writeProgress(out, lang, "Rebuilding and restarting gateway…\n", "正在重新编译并重启托管网关…\n")
-		rec, err := buildAndStartGateway(ctx, root, goRoot, *plan.Gateway, m.Gateway.EffectiveListen(), gwCfgPath, store.Processes["gateway"])
+		rec, err := buildAndStartGateway(ctx, root, goRoot, m, *plan.Gateway, gwCfgPath, ports, store.Processes["gateway"])
 		if err != nil {
 			return err
 		}
@@ -295,7 +295,7 @@ func Restart(ctx context.Context, root, alias string, lang locale.Language, out 
 		}
 	}
 	writeProgress(out, lang, "Rebuilding and restarting %s…\n", "正在重新编译并重启服务 %s…\n", alias)
-	rec, err := buildAndStartService(ctx, root, goRoot, target, cfgPath, ports.Services[alias], store.Processes[alias])
+	rec, err := buildAndStartService(ctx, root, goRoot, m, target, cfgPath, ports, store.Processes[alias])
 	if err != nil {
 		return err
 	}
@@ -395,7 +395,7 @@ func ResolveServiceEnv(root, alias string) (ServiceEnv, error) {
 			ConfigPath: cfgPath,
 			Args:       []string{"-config", cfgPath},
 			Listen:     m.Gateway.EffectiveListen(),
-			Env:        map[string]string{"GOWORK": "off"},
+			Env:        gatewayProcessEnv(m, ports),
 		}, nil
 	}
 	for _, s := range plan.Services {
@@ -406,7 +406,7 @@ func ResolveServiceEnv(root, alias string) (ServiceEnv, error) {
 		if err != nil {
 			return ServiceEnv{}, err
 		}
-		env, err := loadServiceEnvMap(root, s)
+		env, err := loadServiceEnvMap(root, m, s, ports)
 		if err != nil {
 			return ServiceEnv{}, err
 		}
@@ -422,7 +422,30 @@ func ResolveServiceEnv(root, alias string) (ServiceEnv, error) {
 	return ServiceEnv{}, locale.Errorf("unknown stack service %q", "stack 中没有服务 %q", alias)
 }
 
-func loadServiceEnvMap(root string, s ServicePlan) (map[string]string, error) {
+func gatewayProcessEnv(m Manifest, ports AllocatedPorts) map[string]string {
+	env := map[string]string{
+		"GOWORK":                "off",
+		"GATEWAY_SERVER_LISTEN": m.Gateway.EffectiveListen(),
+	}
+	if m.Gateway.EffectiveDiscovery() == "registry" {
+		env["GATEWAY_DISCOVERY_TYPE"] = "etcd"
+	} else {
+		env["GATEWAY_DISCOVERY_TYPE"] = "static"
+	}
+	// Explicitly pin CONFIG_CENTER_* so any local gateway/.env file cannot hijack workspace routing or etcd keys.
+	if m.EffectiveGatewayConfigMode() == "etcd" {
+		env["CONFIG_CENTER_TYPE"] = "etcd"
+		env["CONFIG_CENTER_ETCD_ENDPOINTS"] = fmt.Sprintf("http://127.0.0.1:%d", ports.Etcd)
+		env["CONFIG_CENTER_ETCD_KEY"] = m.GatewayConfigKey()
+		env["CONFIG_CENTER_ETCD_USERNAME"] = ""
+		env["CONFIG_CENTER_ETCD_PASSWORD"] = ""
+	} else {
+		env["CONFIG_CENTER_TYPE"] = "static"
+	}
+	return env
+}
+
+func loadServiceEnvMap(root string, m Manifest, s ServicePlan, ports AllocatedPorts) (map[string]string, error) {
 	env := map[string]string{"GOWORK": "off"}
 	if s.Binding.EnvFile != "" {
 		parsed, err := ParseEnvFile(filepath.Join(root, s.Binding.EnvFile))
@@ -431,6 +454,34 @@ func loadServiceEnvMap(root string, s ServicePlan) (map[string]string, error) {
 		}
 		for k, v := range parsed {
 			env[k] = v
+		}
+	}
+	// Pin workspace-owned ports and config_center settings so a stale service .env cannot override them.
+	sp := ports.Services[s.Alias]
+	if sp.HTTP > 0 {
+		env["SERVER_HTTP_HOST"] = "127.0.0.1"
+		env["SERVER_HTTP_PORT"] = strconv.Itoa(sp.HTTP)
+	}
+	if sp.GRPC > 0 {
+		env["SERVER_GRPC_HOST"] = "127.0.0.1"
+		env["SERVER_GRPC_PORT"] = strconv.Itoa(sp.GRPC)
+	}
+	if sp.WS > 0 {
+		env["SERVER_WEBSOCKET_HOST"] = "127.0.0.1"
+		env["SERVER_WEBSOCKET_PORT"] = strconv.Itoa(sp.WS)
+	}
+	if sp.Health > 0 {
+		env["SERVER_HEALTH_PORT"] = strconv.Itoa(sp.Health)
+	}
+	if s.HasComponent("config-center") {
+		if s.Binding.EffectiveConfigMode() == "etcd" {
+			env["CONFIG_CENTER_TYPE"] = "etcd"
+			env["CONFIG_CENTER_ETCD_ENDPOINTS"] = fmt.Sprintf("http://127.0.0.1:%d", ports.Etcd)
+			env["CONFIG_CENTER_ETCD_KEY"] = m.ConfigKey(s.Alias)
+			env["CONFIG_CENTER_ETCD_USERNAME"] = ""
+			env["CONFIG_CENTER_ETCD_PASSWORD"] = ""
+		} else {
+			env["CONFIG_CENTER_TYPE"] = "static"
 		}
 	}
 	return env, nil
@@ -520,7 +571,8 @@ func buildSDKEnv(goRoot string) []string {
 	return env
 }
 
-func buildAndStartService(ctx context.Context, root, goRoot string, s ServicePlan, cfgPath string, ports ServicePorts, prev ProcessRecord) (ProcessRecord, error) {
+func buildAndStartService(ctx context.Context, root, goRoot string, m Manifest, s ServicePlan, cfgPath string, allPorts AllocatedPorts, prev ProcessRecord) (ProcessRecord, error) {
+	ports := allPorts.Services[s.Alias]
 	exe := ""
 	if runtime.GOOS == "windows" {
 		exe = ".exe"
@@ -538,7 +590,7 @@ func buildAndStartService(ctx context.Context, root, goRoot string, s ServicePla
 		_ = os.Remove(stagePath)
 		return ProcessRecord{}, err
 	}
-	envMap, err := loadServiceEnvMap(root, s)
+	envMap, err := loadServiceEnvMap(root, m, s, allPorts)
 	if err != nil {
 		return ProcessRecord{}, err
 	}
@@ -576,7 +628,8 @@ func buildAndStartService(ctx context.Context, root, goRoot string, s ServicePla
 	}, nil
 }
 
-func buildAndStartGateway(ctx context.Context, root, goRoot string, gw ServicePlan, listen, cfgPath string, prev ProcessRecord) (ProcessRecord, error) {
+func buildAndStartGateway(ctx context.Context, root, goRoot string, m Manifest, gw ServicePlan, cfgPath string, ports AllocatedPorts, prev ProcessRecord) (ProcessRecord, error) {
+	listen := m.Gateway.EffectiveListen()
 	exe := ""
 	if runtime.GOOS == "windows" {
 		exe = ".exe"
@@ -595,7 +648,7 @@ func buildAndStartGateway(ctx context.Context, root, goRoot string, gw ServicePl
 		return ProcessRecord{}, err
 	}
 	logPath := filepath.Join(root, ".goairix", "logs", "gateway.log")
-	pid, err := launchNativeProcess(binPath, gw.Path, []string{"-config", cfgPath}, map[string]string{"GOWORK": "off"}, logPath)
+	pid, err := launchNativeProcess(binPath, gw.Path, []string{"-config", cfgPath}, gatewayProcessEnv(m, ports), logPath)
 	if err != nil {
 		return ProcessRecord{}, err
 	}

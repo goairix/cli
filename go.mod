@@ -12,7 +12,7 @@ require (
 )
 
 require (
-	go.uber.org/zap v1.27.0 // indirect
+	go.uber.org/zap v1.27.0
 	google.golang.org/grpc v1.83.2 // indirect
 )
 

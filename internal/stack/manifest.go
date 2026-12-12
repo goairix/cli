@@ -128,10 +128,10 @@ func (r Route) MarshalYAML() (any, error) {
 
 // ServicePorts optionally pins host loopback ports for a service. Omitted/zero fields are auto-allocated.
 type ServicePorts struct {
-	HTTP   int `yaml:"http,omitempty"`
-	GRPC   int `yaml:"grpc,omitempty"`
-	WS     int `yaml:"ws,omitempty"`
-	Health int `yaml:"health,omitempty"`
+	HTTP   int `yaml:"http,omitempty" json:"http,omitempty"`
+	GRPC   int `yaml:"grpc,omitempty" json:"grpc,omitempty"`
+	WS     int `yaml:"ws,omitempty" json:"ws,omitempty"`
+	Health int `yaml:"health,omitempty" json:"health,omitempty"`
 }
 
 // GRPCTarget points a gRPC client key at another workspace service, a fixed address, or a discovered service name.

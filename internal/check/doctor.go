@@ -39,7 +39,9 @@ func RunDoctor(ctx context.Context, root string) DoctorReport {
 	goCheck := ToolCheck{Name: "go", Required: true}
 	if sdk, err := stack.ResolveServiceGo(ctx, root); err == nil {
 		goCheck.Path = sdk
-		if out, err := exec.CommandContext(ctx, sdk+"/bin/go", "version").Output(); err == nil {
+		cmd := exec.CommandContext(ctx, sdk+"/bin/go", "version")
+		cmd.Env = append(cmd.Environ(), "GOROOT="+sdk, "GOTOOLCHAIN=local", "GOWORK=off")
+		if out, err := cmd.Output(); err == nil {
 			fields := strings.Fields(string(out))
 			if len(fields) >= 3 {
 				goCheck.Version = fields[2]
@@ -55,7 +57,7 @@ func RunDoctor(ctx context.Context, root string) DoctorReport {
 	// 2. Git (required).
 	tools = append(tools, probeTool(ctx, "git", true, []string{"--version"}, "install Git (Git for Windows on Windows)"))
 	// 3. Optional / dev-workflow tools.
-	tools = append(tools, probeTool(ctx, "wire", false, []string{"help"}, "run `make init` or install github.com/google/wire/cmd/wire"))
+	tools = append(tools, probeTool(ctx, "wire", false, nil, "run `make init` or install github.com/google/wire/cmd/wire"))
 	tools = append(tools, probeTool(ctx, "golangci-lint", false, []string{"--version"}, "run `make init` to install golangci-lint v2"))
 	tools = append(tools, probeTool(ctx, "buf", false, []string{"--version"}, "only needed for gRPC proto services; run `make init`"))
 	tools = append(tools, probeTool(ctx, "docker", false, []string{"--version"}, "only needed when infra.etcd.enabled: true"))

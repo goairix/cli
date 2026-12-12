@@ -49,7 +49,13 @@ func NewService(ctx context.Context, root, name, module, dir string, components 
 // ApplyNewService journals the requested bindings together with the generated project identity.
 func ApplyNewService(ctx context.Context, root, name, module, dir string, components []string, choose BindingSelector, chooseGo LocalGoChoice, dry bool) error {
 	generate := func(ctx context.Context, dir *os.Root, project scaffold.Project) error {
-		sdk, err := stackGo(ctx, root, chooseGo)
+		var sdk string
+		var err error
+		if chooseGo != nil {
+			sdk, err = stackGo(ctx, root, chooseGo)
+		} else {
+			sdk, err = resolveBuildGo(ctx, root)
+		}
 		if err != nil {
 			return err
 		}
