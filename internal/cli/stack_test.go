@@ -288,10 +288,13 @@ func TestStackServiceAddRemoveAndEnv(t *testing.T) {
 		t.Fatalf("unexpected ServiceEnv: %+v", envInfo)
 	}
 
-	// Verify stack service remove deletes manifest entry while keeping source directory.
+	// Verify stack service remove deletes manifest entry while keeping source directory (and formats ZH cleanly).
 	out.Reset()
-	if err := Run(t.Context(), dir, []string{"stack", "service", "remove", "orders"}, nil, &out, false); err != nil {
+	if err := Run(t.Context(), dir, []string{"stack", "service", "remove", "orders", "--lang=zh"}, nil, &out, false); err != nil {
 		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "已将服务 orders 从 goairix.stack.yaml 移除") {
+		t.Fatalf("unexpected zh remove message: %q", out.String())
 	}
 	m, err = stack.Load(dir)
 	if err != nil {

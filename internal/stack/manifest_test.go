@@ -202,6 +202,8 @@ services:
 		{"duplicate infra port", "schemaVersion: 2\nname: demo\ninfra:\n  postgres:\n    enabled: true\n    port: 5432\n  redis:\n    enabled: true\n    port: 5432\n"},
 		{"reserved alias postgres", "schemaVersion: 2\nname: demo\nservices:\n  postgres:\n    path: ./pg\n"},
 		{"invalid database name", "schemaVersion: 2\nname: demo\nservices:\n  passport:\n    path: ./passport\n    database: \"bad db;drop\"\n"},
+		{"invalid postgres username", "schemaVersion: 2\nname: demo\ninfra:\n  postgres:\n    enabled: true\n    username: \"bad'user\"\n"},
+		{"invalid mysql username", "schemaVersion: 2\nname: demo\ninfra:\n  mysql:\n    enabled: true\n    username: \"bad user\"\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if _, err := ParseManifest([]byte(tc.yaml)); err == nil {

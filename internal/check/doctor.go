@@ -7,6 +7,8 @@ import (
 	"go/version"
 	"io"
 	"os/exec"
+	"path/filepath"
+	"runtime"
 	"strings"
 
 	"github.com/goairix/cli/internal/locale"
@@ -39,7 +41,11 @@ func RunDoctor(ctx context.Context, root string) DoctorReport {
 	goCheck := ToolCheck{Name: "go", Required: true}
 	if sdk, err := stack.ResolveServiceGo(ctx, root); err == nil {
 		goCheck.Path = sdk
-		cmd := exec.CommandContext(ctx, sdk+"/bin/go", "version")
+		goExe := "go"
+		if runtime.GOOS == "windows" {
+			goExe = "go.exe"
+		}
+		cmd := exec.CommandContext(ctx, filepath.Join(sdk, "bin", goExe), "version")
 		cmd.Env = append(cmd.Environ(), "GOROOT="+sdk, "GOTOOLCHAIN=local", "GOWORK=off")
 		if out, err := cmd.Output(); err == nil {
 			fields := strings.Fields(string(out))
@@ -60,7 +66,7 @@ func RunDoctor(ctx context.Context, root string) DoctorReport {
 	tools = append(tools, probeTool(ctx, "wire", false, nil, "run `make init` or install github.com/google/wire/cmd/wire"))
 	tools = append(tools, probeTool(ctx, "golangci-lint", false, []string{"--version"}, "run `make init` to install golangci-lint v2"))
 	tools = append(tools, probeTool(ctx, "buf", false, []string{"--version"}, "only needed for gRPC proto services; run `make init`"))
-	tools = append(tools, probeTool(ctx, "docker", false, []string{"--version"}, "only needed when infra.etcd.enabled: true"))
+	tools = append(tools, probeTool(ctx, "docker", false, []string{"--version"}, "only needed when local infra containers (etcd/postgres/mysql/redis/rabbitmq/minio) are enabled"))
 
 	allRequiredOK := true
 	for _, tc := range tools {

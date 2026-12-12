@@ -90,7 +90,7 @@ func stackCommand(ctx context.Context, lang locale.Language, root string, args [
 			if err := stack.RemoveService(ctx, root, args[2]); err != nil {
 				return err
 			}
-			_, err := fmt.Fprintf(out, lang.Text("Removed service %s from %s\n", "已从 %s 移除服务 %s\n"), args[2], stack.ManifestFile)
+			_, err := fmt.Fprintf(out, lang.Text("Removed service %s from %s\n", "已将服务 %s 从 %s 移除\n"), args[2], stack.ManifestFile)
 			return err
 		}
 		f := flag.NewFlagSet("stack service "+args[1], flag.ContinueOnError)

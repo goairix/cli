@@ -129,7 +129,7 @@ func waitLocalMiddlewaresReady(ctx context.Context, composePath string, m Manife
 
 	if m.MySQLLocal() {
 		pw := m.Infra.MySQL.EffectivePassword()
-		if err := waitDockerExecReady(ctx, 60*time.Second, composePath, "mysql", "mysqladmin", "ping", "-h", "127.0.0.1", "-u", "root", "-p"+pw); err != nil {
+		if err := waitDockerExecReadyEnv(ctx, 60*time.Second, composePath, []string{"MYSQL_PWD=" + pw}, "mysql", "mysqladmin", "ping", "-h", "127.0.0.1", "-u", "root"); err != nil {
 			return fmt.Errorf("mysql did not become ready on 127.0.0.1:%d: %w", ports.MySQL, err)
 		}
 		if dbs := collectServiceDatabases(services, "mysql"); len(dbs) > 0 {
@@ -170,8 +170,17 @@ func waitLocalMiddlewaresReady(ctx context.Context, composePath string, m Manife
 }
 
 func waitDockerExecReady(ctx context.Context, timeout time.Duration, composePath, service string, cmdArgs ...string) error {
+	return waitDockerExecReadyEnv(ctx, timeout, composePath, nil, service, cmdArgs...)
+}
+
+func waitDockerExecReadyEnv(ctx context.Context, timeout time.Duration, composePath string, envVars []string, service string, cmdArgs ...string) error {
 	deadline := time.Now().Add(timeout)
-	args := append([]string{"compose", "-f", composePath, "exec", "-T", service}, cmdArgs...)
+	args := []string{"compose", "-f", composePath, "exec", "-T"}
+	for _, kv := range envVars {
+		args = append(args, "-e", kv)
+	}
+	args = append(args, service)
+	args = append(args, cmdArgs...)
 	var lastErr error
 	for time.Now().Before(deadline) {
 		if err := ctx.Err(); err != nil {
@@ -266,8 +275,8 @@ func ensureMySQLDatabases(ctx context.Context, composePath, user, password strin
 		if user != "" && user != "root" {
 			stmt += fmt.Sprintf(" GRANT ALL PRIVILEGES ON `%s`.* TO '%s'@'%%'; FLUSH PRIVILEGES;", db, user)
 		}
-		if _, err := runDocker(ctx, "compose", "-f", composePath, "exec", "-T", "mysql",
-			"mysql", "-h", "127.0.0.1", "-u", "root", "-p"+password, "-e", stmt); err != nil {
+		if _, err := runDocker(ctx, "compose", "-f", composePath, "exec", "-T", "-e", "MYSQL_PWD="+password, "mysql",
+			"mysql", "-h", "127.0.0.1", "-u", "root", "-e", stmt); err != nil {
 			return fmt.Errorf("create mysql database %q: %w", db, err)
 		}
 	}

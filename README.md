@@ -22,7 +22,7 @@
 | 输出单服务本机运行或 IDE Debug 所需的 `-config` 与环境变量 | `goairix stack env <alias\|gateway>` |
 | 对工作区全部或指定服务批量跑测试、Lint、代码生成或规范漂移巡检 | `goairix stack test\|lint\|gen\|check` |
 | 查看工作区各服务运行状态、本地端口、路由与 Git 分支状态 | `goairix stack status [--json]` |
-| 查看单服务、网关、本地 etcd 或聚合日志 | `goairix stack logs [target]` |
+| 查看单服务、网关、本地中间件或聚合日志 | `goairix stack logs [target]` |
 | 给已有项目安装或升级供 AI agent 使用的 [CLI 技能](skills/goairix-cli/SKILL.md) | `goairix skill install [--update]` |
 
 ## 单体服务
@@ -38,8 +38,8 @@
 每个业务服务保持独立 Git 仓库与 DDD 分层。在本地联调多个微服务时，使用 `goairix stack`（`schemaVersion: 2`）：
 
 - **本机原生运行**：托管网关和各业务服务均直接在本机编译运行，统一使用 `127.0.0.1` 自动分配的稳定端口，秒级重载且天然支持 GoLand / VS Code 断点调试。
-- **纯静态联调零 Docker 依赖**：仅当开启 `infra.etcd.enabled: true` 时由 Docker Compose 启动单节点本地 etcd；如需可视化查看本地 etcd 内容，可按需开启默认关闭的 `infra.etcd.ui: true`（`etcd-manager`）。
-- **本地文件即真相**：修改服务本地配置或 `overrideFile` 后执行 `goairix stack restart <alias>` 即可生效（启用 etcd 配置模式时自动同步）。
+- **纯静态联调零 Docker 依赖，按需启用单节点开发中间件**：在 `goairix.stack.yaml` 的 `infra` 下可按需开启单节点本地容器（`etcd`、`postgres`、`mysql`、`redis`、`rabbitmq`、`minio`，均默认关闭，支持自定义镜像与 `external: true` 连接已有外部实例）；PostgreSQL / MySQL 就绪后自动按服务名建库并注入连接配置；`etcd-manager` UI 默认关闭（`infra.etcd.ui: true` 开启）。
+- **本地文件即真相**：修改服务本地配置或 `overrideFile` 后执行 `goairix stack restart <alias>` 即可生效（启用 etcd 配置模式时自动同步，托管网关在启用 etcd 时默认自动同步到配置中心）；工作区顶层支持统一配置 `goProxy`（`stack init --go-proxy`）。
 
 [本地多微服务工作区指南](docs/user-guide.md#本地多微服务工作区)
 

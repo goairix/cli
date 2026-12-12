@@ -17,9 +17,9 @@ description: 用 goairix CLI 创建 Go 服务、追加组件和 DDD 模块，或
 
 ## 管理本地多微服务开发工作区（stack）
 
-从父目录运行 `goairix stack init shop`，然后进入 `shop/`。交互向导只需确认是否启用本地托管网关、是否启用本地单节点 etcd（及默认关闭的可选 `etcd-manager` UI）以及默认 Go 模块前缀。
+从父目录运行 `goairix stack init shop`，然后进入 `shop/`。交互向导支持配置本地托管网关、单节点 `etcd`（及默认关闭的可选 `etcd-manager` UI）、可选开发中间件（`postgres`、`mysql`、`redis`、`rabbitmq`、`minio`，含本地镜像或外部实例定制）、默认 Go 模块前缀与工作区 `GOPROXY`。
 
-团队共用 Go 模块前缀时，初始化可传 `--go-module-prefix example.com/team`，已有清单可在顶层设置 `goModulePrefix`。此后运行 `goairix stack service new catalog` 即使用 `example.com/team/catalog`，显式传入 `--go-module` 可覆盖。
+团队共用 Go 模块前缀或代理时，初始化可传 `--go-module-prefix example.com/team --go-proxy https://goproxy.cn,direct --infra etcd,postgres,redis,rabbitmq`，已有清单可在顶层设置 `goModulePrefix` 与 `goProxy`。此后运行 `goairix stack service new catalog` 即使用 `example.com/team/catalog`，显式传入 `--go-module` 可覆盖。
 
 | 在工作区根目录要做的事 | 命令 |
 | --- | --- |
@@ -32,9 +32,9 @@ description: 用 goairix CLI 创建 Go 服务、追加组件和 DDD 模块，或
 | 跨服务批量测试、Lint、代码生成与规范漂移巡检 | `goairix stack test\|lint\|gen [别名...]`、`goairix stack check [--json]` |
 
 - 托管网关和业务服务均**本机原生编译运行**，统一使用 `127.0.0.1` 回环端口（自动分配并持久化在 `.goairix/ports.json`）。纯静态上游联调无需 Docker。
-- 启用 `infra.etcd.enabled: true` 时由 Docker Compose 启动单节点本地 etcd；如需在浏览器查看 etcd 内容，可显式开启 `infra.etcd.ui: true`（默认关闭），并可通过 `infra.etcd.uiImages.{backend,frontend}` 指定现成镜像（未指定时自动从官方仓库拉取源码构建）。
-- 启用 `configMode: etcd` 的服务会在 `stack up` / `stack restart` 时自动将本地合成配置同步写入本地 etcd，修改服务 `configs/config.yaml` 或 `overrideFile` 后直接 `goairix stack restart <别名>` 即可生效。
+- 在 `infra` 下可按需开启轻量单节点开发中间件：`etcd`（含可选 `etcd-manager` UI 及 `uiImages.{backend,frontend}` 自定义镜像）、`postgres`、`mysql`、`redis`、`rabbitmq`、`minio`；均支持自定义 `image`、`port`、账号密码以及 `external: true` 连接已有外部实例。PostgreSQL / MySQL 就绪后自动按服务名建库并注入连接配置（`overrideFile` 始终优先）；`stack logs <中间件名>` 可查看容器日志。
+- 启用 `configMode: etcd` 的服务（以及开启 `infra.etcd` 时默认采用 `configMode: etcd` 的托管网关）会在 `stack up` / `stack restart` 时自动将本地合成配置同步写入本地 etcd，修改服务 `configs/config.yaml` 或 `overrideFile` 后直接 `goairix stack restart <别名>` 即可生效。
 - 需要在 IDE 中对单个服务打断点调试时，运行 `goairix stack up --exclude catalog` 启动其余服务与网关，再运行 `goairix stack env catalog` 获取 `-config` 与环境变量，在 IDE 中直接启动调试即可。
-- 停止工作区使用 `goairix stack down`；需要清空本地 etcd 数据卷和 `.goairix/` 运行缓存时执行 `goairix stack down --clean`。
+- 停止工作区使用 `goairix stack down`；需要清空本地中间件数据卷和 `.goairix/` 运行缓存时执行 `goairix stack down --clean`。
 
 已有目录用 `goairix skill install` 安装本技能，升级可用 `goairix skill install --update`。完整选项见[使用手册](https://github.com/goairix/cli/blob/main/docs/user-guide.md)。

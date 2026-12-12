@@ -613,15 +613,31 @@ func (m Manifest) Validate() error {
 		}
 		return nil
 	}
+	validateUser := func(field, val string) error {
+		if val != "" && strings.ContainsAny(val, " \t\r\n'\"`;") {
+			return locale.Errorf("%s %q contains invalid characters", "%s %q 包含非法字符（不能含空白、引号或分号）", field, val)
+		}
+		return nil
+	}
 	if m.Infra != nil {
 		if p := m.Infra.Postgres; p != nil {
 			if err := validateMW("postgres", p.Enabled, p.External, p.Host, p.Image, p.Port, 0); err != nil {
 				return err
 			}
+			if p.Enabled {
+				if err := validateUser("infra.postgres.username", p.Username); err != nil {
+					return err
+				}
+			}
 		}
 		if my := m.Infra.MySQL; my != nil {
 			if err := validateMW("mysql", my.Enabled, my.External, my.Host, my.Image, my.Port, 0); err != nil {
 				return err
+			}
+			if my.Enabled {
+				if err := validateUser("infra.mysql.username", my.Username); err != nil {
+					return err
+				}
 			}
 		}
 		if r := m.Infra.Redis; r != nil {
@@ -633,10 +649,20 @@ func (m Manifest) Validate() error {
 			if err := validateMW("rabbitmq", mq.Enabled, mq.External, mq.Host, mq.Image, mq.Port, mq.UIPort); err != nil {
 				return err
 			}
+			if mq.Enabled {
+				if err := validateUser("infra.rabbitmq.username", mq.Username); err != nil {
+					return err
+				}
+			}
 		}
 		if mi := m.Infra.MinIO; mi != nil {
 			if err := validateMW("minio", mi.Enabled, mi.External, mi.Host, mi.Image, mi.Port, mi.UIPort); err != nil {
 				return err
+			}
+			if mi.Enabled {
+				if err := validateUser("infra.minio.accessKey", mi.AccessKey); err != nil {
+					return err
+				}
 			}
 		}
 	}

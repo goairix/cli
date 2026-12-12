@@ -132,6 +132,12 @@ func Up(ctx context.Context, root string, opts UpOptions, lang locale.Language, 
 		if ctx, err = startInfra(ctx, root, m, plan.Services, ports, opts.AskProxy, lang, out); err != nil {
 			return err
 		}
+	} else if _, statErr := os.Stat(composeFilePath(root)); statErr == nil {
+		writeProgress(out, lang, "Stopping previously started local infra containers…\n", "正在停止之前启动的本地中间件容器…\n")
+		if err := stopInfra(ctx, root, false); err != nil {
+			return err
+		}
+		_ = os.Remove(composeFilePath(root))
 	}
 
 	store, err := loadPIDStore(root)
