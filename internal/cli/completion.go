@@ -163,7 +163,7 @@ func writeCompletions(root string, words []string, out io.Writer) error {
 			current = current[last:]
 			selected := parts[:len(parts)-1]
 			candidates = componentChoices(selected)
-			if !slices.Contains(selected, defaultComponents) {
+			if !slices.Contains(selected, "full") && !slices.Contains(selected, defaultComponents) {
 				candidates = append(candidates, defaultComponents)
 			}
 		}
@@ -209,6 +209,9 @@ func writeCompletions(root string, words []string, out io.Writer) error {
 }
 
 func componentChoices(selected []string) []string {
+	if slices.Contains(selected, "full") {
+		return nil
+	}
 	catalog, err := scaffold.EmbeddedCatalog()
 	if err != nil {
 		return nil

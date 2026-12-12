@@ -167,7 +167,7 @@ GOWORK=off go run .
 
 ## 选择和追加组件
 
-`goairix new` 和 `goairix stack service new` 默认使用 `base`，包含 `http` 和 `health`。脚本可以省略 `--components`，交互向导在组件提示处按回车即可。显式传入的列表决定本次选择，例如 `--components=http` 只选 HTTP，`--components=base,redis` 在基础组合上增加 Redis。每个项目至少选择一个运行入口，包括 `http`、`grpc-server`、`websocket`、`health` 或 `mq`。
+`goairix new` 和 `goairix stack service new` 默认使用 `base`，包含 `http` 和 `health`。脚本可以省略 `--components`，交互向导在组件提示处按回车即可。显式传入的列表决定本次选择，例如 `--components=http` 只选 HTTP，`--components=base,redis` 在基础组合上增加 Redis，`--components=full` 则一次选中全部组件（与 `goairix/app` 的全量基础设施与协议布局一致）。每个项目至少选择一个运行入口，包括 `http`、`grpc-server`、`websocket`、`health` 或 `mq`。
 
 | 组件 | 何时选择 |
 | --- | --- |
@@ -178,6 +178,7 @@ GOWORK=off go run .
 | `database`、`redis`、`storage` | 使用数据库、Redis 缓存或文件存储。连接参数在服务配置中填写 |
 | `mq` | 发布和消费消息。用内存驱动可在单进程内验证 Hello 事件 |
 | `config-center`、`observability` | 从静态文件或 etcd 加载配置，或通过 OpenTelemetry 上报日志、指标和链路 |
+| `full` | 简写别名，一次选中全部组件，生成与 `goairix/app` 一致的全量基础设施与协议服务 |
 
 组件选择决定生成哪些代码和依赖。监听和注册由运行配置决定。例如 `server.http.enabled` 控制 HTTP 监听，`gateway.enabled` 控制 HTTP 实例接入网关，两者可独立配置。服务端还可以开启 `server.grpc.enabled` 并设置 `etcd.grpc.enabled=false`，供固定地址的 gRPC 客户端直连。
 

@@ -29,6 +29,8 @@ func TestNewComponentSelections(t *testing.T) {
 		{"base", "health, http"},
 		{"base,redis,http", "health, http, redis"},
 		{"http", "http"},
+		{"full", "config-center, database, gateway, grpc-client, grpc-server, health, http, mq, observability, redis, registry, storage, websocket"},
+		{"full,http", "config-center, database, gateway, grpc-client, grpc-server, health, http, mq, observability, redis, registry, storage, websocket"},
 	} {
 		t.Run(tc.want+"_"+tc.value, func(t *testing.T) {
 			var out bytes.Buffer

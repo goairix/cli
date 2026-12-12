@@ -134,7 +134,7 @@ func create(ctx context.Context, lang locale.Language, root string, args []strin
 	flags := flag.NewFlagSet("new", flag.ContinueOnError)
 
 	module := flags.String("go-module", "", lang.Text("Go module path", "Go 模块路径"))
-	choices := flags.String("components", "", lang.Text("comma-separated component names (default: base)", "组件名称，用逗号分隔（默认 base）"))
+	choices := flags.String("components", "", lang.Text("comma-separated component names (default: base; full selects all)", "组件名称，用逗号分隔（默认 base，full 表示全量组件）"))
 	dry := flags.Bool("dry-run", false, lang.Text("preview project", "预览生成的项目"))
 	if err := parseFlags(flags, args[1:], lang, out); err != nil {
 		return err
@@ -171,7 +171,9 @@ func create(ctx context.Context, lang locale.Language, root string, args []strin
 	if err = prompt(module, "--go-module", lang.Text("Go module: ", "Go 模块路径："), ""); err != nil {
 		return err
 	}
-	available := strings.Join(slices.Sorted(maps.Keys(pack.Catalog.Components)), ", ")
+	availableList := slices.AppendSeq(slices.Collect(maps.Keys(pack.Catalog.Components)), maps.Keys(pack.Catalog.Aliases))
+	slices.Sort(availableList)
+	available := strings.Join(availableList, ", ")
 	question := fmt.Sprintf(lang.Text("Components (%s) [%s]: ", "可选组件（%s）[%s]："), available, defaultComponents)
 	if err = prompt(choices, "--components", question, defaultComponents); err != nil {
 		return err

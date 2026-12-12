@@ -130,6 +130,21 @@
       }
     },
     "aliases": {
+      "full": [
+        "config-center",
+        "database",
+        "gateway",
+        "grpc-client",
+        "grpc-server",
+        "health",
+        "http",
+        "mq",
+        "observability",
+        "redis",
+        "registry",
+        "storage",
+        "websocket"
+      ],
       "grpc": [
         "grpc-client",
         "grpc-server"

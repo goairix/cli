@@ -422,7 +422,7 @@ func wrongPackFormat(t *testing.T, asset []byte) []byte {
 func TestLockedPackFailurePreservesProject(t *testing.T) {
 	f := makeCompatFixture(t)
 	for _, tc := range []struct{ name, expects string }{
-		{"unreachable", "HTTP 503"}, {"missing asset", "HTTP 404"}, {"interrupted", "EOF"}, {"wrong digest", "SHA-256"}, {"corrupt cache", "remove invalid template cache"}, {"wrong tag", "does not match lock"}, {"wrong commit", "does not match lock"}, {"unknown format", "unsupported template pack format"}, {"newer-only component", "v0.2.0"},
+		{"unreachable", "HTTP 503"}, {"missing asset", "HTTP 404"}, {"interrupted", "EOF"}, {"wrong digest", "SHA-256"}, {"corrupt cache", "remove invalid template cache"}, {"wrong tag", "does not match lock"}, {"wrong commit", "does not match lock"}, {"unknown format", "unsupported template pack format"}, {"newer-only component", "v0.2.0"}, {"newer-only alias", "alias full is not available"},
 	} {
 		for _, dry := range []bool{true, false} {
 			t.Run(fmt.Sprintf("%s/preview=%v", tc.name, dry), func(t *testing.T) {
@@ -460,6 +460,8 @@ func TestLockedPackFailurePreservesProject(t *testing.T) {
 					record.Template.SHA256 = fmt.Sprintf("%x", sha256.Sum256(payload))
 				case "newer-only component":
 					component = "health"
+				case "newer-only alias":
+					component = "full"
 				}
 				b, err := yaml.Marshal(record)
 				if err != nil {
@@ -482,7 +484,7 @@ func TestLockedPackFailurePreservesProject(t *testing.T) {
 				}
 				f.expectRequests(t, requests, record.Template)
 				assertSameProject(t, before, projectSnapshot(t, dir))
-				if tc.name != "corrupt cache" && tc.name != "newer-only component" {
+				if tc.name != "corrupt cache" && tc.name != "newer-only component" && tc.name != "newer-only alias" {
 					if entries, err := os.ReadDir(f.cache); err != nil && !os.IsNotExist(err) || len(entries) != 0 {
 						t.Fatalf("failed download entered cache: %v, %v", entries, err)
 					}

@@ -9,7 +9,7 @@ description: 用 goairix CLI 创建 Go 服务、追加组件和 DDD 模块，或
 
 ## 创建或扩展服务
 
-- 创建独立服务时，从父目录运行 `goairix new greeter --go-module example.com/team/greeter --components http`，把示例 module 换成调用方指定的路径。创建独立服务及 stack 服务时，省略 `--components` 等同于 `--components=base`（HTTP 和健康检查）。用 `--components=base,redis` 可再加 Redis。目标目录须尚未存在。
+- 创建独立服务时，从父目录运行 `goairix new greeter --go-module example.com/team/greeter --components http`，把示例 module 换成调用方指定的路径。创建独立服务及 stack 服务时，省略 `--components` 等同于 `--components=base`（HTTP 和健康检查）；用 `--components=base,redis` 可再加 Redis；用 `--components=full` 可一次选中全部组件（与 `goairix/app` 的基础设施与协议布局一致）。目标目录须尚未存在。
 - 追加组件时，在服务根目录运行 `goairix add health redis --dry-run` 查看变更，再去掉 `--dry-run` 执行。这里组件名用空格分隔。CLI 按项目记录的模板版本与 SHA-256 合并代码。遇到冲突时检查报告中的本地改动，保留 `.goairix.yaml` 的模板锁。
 - 添加业务模块时，运行 `goairix module add user --dry-run`，确认后执行 `goairix module add user`。生成内容包括应用层、领域层、所选入口的适配器和 Wire provider。需要对外提供用例时，在当前模板的 `internal/di/module.go` 中将 `modules.UserModuleSet` 加入 `ModulesSet`，接入对应处理器并注册路由或 RPC 方法，再运行 `make wire` 和 `make test`。旧项目按其锁定模板的实际布局接入。`make test` 会关闭 Go workspace，选择了 `grpc-server` 时会分别测试 `api/` 契约模块和服务主模块。
 - `new`、`add` 和 `module add` 均支持 `--dry-run`。服务的 HTTP 监听与接入网关有各自的开关。服务间 gRPC 直连，选择 `registry` 时同时选择 `grpc-server` 或 `grpc-client`。

@@ -107,7 +107,7 @@ func stackCommand(ctx context.Context, lang locale.Language, root string, args [
 			}
 		case "new":
 			module := f.String("go-module", "", lang.Text("Go module", "Go 模块路径"))
-			components := f.String("components", "", lang.Text("comma-separated components (default: base)", "组件名，用逗号分隔（默认 base）"))
+			components := f.String("components", "", lang.Text("comma-separated components (default: base; full selects all)", "组件名，用逗号分隔（默认 base，full 表示全量组件）"))
 			dir := f.String("dir", "", lang.Text("new destination", "新服务目录"))
 			if err := parseFlags(f, args[3:], lang, out); err != nil {
 				return err

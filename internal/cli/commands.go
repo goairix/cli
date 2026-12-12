@@ -34,7 +34,7 @@ var commandSpecs = map[string]commandSpec{
 		usage: locale.Message{En: "goairix completion powershell", Zh: "goairix completion powershell"},
 	},
 	"new": {
-		usage:           locale.Message{En: "goairix new <name> --go-module <path> [--components <list>] [--dry-run] (default components: base)", Zh: "goairix new <名称> [--go-module <模块路径>] [--components <组件列表>] [--dry-run]（默认组件：base）"},
+		usage:           locale.Message{En: "goairix new <name> --go-module <path> [--components <list>] [--dry-run] (default components: base; full selects all)", Zh: "goairix new <名称> [--go-module <模块路径>] [--components <组件列表>] [--dry-run]（默认组件：base，full 表示全量组件）"},
 		optionsAfterPos: true,
 		options: []optionSpec{
 			{name: "-components", takesVal: true},
@@ -97,7 +97,7 @@ var commandSpecs = map[string]commandSpec{
 		},
 	},
 	"stack service new": {
-		usage:           locale.Message{En: "goairix stack service new <name> [--go-module <module>] [--components <list>] [--dir path] [--repo <url> --branch <branch>] [--dry-run] (default components: base)", Zh: "goairix stack service new <名称> [--go-module <模块路径>] [--components <组件列表>] [--dir <目录>] [--repo <仓库地址> --branch <分支>] [--dry-run]（默认组件：base）"},
+		usage:           locale.Message{En: "goairix stack service new <name> [--go-module <module>] [--components <list>] [--dir path] [--repo <url> --branch <branch>] [--dry-run] (default components: base; full selects all)", Zh: "goairix stack service new <名称> [--go-module <模块路径>] [--components <组件列表>] [--dir <目录>] [--repo <仓库地址> --branch <分支>] [--dry-run]（默认组件：base，full 表示全量组件）"},
 		optionsAfterPos: true,
 		options: []optionSpec{
 			{name: "-go-module", takesVal: true},

@@ -63,7 +63,11 @@ func TestPinnedAppTree(t *testing.T) {
 			}
 		}
 	})
-	for label, choices := range map[string][]string{"full": slices.Sorted(maps.Keys(pack.Catalog.Components)), "http": {"http"}, "health": {"health"}} {
+	allComponents := slices.Sorted(maps.Keys(pack.Catalog.Components))
+	if !slices.Equal(pack.Catalog.Aliases["full"], allComponents) {
+		t.Fatalf("manifest alias full = %v, want %v", pack.Catalog.Aliases["full"], allComponents)
+	}
+	for label, choices := range map[string][]string{"full": {"full"}, "http": {"http"}, "health": {"health"}} {
 		t.Run(label, func(t *testing.T) {
 			p, err := NewProject(pack, "app", "github.com/goairix/app", choices)
 			if err != nil {

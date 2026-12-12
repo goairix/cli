@@ -200,6 +200,10 @@ func PlanAdd(ctx context.Context, root string, requested []string) (ChangeSet, e
 				if item, ok := embedded.Catalog.Components[name]; ok && !existed && item.Since != "" {
 					return c, locale.Errorf("template %s: %w (component %s introduced in %s)", "模板 %s：%w（组件 %s 自 %s 起提供）", p.Template.Version, err, name, item.Since)
 				}
+				_, aliasExisted := pack.Catalog.Aliases[name]
+				if _, ok := embedded.Catalog.Aliases[name]; ok && !aliasExisted {
+					return c, locale.Errorf("template %s: %w (alias %s is not available in this locked template)", "模板 %s：%w（别名 %s 在当前锁定的模板版本中不可用）", p.Template.Version, err, name)
+				}
 			}
 		}
 		return c, locale.Errorf("template %s: %w", "模板 %s：%w", p.Template.Version, err)
