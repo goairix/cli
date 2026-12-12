@@ -105,6 +105,9 @@ func TestWriteInfraComposeOptionalManagerUI(t *testing.T) {
 	if !strings.Contains(string(b), "etcd-manager:") || !strings.Contains(string(b), "127.0.0.1:18090:80") {
 		t.Fatalf("expected etcd-manager services when ui=true:\n%s", b)
 	}
+	if !strings.Contains(string(b), "ETCD_ENDPOINTS: http://etcd:2379") || !strings.Contains(string(b), "/etc/nginx/conf.d/default.conf:ro") {
+		t.Fatalf("expected ETCD_ENDPOINTS and nginx.conf mount:\n%s", b)
+	}
 	if _, err := os.Stat(filepath.Join(root, ".goairix", "etcd-manager", "admin-password")); err != nil {
 		t.Fatalf("expected generated admin-password: %v", err)
 	}

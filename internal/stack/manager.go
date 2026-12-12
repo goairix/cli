@@ -94,6 +94,20 @@ func ensureManagerSecrets(dir string) (jwtSecret, adminPassword string, err erro
 	return jwtSecret, adminPassword, nil
 }
 
+const managerNginxConf = `server {
+    listen 80;
+    root /usr/share/nginx/html;
+    location / { try_files $uri $uri/ /index.html; }
+    location /api/ {
+        resolver 127.0.0.11 ipv6=off valid=5s;
+        set $upstream http://etcd-manager-api:8080;
+        proxy_pass $upstream;
+        proxy_buffering off;
+        proxy_read_timeout 1h;
+    }
+}
+`
+
 func addManagerComposeServices(doc *composeDoc, root string, m Manifest, ports AllocatedPorts) error {
 	dir := managerDir(root)
 	jwtSecret, _, err := ensureManagerSecrets(dir)
@@ -104,15 +118,18 @@ func addManagerComposeServices(doc *composeDoc, root string, m Manifest, ports A
 	if err := os.MkdirAll(dataDir, 0700); err != nil {
 		return err
 	}
+	nginxPath := filepath.Join(dir, "nginx.conf")
+	if err := os.WriteFile(nginxPath, []byte(managerNginxConf), 0644); err != nil {
+		return err
+	}
 	backendImg, _ := resolvedManagerImage(m, "backend")
 	frontendImg, _ := resolvedManagerImage(m, "frontend")
 	doc.Services["etcd-manager-api"] = map[string]any{
 		"image":      backendImg,
 		"depends_on": []string{"etcd"},
 		"environment": map[string]string{
-			"SERVER_PORT": "8080",
-			"DB_PATH":     "/app/data/etcd-manager.db",
-			"JWT_SECRET":  jwtSecret,
+			"ETCD_ENDPOINTS": "http://etcd:2379",
+			"JWT_SECRET":     jwtSecret,
 		},
 		"volumes": []string{dataDir + ":/app/data"},
 	}
@@ -120,19 +137,20 @@ func addManagerComposeServices(doc *composeDoc, root string, m Manifest, ports A
 		"image":      frontendImg,
 		"depends_on": []string{"etcd-manager-api"},
 		"ports":      []string{fmt.Sprintf("127.0.0.1:%d:80", ports.EtcdUI)},
-		"environment": map[string]string{
-			"BACKEND_HOST": "etcd-manager-api",
-			"BACKEND_PORT": "8080",
-		},
+		"volumes":    []string{nginxPath + ":/etc/nginx/conf.d/default.conf:ro"},
 	}
 	return nil
 }
 
-// initManagerIfNeeded initializes the optional etcd-manager admin account, local etcd cluster,
-// and single workspace environment once against 127.0.0.1:<uiPort>.
+// initManagerIfNeeded waits for the etcd-manager web proxy + API to be ready, then seeds the
+// workspace environment and rotates the default admin password once against 127.0.0.1:<uiPort>.
 func initManagerIfNeeded(ctx context.Context, root string, m Manifest, ports AllocatedPorts) error {
 	dir := managerDir(root)
 	marker := filepath.Join(dir, "initialized")
+	baseURL := fmt.Sprintf("http://127.0.0.1:%d", ports.EtcdUI)
+	if err := waitManagerAPIReady(ctx, baseURL, 30*time.Second); err != nil {
+		return fmt.Errorf("etcd-manager did not become ready at %s: %w", baseURL, err)
+	}
 	if _, err := os.Stat(marker); err == nil {
 		return nil
 	}
@@ -140,63 +158,58 @@ func initManagerIfNeeded(ctx context.Context, root string, m Manifest, ports All
 	if err != nil {
 		return err
 	}
-	baseURL := fmt.Sprintf("http://127.0.0.1:%d", ports.EtcdUI)
-	if err := waitHTTPReady(ctx, baseURL+"/api/v1/auth/status", 30*time.Second); err != nil {
-		return fmt.Errorf("etcd-manager did not become ready at %s: %w", baseURL, err)
-	}
 	client := &http.Client{Timeout: 5 * time.Second}
-	var status struct {
-		Initialized bool `json:"initialized"`
-	}
-	if body, err := managerAPI(ctx, client, http.MethodGet, baseURL+"/api/v1/auth/status", "", nil); err == nil {
-		_ = json.Unmarshal(body, &status)
-	}
-	if !status.Initialized {
-		if _, err := managerAPI(ctx, client, http.MethodPost, baseURL+"/api/v1/auth/setup", "", map[string]any{
-			"username": "admin",
-			"password": password,
-		}); err != nil {
-			return fmt.Errorf("initialize etcd-manager admin: %w", err)
+
+	// Log in with default bootstrap password first; fall back to persisted password if already rotated.
+	usedDefault := true
+	token, err := managerLogin(ctx, client, baseURL, "admin123")
+	if err != nil {
+		usedDefault = false
+		token, err = managerLogin(ctx, client, baseURL, password)
+		if err != nil {
+			return fmt.Errorf("login etcd-manager: %w", err)
 		}
 	}
-	loginRaw, err := managerAPI(ctx, client, http.MethodPost, baseURL+"/api/v1/auth/login", "", map[string]any{
-		"username": "admin",
-		"password": password,
+
+	rootPrefix := m.EffectiveKeyPrefix() + "/"
+	// Ignore error if environment already exists from a previous partial start.
+	_, _ = managerAPI(ctx, client, http.MethodPost, baseURL+"/api/v1/environments", token, map[string]string{
+		"name":           m.Name,
+		"key_prefix":     rootPrefix,
+		"config_prefix":  "config/",
+		"gateway_prefix": "http/",
+		"grpc_prefix":    "grpc/",
 	})
-	if err != nil {
-		return fmt.Errorf("login etcd-manager: %w", err)
-	}
-	var login struct {
-		Token string `json:"token"`
-	}
-	if err := json.Unmarshal(loginRaw, &login); err != nil || login.Token == "" {
-		return errors.New("etcd-manager login did not return a token")
-	}
-	clusterRaw, err := managerAPI(ctx, client, http.MethodPost, baseURL+"/api/v1/clusters", login.Token, map[string]any{
-		"name":      m.Name,
-		"endpoints": "http://etcd:2379",
-	})
-	if err != nil {
-		return fmt.Errorf("register local etcd in etcd-manager: %w", err)
-	}
-	var cluster struct {
-		ID any `json:"id"`
-	}
-	_ = json.Unmarshal(clusterRaw, &cluster)
-	if cluster.ID != nil {
-		rootPrefix := m.EffectiveKeyPrefix() + "/"
-		_, _ = managerAPI(ctx, client, http.MethodPost, fmt.Sprintf("%s/api/v1/clusters/%v/environments", baseURL, cluster.ID), login.Token, map[string]any{
-			"name":           m.Name,
-			"prefix":         rootPrefix,
-			"config_prefix":  rootPrefix + "config/",
-			"gateway_prefix": m.HTTPRegistryPrefix(),
-			"grpc_prefix":    m.GRPCRegistryPrefix(),
-		})
+
+	if usedDefault {
+		if _, err := managerAPI(ctx, client, http.MethodPut, baseURL+"/api/v1/auth/password", token, map[string]string{
+			"old_password": "admin123",
+			"new_password": password,
+		}); err != nil {
+			return fmt.Errorf("update etcd-manager admin password: %w", err)
+		}
 	}
 	return os.WriteFile(marker, []byte("ok\n"), 0600)
 }
 
-func managerAPI(ctx context.Context, client *http.Client, method, url, token string, payload any) ([]byte, error) {
+func managerLogin(ctx context.Context, client *http.Client, baseURL, password string) (string, error) {
+	data, err := managerAPI(ctx, client, http.MethodPost, baseURL+"/api/v1/auth/login", "", map[string]string{
+		"username": "admin",
+		"password": password,
+	})
+	if err != nil {
+		return "", err
+	}
+	var login struct {
+		Token string `json:"token"`
+	}
+	if err := json.Unmarshal(data, &login); err != nil || login.Token == "" {
+		return "", errors.New("etcd-manager login did not return a token")
+	}
+	return login.Token, nil
+}
+
+func managerAPI(ctx context.Context, client *http.Client, method, url, token string, payload any) (json.RawMessage, error) {
 	var body io.Reader
 	if payload != nil {
 		b, err := json.Marshal(payload)
@@ -220,19 +233,33 @@ func managerAPI(ctx context.Context, client *http.Client, method, url, token str
 		return nil, err
 	}
 	defer func() { _ = resp.Body.Close() }()
-	data, err := io.ReadAll(resp.Body)
+	raw, err := io.ReadAll(resp.Body)
 	if err != nil {
 		return nil, err
 	}
 	if resp.StatusCode >= 400 {
-		return nil, fmt.Errorf("HTTP %d: %s", resp.StatusCode, string(bytes.TrimSpace(data)))
+		return nil, fmt.Errorf("HTTP %d: %s", resp.StatusCode, string(bytes.TrimSpace(raw)))
 	}
-	return data, nil
+	var envelope struct {
+		Code    *int            `json:"code"`
+		Message string          `json:"message"`
+		Data    json.RawMessage `json:"data"`
+	}
+	if err := json.Unmarshal(raw, &envelope); err != nil {
+		return nil, err
+	}
+	if envelope.Code == nil || *envelope.Code != 0 {
+		return nil, fmt.Errorf("code=%v: %s", envelope.Code, envelope.Message)
+	}
+	return envelope.Data, nil
 }
 
-func waitHTTPReady(ctx context.Context, url string, timeout time.Duration) error {
+// waitManagerAPIReady probes /api/v1/auth/profile through the nginx web proxy.
+// A healthy etcd-manager returns HTTP 401 with JSON {"code": 10002}.
+func waitManagerAPIReady(ctx context.Context, baseURL string, timeout time.Duration) error {
 	deadline := time.Now().Add(timeout)
 	client := &http.Client{Timeout: 2 * time.Second}
+	url := baseURL + "/api/v1/auth/profile"
 	var lastErr error
 	for time.Now().Before(deadline) {
 		if err := ctx.Err(); err != nil {
@@ -244,8 +271,12 @@ func waitHTTPReady(ctx context.Context, url string, timeout time.Duration) error
 		}
 		resp, err := client.Do(req)
 		if err == nil {
+			raw, _ := io.ReadAll(resp.Body)
 			_ = resp.Body.Close()
-			if resp.StatusCode < 500 {
+			var envelope struct {
+				Code int `json:"code"`
+			}
+			if resp.StatusCode == http.StatusUnauthorized && json.Unmarshal(raw, &envelope) == nil && envelope.Code == 10002 {
 				return nil
 			}
 			lastErr = fmt.Errorf("HTTP %d", resp.StatusCode)
