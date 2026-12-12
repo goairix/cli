@@ -25,6 +25,7 @@ import (
 const helpZH = `用法：goairix [--lang=zh] <命令>
   new <名称>         创建服务并选择组件
   add <组件...>      为已有服务追加组件
+  upgrade [--dry-run] 将已有服务的框架层与规范文件安全升级到最新模板
   module add <名称>  添加 DDD 业务模块（自动注册 DI）
   dev                本机热重载运行当前服务
   gen                统一执行当前服务的 Wire 与 Proto 代码生成
@@ -39,7 +40,7 @@ const skillUsage = "goairix skill install [--dir <path>] [--update]"
 
 const moduleUsage = "goairix module add <name> [--dry-run] [--no-wire]"
 
-const usage = "goairix new <name> --go-module <path> [--components <list>] [--dry-run]\ngoairix add <component...> [--dry-run]\n" + moduleUsage + "\ngoairix dev [--config <path>] [--no-watch]\ngoairix gen\ngoairix check [--json]\ngoairix doctor [--json]\n" + stackUsage + "\n" + skillUsage + "\n" + completionUsage + "\ngoairix version"
+const usage = "goairix new <name> --go-module <path> [--components <list>] [--dry-run]\ngoairix add <component...> [--dry-run]\ngoairix upgrade [--dry-run]\n" + moduleUsage + "\ngoairix dev [--config <path>] [--no-watch]\ngoairix gen\ngoairix check [--json]\ngoairix doctor [--json]\n" + stackUsage + "\n" + skillUsage + "\n" + completionUsage + "\ngoairix version"
 
 // Run executes one command in root. Interactive prompts share flag validation.
 func Run(ctx context.Context, root string, args []string, in io.Reader, out io.Writer, tty bool) (result error) {
@@ -145,6 +146,8 @@ func Run(ctx context.Context, root string, args []string, in io.Reader, out io.W
 		return nil
 	case "add":
 		return add(ctx, lang, root, args[1:], out)
+	case "upgrade":
+		return upgrade(ctx, lang, root, args[1:], out)
 	default:
 		return fmt.Errorf(lang.Text("unknown command %q\n%s", "未知命令 %q\n%s"), args[0], help)
 	}
@@ -319,6 +322,41 @@ func add(ctx context.Context, lang locale.Language, root string, args []string, 
 		return nil
 	}
 	if dry {
+		return nil
+	}
+	return scaffold.ApplyAdd(ctx, root, changes)
+}
+
+func upgrade(ctx context.Context, lang locale.Language, root string, args []string, out io.Writer) error {
+	dry := len(args) == 1 && args[0] == "--dry-run"
+	if len(args) > 1 || (len(args) == 1 && !dry) {
+		return errors.New(commandUsage(lang, "upgrade"))
+	}
+	if !dry {
+		if err := scaffold.RecoverAdd(ctx, root); err != nil {
+			return err
+		}
+	}
+	changes, err := scaffold.PlanUpgrade(ctx, root)
+	if err != nil {
+		return err
+	}
+	for _, name := range changes.Paths() {
+		if _, err := fmt.Fprintln(out, name); err != nil {
+			return err
+		}
+	}
+	for _, key := range changes.ConfigKeys {
+		if _, err := fmt.Fprintf(out, lang.Text("config key %s\n", "配置键 %s\n"), key); err != nil {
+			return err
+		}
+	}
+	for _, note := range changes.Notes {
+		if _, err := fmt.Fprintf(out, lang.Text("note: %s\n", "提示：%s\n"), note.In(lang)); err != nil {
+			return err
+		}
+	}
+	if dry || len(changes.Paths()) == 0 {
 		return nil
 	}
 	return scaffold.ApplyAdd(ctx, root, changes)

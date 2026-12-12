@@ -49,6 +49,13 @@ var commandSpecs = map[string]commandSpec{
 			{name: "--dry-run"},
 		},
 	},
+	"upgrade": {
+		usage:        locale.Message{En: "goairix upgrade [--dry-run]", Zh: "goairix upgrade [--dry-run]"},
+		trailingHelp: true,
+		options: []optionSpec{
+			{name: "--dry-run"},
+		},
+	},
 	"module": {
 		usage: locale.Message{En: moduleUsage, Zh: "goairix module add <名称> [--dry-run] [--no-wire]"},
 	},

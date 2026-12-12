@@ -39,7 +39,7 @@ endif
 
 GOLANGCI_LINT_VERSION := v2.11.3
 
-.PHONY: test test-race test-all vet lint build pack check-baseline go-version
+.PHONY: test test-race test-all vet lint build pack check-baseline check-app-drift sync-app go-version
 
 go-version:
 	@"$(GO)" version
@@ -76,3 +76,9 @@ pack:
 
 check-baseline:
 	"$(GO)" test -v ./internal/scaffold -run TestPinnedAppTree
+
+check-app-drift:
+	"$(GO)" run ./cmd/appsync
+
+sync-app:
+	"$(GO)" run ./cmd/appsync --sync
