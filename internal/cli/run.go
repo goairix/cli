@@ -16,6 +16,7 @@ import (
 
 	"golang.org/x/mod/modfile"
 
+	"github.com/goairix/cli/internal/check"
 	"github.com/goairix/cli/internal/locale"
 	"github.com/goairix/cli/internal/scaffold"
 	"github.com/goairix/cli/internal/stack"
@@ -27,6 +28,8 @@ const helpZH = `用法：goairix [--lang=zh] <命令>
   module add <名称>  添加 DDD 业务模块（自动注册 DI）
   dev                本机热重载运行当前服务
   gen                统一执行当前服务的 Wire 与 Proto 代码生成
+  check [--json]     检查当前服务的 DDD 分层红线、模板与规范状态
+  doctor [--json]    诊断本机开发环境工具链（Go/Git/wire/lint/buf/Docker）
   stack              管理本地多微服务开发工作区，运行 goairix --lang=zh stack help 查看子命令
   skill install      在指定目录安装或升级（--update）项目级 CLI 使用技能
   completion <shell>  输出 zsh、Bash 或 PowerShell 补全脚本
@@ -36,7 +39,7 @@ const skillUsage = "goairix skill install [--dir <path>] [--update]"
 
 const moduleUsage = "goairix module add <name> [--dry-run] [--no-wire]"
 
-const usage = "goairix new <name> --go-module <path> [--components <list>] [--dry-run]\ngoairix add <component...> [--dry-run]\n" + moduleUsage + "\ngoairix dev [--config <path>] [--no-watch]\ngoairix gen\n" + stackUsage + "\n" + skillUsage + "\n" + completionUsage + "\ngoairix version"
+const usage = "goairix new <name> --go-module <path> [--components <list>] [--dry-run]\ngoairix add <component...> [--dry-run]\n" + moduleUsage + "\ngoairix dev [--config <path>] [--no-watch]\ngoairix gen\ngoairix check [--json]\ngoairix doctor [--json]\n" + stackUsage + "\n" + skillUsage + "\n" + completionUsage + "\ngoairix version"
 
 // Run executes one command in root. Interactive prompts share flag validation.
 func Run(ctx context.Context, root string, args []string, in io.Reader, out io.Writer, tty bool) (result error) {
@@ -111,6 +114,35 @@ func Run(ctx context.Context, root string, args []string, in io.Reader, out io.W
 			return errors.New(commandUsage(lang, "gen"))
 		}
 		return stack.RunServiceGen(ctx, root, lang, out)
+	case "check":
+		asJSON := len(args) == 2 && args[1] == "--json"
+		if len(args) > 2 || (len(args) == 2 && !asJSON) {
+			return errors.New(commandUsage(lang, "check"))
+		}
+		report, err := check.CheckService(ctx, root)
+		if err != nil {
+			return err
+		}
+		if err := check.WriteServiceReport(report, asJSON, lang, out); err != nil {
+			return err
+		}
+		if !report.OK() {
+			return locale.Errorf("DDD boundary check failed (%d violation(s))", "DDD 分层检查未通过（发现 %d 处违规）", len(report.DDDViolations))
+		}
+		return nil
+	case "doctor":
+		asJSON := len(args) == 2 && args[1] == "--json"
+		if len(args) > 2 || (len(args) == 2 && !asJSON) {
+			return errors.New(commandUsage(lang, "doctor"))
+		}
+		report := check.RunDoctor(ctx, root)
+		if err := check.WriteDoctor(report, asJSON, lang, out); err != nil {
+			return err
+		}
+		if !report.OK {
+			return locale.Errorf("required developer tools are missing or outdated", "缺少必需的本地开发工具或版本过低")
+		}
+		return nil
 	case "add":
 		return add(ctx, lang, root, args[1:], out)
 	default:

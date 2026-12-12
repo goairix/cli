@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/goairix/cli/internal/check"
 	"github.com/goairix/cli/internal/locale"
 	"github.com/goairix/cli/internal/stack"
 )
@@ -30,9 +31,10 @@ const stackHelpZH = `用法：goairix stack <命令>
   test [别名...]         对工作区全部或指定服务运行测试
   lint [别名...]         对工作区全部或指定服务运行 Lint
   gen [别名...]          对工作区全部或指定服务运行 Wire / Proto 代码生成
+  check [--json]         巡检工作区各服务的 DDD 分层、模板版本与 goairix/* 依赖漂移
   down [--clean]         停止工作区进程与本地底座（--clean 同时清理本地数据）`
 
-const stackUsage = "goairix stack init <name> | service add|new|remove | sync | up [alias...] [--exclude <list>] [--watch] | restart <alias|gateway> | logs [target] | status [--json] | env <alias|gateway> | test|lint|gen [alias...] | down [--clean]"
+const stackUsage = "goairix stack init <name> | service add|new|remove | sync | up [alias...] [--exclude <list>] [--watch] | restart <alias|gateway> | logs [target] | status [--json] | env <alias|gateway> | test|lint|gen [alias...] | check [--json] | down [--clean]"
 
 func stackCommand(ctx context.Context, lang locale.Language, root string, args []string, in io.Reader, out io.Writer, tty bool) error {
 	help := lang.Text(stackUsage, stackHelpZH)
@@ -278,6 +280,22 @@ func stackCommand(ctx context.Context, lang locale.Language, root string, args [
 			}
 		}
 		return stack.WorkspaceRun(ctx, root, args[0], args[1:], lang, out)
+	case "check":
+		asJSON := len(args) == 2 && args[1] == "--json"
+		if len(args) > 2 || (len(args) == 2 && !asJSON) {
+			return errors.New(commandUsage(lang, "stack check"))
+		}
+		report, err := check.CheckWorkspace(ctx, root)
+		if err != nil {
+			return err
+		}
+		if err := check.WriteWorkspaceReport(report, asJSON, lang, out); err != nil {
+			return err
+		}
+		if !report.OK() {
+			return locale.Errorf("workspace DDD boundary check failed", "工作区 DDD 分层检查未通过")
+		}
+		return nil
 	default:
 		return fmt.Errorf(lang.Text("unknown stack command %q\n%s", "未知的 stack 命令 %q\n%s"), args[0], help)
 	}
