@@ -200,11 +200,12 @@ func GoModuleProbeURL(ctx context.Context) string {
 // ProbeDirect checks whether probeURL is reachable directly (without any proxy)
 // within a short timeout. Any network error or HTTP 5xx response returns false.
 func ProbeDirect(ctx context.Context, probeURL string) bool {
-	return probeEndpoint(ctx, nil, probeURL)
+	return probeEndpoint(ctx, nil, probeURL, 3*time.Second)
 }
 
 // ProbeProxy checks whether proxyURL is reachable and successfully proxies a lightweight
-// HTTP HEAD request to probeURL within a short timeout.
+// HTTP GET (Range: bytes=0-0) request to probeURL. Closed local ports fail fast (<300ms
+// via TCP dial); active proxies get up to two attempts to tolerate cold remote TLS handshakes.
 func ProbeProxy(ctx context.Context, proxyURL, probeURL string) bool {
 	if ctx == nil {
 		ctx = context.Background()
@@ -219,17 +220,25 @@ func ProbeProxy(ctx context.Context, proxyURL, probeURL string) bool {
 		return false
 	}
 	_ = conn.Close()
-	return probeEndpoint(ctx, u, probeURL)
+	for range 2 {
+		if ctx.Err() != nil {
+			return false
+		}
+		if probeEndpoint(ctx, u, probeURL, 5*time.Second) {
+			return true
+		}
+	}
+	return false
 }
 
-func probeEndpoint(ctx context.Context, proxyURL *url.URL, probeURL string) bool {
+func probeEndpoint(ctx context.Context, proxyURL *url.URL, probeURL string, timeout time.Duration) bool {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	if probeURL == "" {
 		probeURL = "https://dl.google.com/go/"
 	}
-	probeCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	probeCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	tr := http.DefaultTransport.(*http.Transport).Clone()
 	if proxyURL != nil {
@@ -240,15 +249,16 @@ func probeEndpoint(ctx context.Context, proxyURL *url.URL, probeURL string) bool
 	defer tr.CloseIdleConnections()
 	client := &http.Client{
 		Transport: tr,
-		Timeout:   3 * time.Second,
+		Timeout:   timeout,
 		CheckRedirect: func(*http.Request, []*http.Request) error {
 			return http.ErrUseLastResponse
 		},
 	}
-	req, err := http.NewRequestWithContext(probeCtx, http.MethodHead, probeURL, nil)
+	req, err := http.NewRequestWithContext(probeCtx, http.MethodGet, probeURL, nil)
 	if err != nil {
 		return false
 	}
+	req.Header.Set("Range", "bytes=0-0")
 	resp, err := client.Do(req)
 	if err != nil {
 		return false

@@ -575,17 +575,23 @@ func (p *stackPrompts) askProxy(probeURL string) (string, error) {
 	if detect == nil {
 		detect = scaffold.DetectLocalProxy
 	}
+	if _, err := fmt.Fprintln(p.output, p.lang.Text(
+		"Direct connection failed, trying local proxy (7890/7897)…",
+		"直连不可达，正在尝试本地代理（7890/7897）…",
+	)); err != nil {
+		return "", err
+	}
 	if detected := detect(p.ctx, probeURL); detected != "" {
 		_, err := fmt.Fprintf(p.output, p.lang.Text(
-			"Direct connection failed; automatically using local proxy %s.\n",
-			"直连不可达，已自动使用本地代理：%s\n",
+			"Automatically using local proxy %s.\n",
+			"已自动使用本地代理：%s\n",
 		), detected)
 		return detected, err
 	}
 
 	if _, err := fmt.Fprintln(p.output, p.lang.Text(
-		"Direct connection failed and no working local proxy (7890/7897) was found.",
-		"直连不可达，且未检测到可用的本地代理（7890/7897）。",
+		"No working local proxy (7890/7897) was found.",
+		"未检测到可用的本地代理（7890/7897）。",
 	)); err != nil {
 		return "", err
 	}
