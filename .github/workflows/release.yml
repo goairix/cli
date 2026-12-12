@@ -1,36 +1,89 @@
 name: Release
+
 on:
   push:
-    tags: ['v*']
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: '为已存在的 tag 补发或更新 Release（如 v0.11.1）'
+        required: true
+        type: string
+      notes_only:
+        description: '仅更新已有 Release 的标题与说明（不重新构建二进制）'
+        required: false
+        type: boolean
+        default: false
+
 permissions:
   contents: write
+
 concurrency:
-  group: release-${{ github.ref }}
+  group: release-${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
   cancel-in-progress: false
+
 jobs:
   windows:
+    if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.notes_only) }}
     uses: ./.github/workflows/windows.yml
+    with:
+      tag: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
     permissions:
       contents: read
+
   release:
     needs: windows
+    if: ${{ always() && (needs.windows.result == 'success' || needs.windows.result == 'skipped') }}
     runs-on: ubuntu-latest
     env:
       GOWORK: 'off'
       GOTOOLCHAIN: local
       GH_TOKEN: ${{ github.token }}
-      TAG: ${{ github.ref_name }}
+      TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+      NOTES_ONLY: ${{ (github.event_name == 'workflow_dispatch' && inputs.notes_only) && '1' || '0' }}
+      REPO_URL: ${{ github.server_url }}/${{ github.repository }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ (github.event_name == 'workflow_dispatch' && inputs.notes_only) && github.ref || env.TAG }}
+          fetch-depth: 0
+
+      - name: Prepare release helper script
+        id: helper
+        run: |
+          if [[ -f .github/scripts/release.sh ]]; then
+            echo "script=.github/scripts/release.sh" >> "$GITHUB_OUTPUT"
+          else
+            git show "${GITHUB_SHA}:.github/scripts/release.sh" > "${RUNNER_TEMP}/release.sh"
+            chmod +x "${RUNNER_TEMP}/release.sh"
+            echo "script=${RUNNER_TEMP}/release.sh" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Resolve tag metadata and generate release notes
+        id: meta
+        run: bash "${{ steps.helper.outputs.script }}" resolve
+
+      - name: Setup Go
+        if: ${{ env.NOTES_ONLY != '1' }}
+        uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-      - run: go test -count=1 -timeout=60m ./...
-      - uses: actions/download-artifact@v4
+
+      - name: Run full test suite
+        if: ${{ env.NOTES_ONLY != '1' }}
+        run: go test -count=1 -timeout=60m ./...
+
+      - name: Download Windows artifact
+        if: ${{ env.NOTES_ONLY != '1' }}
+        uses: actions/download-artifact@v4
         with:
           name: windows-amd64
           path: dist
+
       - name: Build tagged template pack and CLI binaries
+        if: ${{ env.NOTES_ONLY != '1' }}
         run: |
           go run ./cmd/templatepack -tag "$TAG" -o dist/goairix-templates.zip
           for os in darwin linux; do
@@ -39,27 +92,13 @@ jobs:
             done
           done
           (cd dist && sha256sum goairix-* > SHA256SUMS)
-      - name: Publish or complete the release
-        run: |
-          if ! gh release view "$TAG" --json assets --jq '.assets[].name' > "$RUNNER_TEMP/assets.txt"; then
-            flags=()
-            if [[ "${TAG%%+*}" == *-* ]]; then
-              flags+=(--prerelease --latest=false)
-            fi
-            gh release create "$TAG" --verify-tag --generate-notes "${flags[@]}" dist/*
-            exit 0
-          fi
 
-          missing=()
-          for file in dist/*; do
-            name=${file##*/}
-            if grep -Fxq -- "$name" "$RUNNER_TEMP/assets.txt"; then
-              gh release download "$TAG" --pattern "$name" --dir "$RUNNER_TEMP/published"
-              cmp "$file" "$RUNNER_TEMP/published/$name"
-            else
-              missing+=("$file")
-            fi
-          done
-          if (( ${#missing[@]} )); then
-            gh release upload "$TAG" "${missing[@]}"
-          fi
+      - name: Create or update GitHub Release
+        env:
+          NOTES_FILE: ${{ steps.meta.outputs.notes_file }}
+        run: bash "${{ steps.helper.outputs.script }}" publish
+
+      - name: Warm Go module proxy
+        if: ${{ env.NOTES_ONLY != '1' }}
+        continue-on-error: true
+        run: bash "${{ steps.helper.outputs.script }}" warm
