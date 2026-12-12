@@ -250,10 +250,17 @@ func ResolvePorts(root string, m Manifest, services []ServicePlan, persist bool)
 }
 
 func portAvailable(port int) bool {
-	ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port))
+	// Check both loopback and wildcard tcp4: on macOS, binding 127.0.0.1:P can succeed
+	// while another process is already bound to 0.0.0.0:P (e.g. health listeners).
+	ln1, err := net.Listen("tcp4", fmt.Sprintf("127.0.0.1:%d", port))
 	if err != nil {
 		return false
 	}
-	_ = ln.Close()
+	_ = ln1.Close()
+	ln2, err := net.Listen("tcp4", fmt.Sprintf(":%d", port))
+	if err != nil {
+		return false
+	}
+	_ = ln2.Close()
 	return true
 }

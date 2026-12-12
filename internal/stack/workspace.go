@@ -2,8 +2,10 @@ package stack
 
 import (
 	"context"
+	"debug/buildinfo"
 	"errors"
 	"fmt"
+	"go/version"
 	"io"
 	"os"
 	"os/exec"
@@ -14,6 +16,11 @@ import (
 
 	"github.com/goairix/cli/internal/locale"
 	"github.com/goairix/cli/internal/scaffold"
+)
+
+const (
+	wireToolModule         = "github.com/google/wire/cmd/wire@v0.7.0"
+	golangciLintToolModule = "github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.11.3"
 )
 
 // RunServiceGen runs wire (and buf proto lint/format/generate for grpc-server services) in serviceDir.
@@ -39,12 +46,8 @@ func RunServiceGen(ctx context.Context, serviceDir string, lang locale.Language,
 	ran := false
 
 	if _, err := os.Stat(filepath.Join(dir, "internal", "di", "wire.go")); err == nil {
-		wireBin, err := findDevTool(goRoot, "wire")
-		if err != nil {
-			return locale.Errorf("wire not found in PATH or GOBIN/GOPATH/bin; run `make init` or install github.com/google/wire/cmd/wire", "未找到 wire 工具，请先运行 `make init` 或安装 github.com/google/wire/cmd/wire")
-		}
 		writeProgress(out, lang, "[gen] Running wire in %s…\n", "[gen] 正在 %s 中执行 wire…\n", p.Name)
-		if err := runCommandStreaming(ctx, dir, env, out, wireBin, "./internal/di"); err != nil {
+		if err := runWire(ctx, dir, goRoot, env, out); err != nil {
 			return fmt.Errorf("wire (%s): %w", p.Name, err)
 		}
 		ran = true
@@ -133,13 +136,9 @@ func RunServiceLint(ctx context.Context, serviceDir string, lang locale.Language
 	if err != nil {
 		return err
 	}
-	lintBin, err := findDevTool(goRoot, "golangci-lint")
-	if err != nil {
-		return locale.Errorf("golangci-lint not found in PATH or GOBIN/GOPATH/bin; run `make init` to install it", "未找到 golangci-lint，请先运行 `make init` 安装")
-	}
 	env := scaffold.ApplyGoProxyEnv(ctx, buildSDKEnv(goRoot))
 	writeProgress(out, lang, "[lint] Running golangci-lint in %s…\n", "[lint] 正在检查 %s…\n", p.Name)
-	if err := runCommandStreaming(ctx, dir, env, out, lintBin, "run", "./..."); err != nil {
+	if err := runGolangciLint(ctx, dir, goRoot, env, out); err != nil {
 		return fmt.Errorf("lint %s: %w", p.Name, err)
 	}
 	return nil
@@ -200,8 +199,9 @@ func WorkspaceRun(ctx context.Context, root, action string, targets []string, la
 	return nil
 }
 
-// TryRunWire runs `wire ./internal/di` if wire is installed and internal/di/wire.go exists.
-// Returns (ran, err). If wire is not installed, returns (false, nil) so offline scaffolding still succeeds.
+// TryRunWire runs `wire ./internal/di` if internal/di/wire.go exists.
+// Returns (ran, err). Uses the local wire binary when built with a compatible Go version,
+// otherwise falls back to `go run github.com/google/wire/cmd/wire@v0.7.0`.
 func TryRunWire(ctx context.Context, serviceDir string, out io.Writer) (bool, error) {
 	dir, err := canonicalPath(serviceDir)
 	if err != nil {
@@ -214,14 +214,43 @@ func TryRunWire(ctx context.Context, serviceDir string, out io.Writer) (bool, er
 	if err != nil {
 		return false, nil
 	}
-	wireBin, err := findDevTool(goRoot, "wire")
-	if err != nil {
-		return false, nil
-	}
-	if err := runCommandStreaming(ctx, dir, buildSDKEnv(goRoot), out, wireBin, "./internal/di"); err != nil {
+	env := scaffold.ApplyGoProxyEnv(ctx, buildSDKEnv(goRoot))
+	if err := runWire(ctx, dir, goRoot, env, out); err != nil {
 		return true, err
 	}
 	return true, nil
+}
+
+func isToolBuiltForCurrentGo(binPath string) bool {
+	info, err := buildinfo.ReadFile(binPath)
+	if err != nil || !version.IsValid(info.GoVersion) {
+		return true
+	}
+	return version.Compare(info.GoVersion, minimumGo) >= 0
+}
+
+func runWire(ctx context.Context, dir, goRoot string, env []string, out io.Writer) error {
+	if wireBin, err := findDevTool(goRoot, "wire"); err == nil && isToolBuiltForCurrentGo(wireBin) {
+		return runCommandStreaming(ctx, dir, env, out, wireBin, "./internal/di")
+	}
+	exe := ""
+	if runtime.GOOS == "windows" {
+		exe = ".exe"
+	}
+	goBin := filepath.Join(goRoot, "bin", "go"+exe)
+	return runCommandStreaming(ctx, dir, env, out, goBin, "run", wireToolModule, "./internal/di")
+}
+
+func runGolangciLint(ctx context.Context, dir, goRoot string, env []string, out io.Writer) error {
+	if lintBin, err := findDevTool(goRoot, "golangci-lint"); err == nil && isToolBuiltForCurrentGo(lintBin) {
+		return runCommandStreaming(ctx, dir, env, out, lintBin, "run", "./...")
+	}
+	exe := ""
+	if runtime.GOOS == "windows" {
+		exe = ".exe"
+	}
+	goBin := filepath.Join(goRoot, "bin", "go"+exe)
+	return runCommandStreaming(ctx, dir, env, out, goBin, "run", golangciLintToolModule, "run", "./...")
 }
 
 func findDevTool(goRoot, name string) (string, error) {
