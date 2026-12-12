@@ -112,18 +112,13 @@ func stackGoWithProxy(ctx context.Context, root string, choose LocalGoChoice, as
 	mirrorURL := "https://mirrors.aliyun.com/golang/" + name + ext
 	urls := []string{officialURL, mirrorURL}
 	if !HasPrivateStackSDK(root) && scaffold.ProxyFromContext(ctx) == "" {
-		gp := strings.ToLower(scaffold.GoProxyFromContext(ctx))
-		preferMirror := strings.Contains(gp, ".cn") || strings.Contains(gp, "aliyun")
-		if preferMirror && scaffold.ProbeDirect(ctx, mirrorURL) {
-			urls = []string{mirrorURL, officialURL}
-		} else if !scaffold.ProbeDirect(ctx, officialURL) {
-			if scaffold.ProbeDirect(ctx, mirrorURL) {
-				urls = []string{mirrorURL, officialURL}
-			} else {
-				ctx, err = resolveProxyContext(ctx, askProxy, officialURL)
-				if err != nil {
-					return ctx, "", err
-				}
+		ordered, ok := orderURLsByDirectSpeed(ctx, urls)
+		if ok {
+			urls = ordered
+		} else {
+			ctx, err = resolveProxyContext(ctx, askProxy, officialURL)
+			if err != nil {
+				return ctx, "", err
 			}
 		}
 	}

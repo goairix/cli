@@ -18,6 +18,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"golang.org/x/mod/modfile"
 	"golang.org/x/mod/sumdb/dirhash"
@@ -343,5 +344,27 @@ func TestStackSDKInstallFallsBackToMirrorAndReportsProgress(t *testing.T) {
 		if !strings.Contains(progress.String(), want) {
 			t.Errorf("progress output missing %q:\n%s", want, progress.String())
 		}
+	}
+}
+
+func TestOrderURLsByDirectSpeedPicksFastest(t *testing.T) {
+	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-r.Context().Done():
+			return
+		case <-time.After(600 * time.Millisecond):
+			_, _ = w.Write([]byte("slow"))
+		}
+	}))
+	defer slow.Close()
+
+	fast := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte("fast"))
+	}))
+	defer fast.Close()
+
+	ordered, ok := orderURLsByDirectSpeed(t.Context(), []string{slow.URL, fast.URL})
+	if !ok || len(ordered) != 2 || ordered[0] != fast.URL || ordered[1] != slow.URL {
+		t.Fatalf("orderURLsByDirectSpeed = %v, ok=%v; want [%s %s]", ordered, ok, fast.URL, slow.URL)
 	}
 }

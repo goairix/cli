@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/mod/sumdb/dirhash"
@@ -178,6 +179,75 @@ func (p *downloadProgress) printLine(now time.Time, newline bool) {
 	}
 }
 
+// orderURLsByDirectSpeed probes candidate URLs directly in parallel (fetching up to 64KB)
+// and returns them ordered with the fastest reachable URL first.
+// The second return value reports whether at least one URL succeeded directly.
+func orderURLsByDirectSpeed(ctx context.Context, urls []string) ([]string, bool) {
+	if len(urls) == 0 {
+		return nil, false
+	}
+	probeCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+
+	type result struct {
+		url string
+		ok  bool
+	}
+	ch := make(chan result, len(urls))
+	for _, rawURL := range urls {
+		go func(target string) {
+			ch <- result{url: target, ok: probeDownloadSpeed(probeCtx, target)}
+		}(rawURL)
+	}
+	var winner string
+	for range urls {
+		res := <-ch
+		if res.ok {
+			winner = res.url
+			cancel()
+			break
+		}
+	}
+	if winner == "" {
+		return urls, false
+	}
+	ordered := make([]string, 0, len(urls))
+	ordered = append(ordered, winner)
+	for _, u := range urls {
+		if u != winner {
+			ordered = append(ordered, u)
+		}
+	}
+	return ordered, true
+}
+
+func probeDownloadSpeed(ctx context.Context, rawURL string) bool {
+	tr := http.DefaultTransport.(*http.Transport).Clone()
+	tr.Proxy = nil
+	defer tr.CloseIdleConnections()
+	client := &http.Client{
+		Transport: tr,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
+	if err != nil {
+		return false
+	}
+	req.Header.Set("Range", "bytes=0-65535")
+	resp, err := client.Do(req)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusPartialContent {
+		return false
+	}
+	_, err = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
+	return err == nil
+}
+
 func (r goRelease) installFromURLs(ctx context.Context, cache, name string, urls []string) (string, error) {
 	dest := filepath.Join(cache, name)
 	info, err := os.Lstat(dest)
@@ -195,12 +265,13 @@ func (r goRelease) installFromURLs(ctx context.Context, cache, name string, urls
 		if ctx.Err() != nil {
 			return "", ctx.Err()
 		}
-		sdk, err := r.install(ctx, cache, name, rawURL)
+		hasFallback := i+1 < len(urls)
+		sdk, err := r.installAttempt(ctx, cache, name, rawURL, hasFallback)
 		if err == nil {
 			return sdk, nil
 		}
 		errs = append(errs, err)
-		if cfg, ok := progressFromContext(ctx); ok && i+1 < len(urls) {
+		if cfg, ok := progressFromContext(ctx); ok && hasFallback {
 			_, _ = fmt.Fprintf(cfg.out, cfg.lang.Text(
 				"Download from %s failed (%v), trying fallback mirror…\n",
 				"从 %s 下载失败（%v），正在切换备用源…\n",
@@ -218,6 +289,19 @@ func urlHost(rawURL string) string {
 }
 
 func (r goRelease) install(ctx context.Context, cache, name, rawURL string) (string, error) {
+	return r.installAttempt(ctx, cache, name, rawURL, false)
+}
+
+type byteCounter struct {
+	n atomic.Int64
+}
+
+func (c *byteCounter) Write(b []byte) (int, error) {
+	c.n.Add(int64(len(b)))
+	return len(b), nil
+}
+
+func (r goRelease) installAttempt(ctx context.Context, cache, name, rawURL string, abortIfSlow bool) (string, error) {
 	dest := filepath.Join(cache, name)
 	info, err := os.Lstat(dest)
 	if err == nil {
@@ -234,19 +318,21 @@ func (r goRelease) install(ctx context.Context, cache, name, rawURL string) (str
 		return "", err
 	}
 	defer func() { _ = os.RemoveAll(stage) }()
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
-	defer cancel()
-	client, err := downloadClient(ctx)
+	dlCtx, cancelCause := context.WithCancelCause(ctx)
+	dlCtx, cancelTimeout := context.WithTimeout(dlCtx, 10*time.Minute)
+	defer cancelTimeout()
+	defer cancelCause(nil)
+	client, err := downloadClient(dlCtx)
 	if err != nil {
 		return "", err
 	}
-	if cfg, ok := progressFromContext(ctx); ok {
+	if cfg, ok := progressFromContext(dlCtx); ok {
 		_, _ = fmt.Fprintf(cfg.out, cfg.lang.Text(
 			"Downloading %s from %s…\n",
 			"正在从 %s 下载 %s…\n",
 		), cfg.lang.Text(name, urlHost(rawURL)), cfg.lang.Text(urlHost(rawURL), name))
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
+	req, err := http.NewRequestWithContext(dlCtx, http.MethodGet, rawURL, nil)
 	if err != nil {
 		return "", err
 	}
@@ -264,15 +350,47 @@ func (r goRelease) install(ctx context.Context, cache, name, rawURL string) (str
 		return "", err
 	}
 	hash := sha256.New()
-	writers := []io.Writer{file, hash}
+	counter := &byteCounter{}
+	writers := []io.Writer{file, hash, counter}
 	var prog *downloadProgress
-	if cfg, ok := progressFromContext(ctx); ok {
+	if cfg, ok := progressFromContext(dlCtx); ok {
 		prog = &downloadProgress{cfg: cfg, total: res.ContentLength, startedAt: time.Now()}
 		writers = append(writers, prog)
 	}
+	stopWatch := make(chan struct{})
+	if abortIfSlow {
+		started := time.Now()
+		go func() {
+			ticker := time.NewTicker(2 * time.Second)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-stopWatch:
+					return
+				case <-dlCtx.Done():
+					return
+				case now := <-ticker.C:
+					elapsed := now.Sub(started).Seconds()
+					if elapsed >= 6 {
+						rate := float64(counter.n.Load()) / elapsed
+						if rate < 128*1024 {
+							cancelCause(errors.New("download speed too slow (<128 KB/s)"))
+							return
+						}
+					}
+				}
+			}
+		}()
+	}
 	_, copyErr := io.Copy(io.MultiWriter(writers...), io.LimitReader(res.Body, 256<<20))
+	close(stopWatch)
 	if prog != nil {
 		prog.finish()
+	}
+	if copyErr != nil && errors.Is(copyErr, context.Canceled) && ctx.Err() == nil {
+		if cause := context.Cause(dlCtx); cause != nil {
+			copyErr = cause
+		}
 	}
 	if err := errors.Join(copyErr, file.Close()); err != nil {
 		return "", err
@@ -280,7 +398,7 @@ func (r goRelease) install(ctx context.Context, cache, name, rawURL string) (str
 	if fmt.Sprintf("%x", hash.Sum(nil)) != r.archive {
 		return "", locale.Errorf("download checksum mismatch: %s", "下载文件校验失败：%s", rawURL)
 	}
-	if cfg, ok := progressFromContext(ctx); ok {
+	if cfg, ok := progressFromContext(dlCtx); ok {
 		_, _ = fmt.Fprintf(cfg.out, cfg.lang.Text(
 			"Verifying and extracting %s…\n",
 			"正在校验并解压 %s…\n",
@@ -295,14 +413,14 @@ func (r goRelease) install(ctx context.Context, cache, name, rawURL string) (str
 			return "", fmt.Errorf("extract %s: %w", name, err)
 		}
 	} else {
-		cmd := exec.CommandContext(ctx, "tar", "-xzf", archive, "-C", stage)
+		cmd := exec.CommandContext(dlCtx, "tar", "-xzf", archive, "-C", stage)
 		cmd.Env = append(os.Environ(), "TAR_OPTIONS=", "COPYFILE_DISABLE=1")
 		if msg, err := cmd.CombinedOutput(); err != nil {
 			return "", fmt.Errorf("extract %s: %w\n%s", name, err, msg)
 		}
 	}
 	sdk := filepath.Join(stage, "go")
-	if err := r.verifyTree(ctx, sdk); err != nil {
+	if err := r.verifyTree(dlCtx, sdk); err != nil {
 		return "", err
 	}
 	if err := os.Rename(sdk, dest); err != nil {
