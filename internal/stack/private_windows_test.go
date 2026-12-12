@@ -38,11 +38,3 @@ func TestWindowsPrivateDirectory(t *testing.T) {
 		t.Fatal("accepted Everyone access")
 	}
 }
-
-func TestWindowsDesktopMountSource(t *testing.T) {
-	for _, source := range []string{"/run/desktop/mnt/host/c/demo folder/config", "/host_mnt/c/demo folder/config", "C:/demo folder/config"} {
-		if got := desktopMountSource(source); got != `C:\demo folder\config` {
-			t.Errorf("%q: %q", source, got)
-		}
-	}
-}

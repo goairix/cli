@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path/filepath"
 
 	"gopkg.in/yaml.v3"
 
@@ -107,6 +108,69 @@ func registerService(r *os.Root, original []byte, alias string, s Service) error
 		return err
 	}
 	return replaceFile(r, ManifestFile, original, buf.Bytes(), info.Mode().Perm())
+}
+
+func removeServiceFromManifest(r *os.Root, original []byte, alias string) error {
+	var doc yaml.Node
+	if err := yaml.Unmarshal(original, &doc); err != nil {
+		return err
+	}
+	if len(doc.Content) == 0 {
+		return errors.New("empty manifest")
+	}
+	mapping := doc.Content[0]
+	var services *yaml.Node
+	for i := 0; i < len(mapping.Content); i += 2 {
+		if mapping.Content[i].Value == "services" {
+			services = mapping.Content[i+1]
+			break
+		}
+	}
+	if services == nil || services.Kind != yaml.MappingNode {
+		return fmt.Errorf("service %q not found in manifest", alias)
+	}
+	found := false
+	for i := 0; i < len(services.Content); i += 2 {
+		if services.Content[i].Value == alias {
+			services.Content = append(services.Content[:i], services.Content[i+2:]...)
+			found = true
+			break
+		}
+	}
+	if !found {
+		return fmt.Errorf("service %q not found in manifest", alias)
+	}
+	var buf bytes.Buffer
+	enc := yaml.NewEncoder(&buf)
+	enc.SetIndent(2)
+	if err := enc.Encode(&doc); err != nil {
+		return err
+	}
+	if err := enc.Close(); err != nil {
+		return err
+	}
+	info, err := r.Lstat(ManifestFile)
+	if err != nil {
+		return err
+	}
+	return replaceFile(r, ManifestFile, original, buf.Bytes(), info.Mode().Perm())
+}
+
+// privateDir creates or verifies a 0700 private state directory cross-platform.
+func privateDir(path string) error {
+	parent, err := os.OpenRoot(filepath.Dir(path))
+	if err != nil {
+		return err
+	}
+	defer func() { _ = parent.Close() }()
+	if err := mkdirPrivateAt(parent, filepath.Base(path)); err != nil && !errors.Is(err, os.ErrExist) {
+		return err
+	}
+	fi, err := os.Lstat(path)
+	if err != nil {
+		return err
+	}
+	return checkPrivateDir(path, fi)
 }
 
 // WithStackLock serializes manifest, configuration and runtime mutations in this stack.

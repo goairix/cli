@@ -112,3 +112,36 @@ func TestModuleRejectsLinkedDirectory(t *testing.T) {
 		t.Fatalf("outside directory changed: %v %v", entries, err)
 	}
 }
+
+func TestModuleAddAutoWiresModulesSet(t *testing.T) {
+	root := moduleFixture(t, "http")
+	diModule := filepath.Join(root, "internal/di/module.go")
+	if err := os.MkdirAll(filepath.Dir(diModule), 0755); err != nil {
+		t.Fatal(err)
+	}
+	const initial = `package di
+
+import (
+	"github.com/google/wire"
+
+	"example.org/projects/sample/v2/internal/di/modules"
+)
+
+var ModulesSet = wire.NewSet(
+	modules.HelloModuleSet,
+)
+`
+	if err := os.WriteFile(diModule, []byte(initial), 0644); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if err := Run(t.Context(), root, []string{"module", "add", "orders", "--dry-run", "--no-wire"}, nil, &out, false); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "internal/di/module.go") {
+		t.Fatalf("expected internal/di/module.go in preview output:\n%s", out.String())
+	}
+	if got, err := os.ReadFile(diModule); err != nil || string(got) != initial {
+		t.Fatalf("dry-run modified internal/di/module.go: %v", err)
+	}
+}

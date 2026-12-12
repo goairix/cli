@@ -333,6 +333,8 @@ func (sdk goSDK) run(ctx context.Context, dir, name string, args ...string) erro
 		})
 	}
 	cmd.Env = append(cmd.Env, "GOWORK=off")
+	cmd.Env = ApplyContextProxyEnv(ctx, cmd.Env)
+	cmd.Env = ApplyGoProxyEnv(ctx, cmd.Env)
 	if sdk == "" {
 		cmd.Env = append(cmd.Env, "GOTOOLCHAIN=auto")
 	} else {

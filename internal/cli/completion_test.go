@@ -11,35 +11,51 @@ import (
 
 func TestShellCompletion(t *testing.T) {
 	root := t.TempDir()
-	const manifest = `schemaVersion: 1
+	const manifest = `schemaVersion: 2
 name: shop
-backends:
-  shared: {driver: etcd, mode: managed, members: 1}
-configCenter: {backend: shared, keyPrefix: /shop/config/}
-gateway: {mode: managed, listen: "127.0.0.1:8080", discovery: static, routesFrom: {type: file}}
+infra:
+  etcd:
+    enabled: true
+    ui: true
+gateway:
+  enabled: true
+  listen: "127.0.0.1:8080"
+  discovery: static
 services:
-  order: {path: order, configKey: /shop/config/order}
-  user: {path: user}
+  order:
+    path: order
+    configMode: etcd
+  user:
+    path: user
 `
 	if err := os.WriteFile(filepath.Join(root, "goairix.stack.yaml"), []byte(manifest), 0600); err != nil {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct{ line, want string }{
-		{"", "add completion help module new skill stack version"},
+		{"", "add check completion dev doctor gen help module new skill stack upgrade version"},
 		{"s", "skill stack"},
-		{"stack ", "config dev down help init logs plan service status up"},
-		{"--lang=zh stack service ", "add new"},
-		{"stack --lang zh config ", "diff get publish render"},
+		{"stack ", "check down env gen help init lint logs restart service status sync test up"},
+		{"--lang=zh stack service ", "add new remove"},
 		{"module ", "add"},
 		{"skill ", "install"},
 		{"completion ", "bash powershell zsh"},
-		{"stack dev ", "gateway order user"},
-		{"stack logs ", "gateway order user"},
-		{"stack config publish ", "order"},
-		{"stack config diff ", "order"},
-		{"stack config get ", "order"},
-		{"stack config render ", "gateway order user"},
-		{"stack config render order --out ", ":files"},
+		{"stack restart ", "gateway order user"},
+		{"stack logs ", "etcd etcd-manager gateway order user"},
+		{"stack env ", "gateway order user"},
+		{"stack env order --format ", "env json shell"},
+		{"stack service remove ", "order user"},
+		{"stack test ", "order user"},
+		{"stack lint ", "order user"},
+		{"stack gen ", "order user"},
+		{"skill install --u", "--update"},
+		{"module add user --n", "--no-wire"},
+		{"stack up ", "gateway order user"},
+		{"stack up --exclude ", "gateway order user"},
+		{"stack up --exclude order,", "order,gateway order,user"},
+		{"stack up --w", "--watch"},
+		{"dev --config ", ":files"},
+		{"dev --n", "--no-watch"},
+		{"stack down --c", "--clean"},
 		{"new hello --components http,gr", "http,grpc http,grpc-client http,grpc-server"},
 		{"new hello --components=b", "--components=base"},
 		{"new hello --components=f", "--components=full"},
@@ -55,15 +71,12 @@ services:
 		{"new hello -components=http,grpc-s", "-components=http,grpc-server"},
 		{"new hello -comp", "-components"},
 		{"skill install -dir=src", ":directories"},
-		{"stack up -boot", ""},
 		{"stack -lang=z", ""},
 		{"add grpc-client gr", "grpc grpc-server"},
 		{"skill install --dir ", ":directories"},
 		{"stack service add ", ":directories"},
-		{"stack config publish order --file ", ":files"},
 		{"new hello --go-", "--go-module"},
-		{"stack init demo --go-", "--go-module-prefix"},
-		{"stack up --b", "--bootstrap"},
+		{"stack init demo --go-", "--go-module-prefix --go-proxy"},
 		{"module add user --d", "--dry-run"},
 		{"stack service new user --repo example.org --br", "--branch"},
 		{"stack service add ./user --as me --as", ""},
@@ -71,7 +84,10 @@ services:
 		{"stack --lang zh ser", "service"},
 		{"stack nonsense ", ""},
 		{"version ", "--json"},
-		{"stack plan ", "--json"},
+		{"upgrade --d", "--dry-run"},
+		{"check ", "--json"},
+		{"doctor ", "--json"},
+		{"stack check ", "--json"},
 		{"stack status ", "--json"},
 		{"version --dir ", ""},
 		{"new --components ", ""},

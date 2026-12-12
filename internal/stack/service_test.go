@@ -97,7 +97,7 @@ func TestStackServiceAdd(t *testing.T) {
 	base := t.TempDir()
 	root := filepath.Join(base, "stack")
 	path := filepath.Join(base, "existing service")
-	writeTestFile(t, filepath.Join(root, "goairix.stack.yaml"), "# local configuration\nschemaVersion: 1\nname: test-dev\n")
+	writeTestFile(t, filepath.Join(root, "goairix.stack.yaml"), "# local configuration\nschemaVersion: 2\nname: test-dev\n")
 	serviceFixture(t, path, "orders", "example.com/orders")
 	for _, args := range [][]string{{"init", "-q"}, {"add", "main.go"}, {"-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qm", "initial"}} {
 		cmd := exec.Command("git", args...)
@@ -170,11 +170,11 @@ func TestStackServiceAdd(t *testing.T) {
 		}
 	})
 	t.Run("MissingRequestedComponent", func(t *testing.T) {
-		custom := "schemaVersion: 1\nname: test-dev\nbackends:\n  etcd: {driver: etcd, mode: managed, members: 1}\nconfigCenter: {backend: etcd, keyPrefix: /dev/config}\nservices:\n  orders: {path: '../existing service', configKey: /dev/config/orders}\n"
+		custom := "schemaVersion: 2\nname: test-dev\ninfra:\n  etcd:\n    enabled: true\nservices:\n  orders: {path: '../existing service', configMode: etcd}\n"
 		writeTestFile(t, manifest, custom)
 		for _, dry := range []bool{true, false} {
 			err := AddService(t.Context(), root, path, "orders", dry)
-			if err == nil || !strings.Contains(err.Error(), "goairix add config-center") {
+			if err == nil || !strings.Contains(err.Error(), "config-center") {
 				t.Fatalf("missing component: %v", err)
 			}
 		}
@@ -186,18 +186,16 @@ func TestStackServiceAdd(t *testing.T) {
 
 func TestAttachmentGatewayEligibility(t *testing.T) {
 	for _, tc := range []struct {
-		name, mode, discovery, pool string
-		listens, hasGateway, route  bool
+		name, discovery            string
+		listens, hasGateway, route bool
 	}{
-		{name: "managed static http", mode: "managed", discovery: "static", listens: true, route: true},
-		{name: "registry without SDK", mode: "managed", discovery: "registry", listens: true},
-		{name: "closed http", mode: "managed", discovery: "static"},
-		{name: "external static needs published address", mode: "external", discovery: "static", listens: true},
-		{name: "alias alone cannot authorize pool", mode: "external", discovery: "registry", listens: true, hasGateway: true, pool: "orders"},
-		{name: "allocated external pool", mode: "external", discovery: "registry", listens: true, hasGateway: true, pool: "actual-name", route: true},
+		{name: "static http", discovery: "static", listens: true, route: true},
+		{name: "registry without gateway SDK", discovery: "registry", listens: true},
+		{name: "registry with gateway SDK", discovery: "registry", listens: true, hasGateway: true, route: true},
+		{name: "closed http", discovery: "static"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			g := &Gateway{Mode: tc.mode, Discovery: tc.discovery, Pools: map[string]string{tc.pool: "dedicated"}}
+			g := &Gateway{Enabled: true, Discovery: tc.discovery}
 			a := ServiceAttachment{
 				Manifest:    Manifest{Gateway: g},
 				ServicePlan: ServicePlan{Alias: "orders", Name: "actual-name", HTTPEnabled: tc.listens},
@@ -207,8 +205,8 @@ func TestAttachmentGatewayEligibility(t *testing.T) {
 				p.Components = append(p.Components, "gateway")
 			}
 			a.setDefaults(p)
-			routed := a.Binding.HTTP != nil && a.Binding.HTTP.Route != nil
-			if routed != tc.route || a.Binding.ConfigKey != "" || a.Binding.GRPC != nil {
+			routed := a.Binding.Route != nil
+			if routed != tc.route || a.Binding.ConfigMode != "" {
 				t.Fatalf("unexpected default bindings: %+v", a.Binding)
 			}
 			if tc.listens && !routed && a.GatewayNote.En == "" {
@@ -222,8 +220,8 @@ func TestAttachmentRejectsChangedStackAfterPrompt(t *testing.T) {
 	base := t.TempDir()
 	root := filepath.Join(base, "stack")
 	manifest := filepath.Join(root, ManifestFile)
-	original := "schemaVersion: 1\nname: test-dev\n"
-	changed := original + "gateway: {mode: managed, listen: '127.0.0.1:8000', routesFrom: {type: file}, discovery: static}\n"
+	original := "schemaVersion: 2\nname: test-dev\n"
+	changed := original + "gateway: {enabled: true, listen: '127.0.0.1:8000', discovery: static}\n"
 	writeTestFile(t, manifest, original)
 	serviceFixture(t, filepath.Join(base, "orders"), "orders", "example.org/orders")
 	err := AttachService(t.Context(), root, "../orders", "", func(a ServiceAttachment) (Service, error) {
@@ -241,7 +239,7 @@ func TestAttachmentRejectsChangedStackAfterPrompt(t *testing.T) {
 func TestAttachmentRetainsOtherServiceAddedDuringPrompt(t *testing.T) {
 	base := t.TempDir()
 	root := filepath.Join(base, "stack")
-	writeTestFile(t, filepath.Join(root, ManifestFile), "schemaVersion: 1\nname: test-dev\n")
+	writeTestFile(t, filepath.Join(root, ManifestFile), "schemaVersion: 2\nname: test-dev\n")
 	for _, name := range []string{"orders", "users"} {
 		serviceFixture(t, filepath.Join(base, name), name, "example.org/"+name)
 	}
@@ -261,9 +259,9 @@ func TestAttachmentRetainsOtherServiceAddedDuringPrompt(t *testing.T) {
 func TestAddServiceFromAnotherStack(t *testing.T) {
 	base := t.TempDir()
 	owner, consumer := filepath.Join(base, "dao"), filepath.Join(base, "ci")
-	writeTestFile(t, filepath.Join(owner, ManifestFile), "schemaVersion: 1\nname: dao\n")
+	writeTestFile(t, filepath.Join(owner, ManifestFile), "schemaVersion: 2\nname: dao\n")
 	writeTestFile(t, filepath.Join(owner, ".git", "HEAD"), "ref: refs/heads/main\n")
-	writeTestFile(t, filepath.Join(consumer, ManifestFile), "schemaVersion: 1\nname: ci\n")
+	writeTestFile(t, filepath.Join(consumer, ManifestFile), "schemaVersion: 2\nname: ci\n")
 	serviceFixture(t, filepath.Join(owner, "passport"), "passport", "example.com/passport")
 	serviceFixture(t, filepath.Join(owner, "local", "private"), "private", "example.com/private")
 	serviceFixture(t, filepath.Join(owner, ".agents", "skills", "greeter"), "greeter", "example.com/greeter")
@@ -290,5 +288,31 @@ func TestAddServiceFromAnotherStack(t *testing.T) {
 	}
 	if !maps.Equal(before, snapshotService(t, owner)) {
 		t.Fatal("attachment changed the source stack")
+	}
+}
+
+func TestRemoveService(t *testing.T) {
+	base := t.TempDir()
+	root := filepath.Join(base, "stack")
+	writeTestFile(t, filepath.Join(root, ManifestFile), "schemaVersion: 2\nname: demo\n")
+	serviceFixture(t, filepath.Join(root, "orders"), "orders", "example.org/orders")
+	if err := AddService(t.Context(), root, "orders", "orders", false); err != nil {
+		t.Fatal(err)
+	}
+	if err := RemoveService(t.Context(), root, "orders"); err != nil {
+		t.Fatal(err)
+	}
+	m, err := Load(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := m.Services["orders"]; ok {
+		t.Fatalf("expected orders removed from manifest, got %+v", m.Services)
+	}
+	if _, err := os.Stat(filepath.Join(root, "orders", "main.go")); err != nil {
+		t.Fatalf("RemoveService must preserve source directory: %v", err)
+	}
+	if err := RemoveService(t.Context(), root, "orders"); err == nil {
+		t.Fatal("expected error removing unknown service")
 	}
 }

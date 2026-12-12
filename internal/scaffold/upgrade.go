@@ -1,0 +1,169 @@
+package scaffold
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"maps"
+	"path"
+	"slices"
+	"strings"
+
+	"github.com/goairix/cli/internal/locale"
+)
+
+// PlanUpgrade computes a safe three-way upgrade from the project's locked template pack
+// to the latest template pack bundled in this CLI. Business code and deleted sample files are preserved.
+func PlanUpgrade(ctx context.Context, root string) (ChangeSet, error) {
+	newPack, err := EmbeddedPack()
+	if err != nil {
+		return ChangeSet{}, err
+	}
+	return planUpgradeTo(ctx, root, newPack)
+}
+
+func planUpgradeTo(ctx context.Context, root string, newPack *Pack) (ChangeSet, error) {
+	c, dir, err := openPlan(root)
+	if err != nil {
+		return c, err
+	}
+	defer func() { _ = dir.Close() }()
+	p, err := ReadProject(dir)
+	if err != nil {
+		return c, err
+	}
+	if p.Template.SHA256 == newPack.Lock.SHA256 {
+		c.Notes = append(c.Notes, locale.Message{
+			En: fmt.Sprintf("Project %s is already on the latest template (%s).", p.Name, newPack.Lock.Version),
+			Zh: fmt.Sprintf("项目 %s 已是最新模板版本（%s）。", p.Name, newPack.Lock.Version),
+		})
+		return c, nil
+	}
+	oldPack, err := ResolvePack(ctx, p.Template)
+	if err != nil {
+		return c, err
+	}
+	originals, err := oldPack.Render(p)
+	if err != nil {
+		return c, err
+	}
+	upgraded := p
+	upgraded.CLIVersion = Version
+	upgraded.Template = newPack.Lock
+	resolved, err := newPack.Catalog.Resolve(p.Components, nil)
+	if err != nil {
+		return c, locale.Errorf("resolve components for %s: %w", "为 %s 解析组件失败：%w", newPack.Lock.Version, err)
+	}
+	upgraded.Components = resolved
+	targets, err := newPack.Render(upgraded)
+	if err != nil {
+		return c, err
+	}
+	_, c.apiModule = targets["api/go.mod"]
+	c.pack = newPack
+
+	paths := map[string]bool{}
+	for k := range originals {
+		paths[k] = true
+	}
+	for k := range targets {
+		paths[k] = true
+	}
+
+	var conflicts []error
+	for _, k := range slices.Sorted(maps.Keys(paths)) {
+		if err := ctx.Err(); err != nil {
+			return c, err
+		}
+		before, bok := originals[k]
+		after, aok := targets[k]
+		if bok == aok && before.Mode == after.Mode && bytes.Equal(before.Data, after.Data) {
+			continue
+		}
+		if privateInput(k) {
+			c.Notes = append(c.Notes, locale.Message{
+				En: "Template updated protected path " + k + " (not modified automatically; review manually if needed).",
+				Zh: "新模板更新了受保护路径 " + k + "（未自动覆盖，请按需手动核对）。",
+			})
+			continue
+		}
+		actual, err := readState(dir, k)
+		if err != nil {
+			conflicts = append(conflicts, err)
+			continue
+		}
+		// Never overwrite deleted or customized Hello business sample files or project README.md.
+		if helloFile(k) {
+			if !actual.Present || (bok && !sameTemplateText(actual.Data, before.Data)) {
+				continue
+			}
+		}
+		if k == "README.md" && (!actual.Present || (bok && !sameTemplateText(actual.Data, before.Data))) {
+			continue
+		}
+
+		next := fileState{aok, after.Mode.Perm(), after.Data}
+		switch {
+		case !bok && actual.Present:
+			if sameTemplateText(actual.Data, after.Data) {
+				continue
+			}
+			conflicts = append(conflicts, fmt.Errorf("%s: new framework file already exists locally with different content", k))
+			continue
+		case bok && !actual.Present:
+			if !aok {
+				continue
+			}
+			c.Notes = append(c.Notes, locale.Message{
+				En: "Skipped locally deleted file: " + k,
+				Zh: "已跳过本地删除的文件：" + k,
+			})
+			continue
+		case bok && !aok:
+			if !sameTemplateText(actual.Data, before.Data) {
+				conflicts = append(conflicts, fmt.Errorf("%s: locally edited file was removed in %s", k, newPack.Lock.Version))
+				continue
+			}
+		case aok:
+			if k == recordPath {
+				// Always advance .goairix.yaml to the new template lock.
+			} else if bok || (strings.HasPrefix(k, "configs/") && path.Ext(k) == ".yaml") {
+				local, crlf := checkoutText(actual.Data)
+				bData := before.Data
+				aData := after.Data
+				if crlf {
+					bData, _ = checkoutText(bData)
+					aData, _ = checkoutText(aData)
+				}
+				merged, keys, err := mergeContent(k, bData, local, aData)
+				if err != nil {
+					conflicts = append(conflicts, fmt.Errorf("%s: %w", k, err))
+					continue
+				}
+				if crlf {
+					merged = bytes.ReplaceAll(merged, []byte("\n"), []byte("\r\n"))
+				}
+				next.Data = merged
+				for _, key := range keys {
+					c.ConfigKeys = append(c.ConfigKeys, k+" "+key)
+				}
+			}
+			if actual.Present && before.Mode == after.Mode {
+				next.Mode = actual.Mode
+			}
+		}
+		if !actual.equal(next) {
+			c.files[k] = replacement{k, actual, next}
+		}
+	}
+	if err := errors.Join(conflicts...); err != nil {
+		return c, err
+	}
+	c.inputs, err = snapshot(ctx, dir, nil, c.files)
+	if err != nil {
+		return c, err
+	}
+	c.Regenerated, c.PossiblyRemoved, err = c.regeneratedPaths(dir)
+	return c, err
+}

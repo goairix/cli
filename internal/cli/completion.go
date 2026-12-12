@@ -154,8 +154,25 @@ func writeCompletions(root string, words []string, out io.Writer) error {
 			candidates = []string{"en", "zh"}
 		case "--dir":
 			candidates = []string{":directories"}
-		case "--file", "--out":
+		case "--config":
 			candidates = []string{":files"}
+		case "--format":
+			candidates = []string{"shell", "env", "json"}
+		case "--infra":
+			parts := strings.Split(current, ",")
+			last := strings.LastIndex(current, ",") + 1
+			prefix += current[:last]
+			current = current[last:]
+			selected := parts[:len(parts)-1]
+			allInfra := []string{"etcd", "postgres", "mysql", "redis", "rabbitmq", "minio"}
+			candidates = slices.DeleteFunc(allInfra, func(s string) bool { return slices.Contains(selected, s) })
+		case "--exclude":
+			parts := strings.Split(current, ",")
+			last := strings.LastIndex(current, ",") + 1
+			prefix += current[:last]
+			current = current[last:]
+			selected := parts[:len(parts)-1]
+			candidates = slices.DeleteFunc(serviceChoices(root, "stack up"), func(s string) bool { return slices.Contains(selected, s) })
 		case "--components":
 			parts := strings.Split(current, ",")
 			last := strings.LastIndex(current, ",") + 1
@@ -179,7 +196,15 @@ func writeCompletions(root string, words []string, out io.Writer) error {
 			if len(c.positional) == 0 {
 				candidates = []string{":directories"}
 			}
-		case "stack dev", "stack logs", "stack config publish", "stack config diff", "stack config get", "stack config render":
+		case "stack service remove":
+			if len(c.positional) == 0 {
+				candidates = serviceChoices(root, c.path)
+			}
+		case "stack up":
+			candidates = slices.DeleteFunc(serviceChoices(root, c.path), func(s string) bool { return slices.Contains(c.positional, s) })
+		case "stack test", "stack lint", "stack gen":
+			candidates = slices.DeleteFunc(serviceChoices(root, c.path), func(s string) bool { return slices.Contains(c.positional, s) })
+		case "stack restart", "stack logs", "stack env":
 			if len(c.positional) == 0 {
 				candidates = serviceChoices(root, c.path)
 			}
@@ -225,18 +250,34 @@ func serviceChoices(root, path string) []string {
 	if err != nil {
 		return nil
 	}
-	needsConfigKey := path == "stack config publish" || path == "stack config diff" || path == "stack config get"
 	var names []string
-	for name, service := range m.Services {
-		if !needsConfigKey || service.ConfigKey != "" {
-			names = append(names, name)
-		}
+	for name := range m.Services {
+		names = append(names, name)
 	}
-	if g := m.Gateway; g != nil {
-		if g.Mode == "managed" && (!needsConfigKey || g.ConfigFrom.Type == "etcd") {
-			names = append(names, "gateway")
-		} else if path == "stack config get" && g.Mode == "external" && g.ConfigFrom.Type == "etcd" {
-			names = append(names, "gateway")
+	if path != "stack service remove" && path != "stack test" && path != "stack lint" && path != "stack gen" && m.GatewayEnabled() {
+		names = append(names, "gateway")
+	}
+	if path == "stack logs" {
+		if m.EtcdEnabled() {
+			names = append(names, "etcd")
+			if m.EtcdUIEnabled() {
+				names = append(names, "etcd-manager")
+			}
+		}
+		if m.PostgresLocal() {
+			names = append(names, "postgres")
+		}
+		if m.MySQLLocal() {
+			names = append(names, "mysql")
+		}
+		if m.RedisLocal() {
+			names = append(names, "redis")
+		}
+		if m.RabbitMQLocal() {
+			names = append(names, "rabbitmq")
+		}
+		if m.MinIOLocal() {
+			names = append(names, "minio")
 		}
 	}
 	return names

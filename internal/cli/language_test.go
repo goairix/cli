@@ -43,8 +43,8 @@ func TestWizardLanguage(t *testing.T) {
 func TestStackLanguagePreservesBindings(t *testing.T) {
 	var first []byte
 	for _, tc := range []struct{ lang, answers, prompt string }{
-		{"en", "none\nno\nyes\n\nmanaged\n1\n/team/config\n\n", "Enable remote configuration?"},
-		{"zh", "none\n否\n是\n\nmanaged\n1\n/team/config\n\n", "启用远程配置"},
+		{"en", "no\nyes\nno\n\n\n\n", "Enable local single-node etcd?"},
+		{"zh", "否\n是\n否\n\n\n\n", "启用本地单节点 etcd"},
 	} {
 		root := t.TempDir()
 		var out bytes.Buffer
@@ -55,7 +55,7 @@ func TestStackLanguagePreservesBindings(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !strings.Contains(out.String(), tc.prompt) || !strings.Contains(out.String(), "/team/config") {
+		if !strings.Contains(out.String(), tc.prompt) {
 			t.Fatal(out.String())
 		}
 		if first != nil && !bytes.Equal(b, first) {
@@ -68,7 +68,7 @@ func TestStackLanguagePreservesBindings(t *testing.T) {
 			if err = Run(t.Context(), filepath.Join(root, "shop"), args, strings.NewReader("example.org/orders\nhttp,config-center\n否\n"), &out, true); err != nil {
 				t.Fatal(err)
 			}
-			for _, want := range []string{"Go 模块路径", "默认绑定", "自定义", "/team/config/orders", "创建并登记服务"} {
+			for _, want := range []string{"Go 模块路径", "工作区默认绑定", "自定义", "/shop/config/orders", "创建并登记服务"} {
 				if !strings.Contains(out.String(), want) {
 					t.Errorf("binding preview missing %q: %s", want, &out)
 				}
@@ -135,7 +135,8 @@ func TestChineseCommandHelpAndErrors(t *testing.T) {
 		{"stack init --help", "<名称>", false},
 		{"stack service new --help", "<模块路径>", false},
 		{"stack service add missing --help", "服务别名", false},
-		{"stack config publish hello -h", "配置文件", false},
+		{"stack env hello -h", "输出格式", false},
+		{"stack restart --help", "服务别名", false},
 		{"new hello --components", "选项缺少参数", true},
 		{"new hello --oops", "未知选项", true},
 		{"new hello --dry-run=wrong", "请输入 true 或 false", true},
@@ -166,14 +167,14 @@ func TestChineseCommandHelpAndErrors(t *testing.T) {
 }
 
 func TestInitSelectsManagedGatewaySource(t *testing.T) {
-	for _, tc := range []struct{ name, inputs, path, repo, branch string }{
-		{"official", "\n\n", "./gateway", "", ""},
-		{"project", "edge\ngit@github.com:team/edge.git\ndev\n", "edge", "git@github.com:team/edge.git", "dev"},
+	for _, tc := range []struct{ name, inputs, path, listen string }{
+		{"default", "\n\n", "./gateway", "127.0.0.1:8080"},
+		{"custom", "edge\n127.0.0.1:18080\n", "edge", "127.0.0.1:18080"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
 			var out bytes.Buffer
-			in := "managed\n" + tc.inputs + "\n\n\nno\nno\n\n"
+			in := "是\n" + tc.inputs + "否\n\n\n\n"
 			if err := Run(t.Context(), root, []string{"--lang=zh", "stack", "init", "shop"}, strings.NewReader(in), &out, true); err != nil {
 				t.Fatal(err)
 			}
@@ -182,7 +183,7 @@ func TestInitSelectsManagedGatewaySource(t *testing.T) {
 				t.Fatal(err)
 			}
 			g := m.Gateway
-			if g == nil || g.Path != tc.path || g.Repo != tc.repo || g.Branch != tc.branch || !strings.Contains(out.String(), "网关 Git 仓库") {
+			if g == nil || !g.Enabled || g.Path != tc.path || g.Listen != tc.listen || !strings.Contains(out.String(), "网关源码目录") {
 				t.Fatal(g, out.String())
 			}
 		})

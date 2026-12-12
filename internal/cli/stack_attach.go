@@ -2,8 +2,10 @@ package cli
 
 import (
 	"fmt"
+	"path/filepath"
 	"strings"
 
+	"github.com/goairix/cli/internal/locale"
 	"github.com/goairix/cli/internal/stack"
 )
 
@@ -12,23 +14,30 @@ func (p *stackPrompts) yes(label string, defaultYes bool) bool {
 	if defaultYes {
 		fallback = p.lang.Text("yes", "是")
 	}
-	switch strings.ToLower(p.ask(label+p.lang.Text(" (yes/no)", "（是/否）"), fallback)) {
-	case "yes", "y", "是":
-		return true
-	case "no", "n", "否":
-		return false
-	default:
-		if p.err == nil {
-			p.err = fmt.Errorf(p.lang.Text("%s: expected yes or no", "%s 请输入“是”或“否”"), label)
+	for {
+		if p.err != nil {
+			return false
 		}
-		return false
+		switch strings.ToLower(p.ask(label+p.lang.Text(" (yes/no)", "（是/否）"), fallback)) {
+		case "yes", "y", "是":
+			return true
+		case "no", "n", "否":
+			return false
+		default:
+			if p.err != nil {
+				return false
+			}
+			if _, werr := fmt.Fprintln(p.output, p.lang.Text("Please enter yes or no.", "请输入“是”或“否”。")); werr != nil {
+				p.err = werr
+				return false
+			}
+		}
 	}
 }
 
-// attachBindings displays the real stack keys before accepting or editing a service's bindings.
 func (p *stackPrompts) attachBindings(a stack.ServiceAttachment, tty bool) (stack.Service, error) {
 	s := a.Binding
-	title := p.lang.Text("Stack defaults", "stack 默认绑定")
+	title := p.lang.Text("Workspace defaults", "工作区默认绑定")
 	if a.Registered {
 		title = p.lang.Text("Saved bindings", "已保存的绑定")
 	}
@@ -38,36 +47,42 @@ func (p *stackPrompts) attachBindings(a stack.ServiceAttachment, tty bool) (stac
 	if a.Registered || !tty || !p.yes(p.lang.Text("Customize these bindings?", "自定义这些绑定？"), false) {
 		return s, p.err
 	}
-	if s.ConfigKey != "" {
-		if p.yes(p.lang.Text("Read remote configuration?", "读取远程配置？"), true) {
-			s.ConfigKey = p.ask(p.lang.Text("Configuration key", "配置键"), s.ConfigKey)
+	if a.Manifest.EtcdEnabled() && a.HasComponent("config-center") {
+		if p.yes(p.lang.Text("Sync local config into local etcd?", "启动时自动同步本地配置到 etcd？"), s.EffectiveConfigMode() == "etcd") {
+			s.ConfigMode = "etcd"
 		} else {
-			s.ConfigKey = ""
+			s.ConfigMode = ""
 		}
 	}
-	if a.HTTPEnabled {
-		publish := p.ask(p.lang.Text("HTTP host address to publish (e.g. 127.0.0.1:8081, leave empty for container networking only)", "HTTP 宿主机发布地址（如 127.0.0.1:8081，留空仅通过容器网络访问）"), "")
-		var route *stack.Route
-		g := a.Manifest.Gateway
-		externalStatic := g != nil && g.Mode == "external" && g.Discovery == "static"
-		if (s.HTTP != nil || externalStatic && publish != "") && p.yes(p.lang.Text("Enable gateway routing?", "启用网关路由？"), true) {
-			route = &stack.Route{
-				Prefix:      p.ask(p.lang.Text("Gateway HTTP route prefix", "网关 HTTP 路由前缀"), "/api/"+a.Alias),
+	if a.HTTPEnabled && a.Manifest.GatewayEnabled() {
+		if p.yes(p.lang.Text("Expose route on local gateway?", "在本地网关暴露路由？"), s.Route != nil) {
+			defPrefix := "/api/" + a.Alias
+			if s.Route != nil && s.Route.Prefix != "" {
+				defPrefix = s.Route.Prefix
+			}
+			prefix := p.askValidated(p.lang.Text("Gateway HTTP route prefix", "网关 HTTP 路由前缀"), defPrefix, func(v string) (string, error) {
+				if !strings.HasPrefix(v, "/") || strings.ContainsAny(v, " \t\r\n") {
+					return "", locale.Errorf("route prefix %q must start with / and contain no whitespace (e.g. %s)", "网关路由前缀 %q 无效，必须以 / 开头且不能包含空白字符（例如 %s）", v, defPrefix)
+				}
+				return v, nil
+			})
+			s.Route = &stack.Route{
+				Prefix:      prefix,
 				StripPrefix: p.yes(p.lang.Text("Strip route prefix?", "转发时移除路由前缀？"), true),
 			}
+		} else {
+			s.Route = nil
 		}
-		s.HTTP = nil
-		if route != nil || publish != "" {
-			s.HTTP = &stack.HTTPBinding{Route: route, Publish: publish}
-		}
-	}
-	if s.GRPC != nil && !p.yes(p.lang.Text("Register the gRPC listener?", "注册 gRPC 服务？"), s.GRPC.Register) {
-		s.GRPC = nil
 	}
 	if a.HasGRPCClient {
-		p.grpcTargets(&s)
+		p.grpcTargets(a.Manifest, &s)
 	}
-	s.EnvFile = p.ask(p.lang.Text("Environment file relative to stack (optional)", "环境变量文件（相对于 stack 目录，可选）"), "")
+	s.EnvFile = p.askValidated(p.lang.Text("Environment file relative to workspace (optional)", "环境变量文件（相对于工作区目录，可选）"), s.EnvFile, func(v string) (string, error) {
+		if v != "" && !filepath.IsLocal(v) {
+			return "", locale.Errorf("envFile %q must be a relative path inside the workspace", "环境变量文件 %q 必须是工作区内的相对路径", v)
+		}
+		return v, nil
+	})
 	if p.err != nil {
 		return s, p.err
 	}
@@ -80,37 +95,20 @@ func (p *stackPrompts) showBindings(title string, a stack.ServiceAttachment, s s
 	if s.Repo != "" {
 		fmt.Fprintf(&out, p.lang.Text("  Clone if missing: %s (%s)\n", "  缺失时克隆：%s（%s）\n"), s.Repo, s.Branch)
 	}
-	if s.ConfigKey == "" {
-		fmt.Fprintln(&out, p.lang.Text("  Configuration: local", "  配置来源：本地"))
+	if s.EffectiveConfigMode() == "etcd" {
+		fmt.Fprintf(&out, p.lang.Text("  Configuration: auto-sync to local etcd (%s)\n", "  配置模式：自动同步到本地 etcd（%s）\n"), a.Manifest.ConfigKey(a.Alias))
 	} else {
-		fmt.Fprintf(&out, p.lang.Text("  Configuration: %s, key %s\n", "  配置来源：%s，配置键 %s\n"), a.Manifest.ConfigCenter.Backend, s.ConfigKey)
+		fmt.Fprintln(&out, p.lang.Text("  Configuration: local file", "  配置模式：本地文件"))
 	}
-	g := a.Manifest.Gateway
-	if s.HTTP == nil || s.HTTP.Route == nil {
-		fmt.Fprint(&out, p.lang.Text("  Gateway: off", "  网关：关闭"))
+	if s.Route == nil {
+		fmt.Fprint(&out, p.lang.Text("  Gateway route: off", "  网关路由：关闭"))
 		if note := a.GatewayNote.In(p.lang); note != "" {
 			fmt.Fprintf(&out, " (%s)", note)
 		}
 		fmt.Fprintln(&out)
 	} else {
-		fmt.Fprintf(&out, p.lang.Text("  Gateway: %s, %s route %s -> %s (strip prefix: %t)\n", "  网关：%s，%s 路由 %s -> %s（移除前缀：%t）\n"),
-			g.Mode, g.Discovery, s.HTTP.Route.Prefix, a.Name, s.HTTP.Route.StripPrefix)
-		if g.ConfigFrom.Type == "etcd" {
-			fmt.Fprintf(&out, p.lang.Text("  Gateway configuration: %s, key %s\n", "  网关配置：%s，配置键 %s\n"), g.ConfigFrom.Backend, g.ConfigFrom.Key)
-		}
-		if g.Discovery == "registry" {
-			r := a.Manifest.Registry.HTTP
-			fmt.Fprintf(&out, p.lang.Text("  HTTP registry: %s, prefix %s\n", "  HTTP 注册中心：%s，前缀 %s\n"), r.Backend, r.Prefix)
-		}
-	}
-	if a.HTTPEnabled {
-		fmt.Fprintf(&out, "  %s\n", s.HTTP.PortDescription(a.HTTPPort, p.lang))
-	}
-	if s.GRPC != nil && s.GRPC.Register {
-		r := a.Manifest.Registry.GRPC
-		fmt.Fprintf(&out, p.lang.Text("  gRPC registry: %s, prefix %s\n", "  gRPC 注册中心：%s，前缀 %s\n"), r.Backend, r.Prefix)
-	} else {
-		fmt.Fprintln(&out, p.lang.Text("  gRPC registration: off", "  gRPC 注册：关闭"))
+		fmt.Fprintf(&out, p.lang.Text("  Gateway route: %s -> %s (strip prefix: %t)\n", "  网关路由：%s -> %s（移除前缀：%t）\n"),
+			s.Route.Prefix, a.Name, s.Route.StripPrefix)
 	}
 	_, err := fmt.Fprint(p.output, out.String())
 	return err

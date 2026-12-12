@@ -18,10 +18,12 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"golang.org/x/mod/modfile"
 	"golang.org/x/mod/sumdb/dirhash"
 
+	"github.com/goairix/cli/internal/locale"
 	"github.com/goairix/cli/internal/scaffold"
 )
 
@@ -196,5 +198,173 @@ func TestStackGoRejectsLinkedCache(t *testing.T) {
 	entries, err := os.ReadDir(external)
 	if err != nil || len(entries) != 0 {
 		t.Fatalf("external directory touched: %v %v", entries, err)
+	}
+}
+
+func TestStackSDKDownloadUsesContextProxy(t *testing.T) {
+	cache := t.TempDir()
+	data := "proxied go"
+	var buf bytes.Buffer
+	gz := gzip.NewWriter(&buf)
+	w := tar.NewWriter(gz)
+	if err := w.WriteHeader(&tar.Header{Name: "go/bin/go", Mode: 0755, Size: int64(len(data))}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.WriteString(w, data); err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(w.Close(), gz.Close()); err != nil {
+		t.Fatal(err)
+	}
+	tree, err := dirhash.Hash1([]string{"go/bin/go"}, func(string) (io.ReadCloser, error) { return io.NopCloser(strings.NewReader(data)), nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	release := goRelease{fmt.Sprintf("%x", sha256.Sum256(buf.Bytes())), tree}
+
+	var seenHost string
+	proxySrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seenHost = r.Host
+		_, _ = w.Write(buf.Bytes())
+	}))
+	defer proxySrv.Close()
+
+	ctx := scaffold.ContextWithProxy(t.Context(), proxySrv.URL)
+	if _, err := release.install(ctx, cache, "proxied", "http://example.invalid/go.tar.gz"); err != nil {
+		t.Fatalf("proxied install failed: %v", err)
+	}
+	if seenHost != "example.invalid" {
+		t.Fatalf("proxy saw host %q, want example.invalid", seenHost)
+	}
+}
+
+func TestResolveProxyContextPromptsOnce(t *testing.T) {
+	calls := 0
+	var gotProbe string
+	ask := func(probeURL string) (string, error) {
+		calls++
+		gotProbe = probeURL
+		return "http://127.0.0.1:7890", nil
+	}
+	ctx, err := resolveProxyContext(t.Context(), ask, "https://dl.google.com/go/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, err = resolveProxyContext(ctx, ask, "https://proxy.golang.org")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if calls != 1 || gotProbe != "https://dl.google.com/go/" || scaffold.ProxyFromContext(ctx) != "http://127.0.0.1:7890" {
+		t.Fatalf("calls=%d probe=%q proxy=%q", calls, gotProbe, scaffold.ProxyFromContext(ctx))
+	}
+
+	// When direct ("") was chosen for one host, a different host can still resolve a proxy if needed.
+	var probes []string
+	askMixed := func(probeURL string) (string, error) {
+		probes = append(probes, probeURL)
+		if strings.Contains(probeURL, "github.com") {
+			return "http://127.0.0.1:7897", nil
+		}
+		return "", nil
+	}
+	mctx, err := resolveProxyContext(t.Context(), askMixed, "http://git.internal")
+	if err != nil || scaffold.ProxyFromContext(mctx) != "" {
+		t.Fatalf("internal host: proxy=%q err=%v", scaffold.ProxyFromContext(mctx), err)
+	}
+	mctx, err = resolveProxyContext(mctx, askMixed, "https://github.com")
+	if err != nil || scaffold.ProxyFromContext(mctx) != "http://127.0.0.1:7897" {
+		t.Fatalf("github host: proxy=%q err=%v", scaffold.ProxyFromContext(mctx), err)
+	}
+	mctx, err = resolveProxyContext(mctx, askMixed, "https://dl.google.com/go/")
+	if err != nil || len(probes) != 2 || scaffold.ProxyFromContext(mctx) != "http://127.0.0.1:7897" {
+		t.Fatalf("cached proxy re-probed: probes=%v proxy=%q err=%v", probes, scaffold.ProxyFromContext(mctx), err)
+	}
+}
+
+func TestIsRemoteRepo(t *testing.T) {
+	for _, tc := range []struct {
+		repo string
+		want bool
+	}{
+		{"", false},
+		{"/tmp/local/repo", false},
+		{"file:///tmp/local/repo", false},
+		{"https://github.com/goairix/gateway.git", true},
+		{"http://git.example.com/team/svc.git", true},
+		{"ssh://git@example.com/team/svc.git", true},
+		{"git@github.com:goairix/gateway.git", true},
+	} {
+		if got := isRemoteRepo(tc.repo); got != tc.want {
+			t.Fatalf("isRemoteRepo(%q) = %v, want %v", tc.repo, got, tc.want)
+		}
+	}
+}
+
+func TestStackSDKInstallFallsBackToMirrorAndReportsProgress(t *testing.T) {
+	cache := t.TempDir()
+	data := "mirror go"
+	var buf bytes.Buffer
+	gz := gzip.NewWriter(&buf)
+	w := tar.NewWriter(gz)
+	if err := w.WriteHeader(&tar.Header{Name: "go/bin/go", Mode: 0755, Size: int64(len(data))}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.WriteString(w, data); err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(w.Close(), gz.Close()); err != nil {
+		t.Fatal(err)
+	}
+	tree, err := dirhash.Hash1([]string{"go/bin/go"}, func(string) (io.ReadCloser, error) { return io.NopCloser(strings.NewReader(data)), nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	release := goRelease{fmt.Sprintf("%x", sha256.Sum256(buf.Bytes())), tree}
+
+	primaryFail := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusBadGateway)
+	}))
+	defer primaryFail.Close()
+
+	mirrorOK := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write(buf.Bytes())
+	}))
+	defer mirrorOK.Close()
+
+	var progress bytes.Buffer
+	ctx := WithProgressOutput(t.Context(), &progress, locale.Chinese, false)
+	sdk, err := release.installFromURLs(ctx, cache, "mirrored", []string{
+		primaryFail.URL + "/go.tar.gz",
+		mirrorOK.URL + "/go.tar.gz",
+	})
+	if err != nil || sdk == "" {
+		t.Fatalf("mirror fallback failed: sdk=%q err=%v\nout=%s", sdk, err, progress.String())
+	}
+	for _, want := range []string{"切换备用源", "正在校验并解压 mirrored"} {
+		if !strings.Contains(progress.String(), want) {
+			t.Errorf("progress output missing %q:\n%s", want, progress.String())
+		}
+	}
+}
+
+func TestOrderURLsByDirectSpeedPicksFastest(t *testing.T) {
+	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-r.Context().Done():
+			return
+		case <-time.After(600 * time.Millisecond):
+			_, _ = w.Write([]byte("slow"))
+		}
+	}))
+	defer slow.Close()
+
+	fast := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte("fast"))
+	}))
+	defer fast.Close()
+
+	ordered, ok := orderURLsByDirectSpeed(t.Context(), []string{slow.URL, fast.URL})
+	if !ok || len(ordered) != 2 || ordered[0] != fast.URL || ordered[1] != slow.URL {
+		t.Fatalf("orderURLsByDirectSpeed = %v, ok=%v; want [%s %s]", ordered, ok, fast.URL, slow.URL)
 	}
 }

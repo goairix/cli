@@ -34,21 +34,21 @@ func TestCheckoutMissingServiceBranch(t *testing.T) {
 	rev := fixtureGit(t, remote, "rev-parse", "HEAD")
 	fixtureGit(t, remote, "switch", "-q", "main")
 	source := "file://" + filepath.ToSlash(remote)
-	writeTestFile(t, filepath.Join(root, ManifestFile), "schemaVersion: 1\nname: dao\nservices:\n  passport:\n    path: ./projects/passport/\n    repo: "+source+"\n    branch: feature/dev\n")
+	writeTestFile(t, filepath.Join(root, ManifestFile), "schemaVersion: 2\nname: dao\nservices:\n  passport:\n    path: ./projects/passport/\n    repo: "+source+"\n    branch: feature/dev\n")
 	m, err := Load(root)
 	if err != nil {
 		t.Fatal(err)
 	}
 	p, err := PreviewPlan(root, m)
-	if err != nil || !strings.Contains(p.String(), "feature/dev") {
-		t.Fatalf("offline plan: %s %v", p.String(), err)
+	if err != nil || len(p.Services) != 1 || !p.Services[0].PendingClone {
+		t.Fatalf("offline plan: %+v %v", p, err)
 	}
 	service := filepath.Join(root, "projects", "passport")
 	if _, err := os.Stat(filepath.Dir(service)); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("preview wrote files", err)
 	}
-	if _, err := prepareServiceSources(t.Context(), root, m); err != nil {
-		t.Fatal(err)
+	if _, cloned, err := prepareServiceSources(t.Context(), root, m); err != nil || len(cloned) != 1 || cloned[0] != "passport" {
+		t.Fatalf("prepareServiceSources: cloned=%v err=%v", cloned, err)
 	}
 	if got := fixtureGit(t, service, "rev-parse", "HEAD"); got != rev {
 		t.Fatalf("checked out %s, want %s", got, rev)
@@ -61,8 +61,8 @@ func TestCheckoutMissingServiceBranch(t *testing.T) {
 	if err := os.Rename(remote, remote+".offline"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := prepareServiceSources(t.Context(), root, m); err != nil {
-		t.Fatal(err)
+	if _, cloned, err := prepareServiceSources(t.Context(), root, m); err != nil || len(cloned) != 0 {
+		t.Fatalf("second prepareServiceSources: cloned=%v err=%v", cloned, err)
 	}
 	if got := fixtureGit(t, service, "branch", "--show-current"); got != "my-changes" {
 		t.Fatal(got)
@@ -74,7 +74,7 @@ func TestCheckoutMissingServiceBranch(t *testing.T) {
 
 func TestMissingCheckoutBoundariesAndRetry(t *testing.T) {
 	root := t.TempDir()
-	m := Manifest{SchemaVersion: 1, Name: "dao", Services: map[string]Service{}}
+	m := Manifest{SchemaVersion: CurrentSchemaVersion, Name: "dao", Services: map[string]Service{}}
 	remote := t.TempDir()
 	fixtureGit(t, remote, "init", "-q", "-b", "dev")
 	fixtureGit(t, remote, "-c", "user.name=Test", "-c", "user.email=test@local", "commit", "--allow-empty", "-qm", "unrelated repository")
@@ -92,7 +92,7 @@ func TestMissingCheckoutBoundariesAndRetry(t *testing.T) {
 		s := base
 		s.Branch = branch
 		m.Services["passport"] = s
-		if _, err := prepareServiceSources(t.Context(), root, m); err == nil {
+		if _, _, err := prepareServiceSources(t.Context(), root, m); err == nil {
 			t.Fatalf("published invalid checkout from %s", branch)
 		}
 		entries, err := os.ReadDir(root)
@@ -102,31 +102,10 @@ func TestMissingCheckoutBoundariesAndRetry(t *testing.T) {
 	}
 	writeTestFile(t, filepath.Join(root, "passport", "keep"), "user files")
 	m.Services["passport"] = base
-	if _, err := prepareServiceSources(t.Context(), root, m); err == nil {
+	if _, _, err := prepareServiceSources(t.Context(), root, m); err == nil {
 		t.Fatal("adopted unrelated existing directory")
 	}
 	if got, err := os.ReadFile(filepath.Join(root, "passport", "keep")); err != nil || string(got) != "user files" {
-		t.Fatal(err)
-	}
-}
-
-func TestCheckoutBeforeValidatingSharedEnv(t *testing.T) {
-	base := t.TempDir()
-	root, remote := filepath.Join(base, "stack"), filepath.Join(base, "remote")
-	serviceFixture(t, filepath.Join(root, "one"), "one", "example.com/one")
-	serviceFixture(t, remote, "two", "example.com/two")
-	writeTestFile(t, filepath.Join(remote, "runtime", "shared-settings"), "DEMO=1\n")
-	fixtureGit(t, remote, "init", "-qb", "dev")
-	fixtureGit(t, remote, "add", ".")
-	fixtureGit(t, remote, "-c", "user.name=Test", "-c", "user.email=test@local", "commit", "-qm", "test")
-	m := Manifest{SchemaVersion: 1, Name: "test", Services: map[string]Service{
-		"one": {Path: "one", EnvFile: "two/runtime/shared-settings"},
-		"two": {Path: "two", Repo: remote, Branch: "dev"},
-	}}
-	if preview, err := PreviewPlan(root, m); err != nil || !strings.Contains(preview.String(), "shared-settings") {
-		t.Fatalf("preview of shared env: %s, %v", preview.String(), err)
-	}
-	if _, err := prepareServiceSources(t.Context(), root, m); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -154,9 +133,9 @@ func TestRejectInvalidCheckoutBeforePublication(t *testing.T) {
 	fixtureGit(t, remote, "rm", "configs/config.yaml")
 	fixtureGit(t, remote, "-c", "user.name=Test", "-c", "user.email=test@local", "commit", "-qm", "missing config")
 	s := Service{Path: "hello", Repo: remote, Branch: "broken"}
-	m := Manifest{Name: "demo", SchemaVersion: 1, Services: map[string]Service{"hello": s}}
+	m := Manifest{Name: "demo", SchemaVersion: CurrentSchemaVersion, Services: map[string]Service{"hello": s}}
 	writeTestFile(t, filepath.Join(root, ".gitignore"), "local/\n")
-	if _, err := prepareServiceSources(t.Context(), root, m); err == nil {
+	if _, _, err := prepareServiceSources(t.Context(), root, m); err == nil {
 		t.Fatal("invalid service accepted")
 	}
 	entries, err := os.ReadDir(root)
@@ -168,17 +147,16 @@ func TestRejectInvalidCheckoutBeforePublication(t *testing.T) {
 	}
 	s.Branch = "dev"
 	m.Services["hello"] = s
-	if _, err := prepareServiceSources(t.Context(), root, m); err != nil {
+	if _, _, err := prepareServiceSources(t.Context(), root, m); err != nil {
 		t.Fatal(err)
 	}
 }
 
 func TestManagedGatewayCheckout(t *testing.T) {
 	root, upstream := t.TempDir(), t.TempDir()
-	writeTestFile(t, filepath.Join(root, ManifestFile), "schemaVersion: 1\nname: shop\ngateway:\n  mode: managed\n  listen: 127.0.0.1:8080\n  discovery: static\n  routesFrom: {type: file}\n  path: edge\n  repo: "+upstream+"\n  branch: customize\n")
+	writeTestFile(t, filepath.Join(root, ManifestFile), "schemaVersion: 2\nname: shop\ngateway:\n  enabled: true\n  listen: 127.0.0.1:8080\n  discovery: static\n  path: edge\n  repo: "+upstream+"\n  branch: customize\n")
 	fixtureGit(t, upstream, "init", "-q", "-b", "customize")
 	writeTestFile(t, filepath.Join(upstream, "go.mod"), "module example.org/edge\n\ngo 1.26\n")
-	writeTestFile(t, filepath.Join(upstream, "deploy/docker/gateway.Dockerfile"), "ARG GO_IMAGE\nFROM ${GO_IMAGE}\n")
 	fixtureGit(t, upstream, "add", ".")
 	fixtureGit(t, upstream, "-c", "user.name=Test", "-c", "user.email=test@local", "commit", "-qm", "incomplete gateway")
 	m, err := Load(root)
@@ -186,11 +164,11 @@ func TestManagedGatewayCheckout(t *testing.T) {
 		t.Fatal(err)
 	}
 	p, err := PreviewPlan(root, m)
-	if err != nil || !strings.Contains(p.String(), "customize") {
-		t.Fatalf("preview: %s %v", p.String(), err)
+	if err != nil || p.Gateway == nil || !p.Gateway.PendingClone {
+		t.Fatalf("preview: %+v %v", p, err)
 	}
 	edge := filepath.Join(root, "edge")
-	if _, err := prepareServiceSources(t.Context(), root, m); err == nil {
+	if _, _, err := prepareServiceSources(t.Context(), root, m); err == nil {
 		t.Fatal("published gateway without configuration")
 	}
 	if _, err := os.Lstat(edge); !errors.Is(err, os.ErrNotExist) {
@@ -199,7 +177,7 @@ func TestManagedGatewayCheckout(t *testing.T) {
 	writeTestFile(t, filepath.Join(upstream, "gateway.yaml"), "server: {shutdown_timeout: 20s}\n")
 	fixtureGit(t, upstream, "add", ".")
 	fixtureGit(t, upstream, "-c", "user.name=Test", "-c", "user.email=test@local", "commit", "-qm", "add gateway config")
-	if _, err = prepareServiceSources(t.Context(), root, m); err != nil {
+	if _, _, err = prepareServiceSources(t.Context(), root, m); err != nil {
 		t.Fatal(err)
 	}
 	if got := fixtureGit(t, edge, "branch", "--show-current"); got != "customize" {
@@ -213,46 +191,29 @@ func TestManagedGatewayCheckout(t *testing.T) {
 	if err := os.Rename(upstream, upstream+".offline"); err != nil {
 		t.Fatal(err)
 	}
-	p, err = prepareServiceSources(t.Context(), root, m)
+	p, _, err = prepareServiceSources(t.Context(), root, m)
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg, _, err := gatewayBootstrap(root, p)
+	cfg, _, err := SynthesizeGatewayConfig(p, AllocatedPorts{Services: map[string]ServicePorts{}})
 	if err != nil || !strings.Contains(string(cfg), "47s") || fixtureGit(t, edge, "branch", "--show-current") != "local" {
 		t.Fatalf("local source: %s, %v", cfg, err)
 	}
 }
 
-func TestGatewayWithMissingBusinessCheckout(t *testing.T) {
+func TestGatewayPathCollision(t *testing.T) {
 	root := t.TempDir()
-	remote := t.TempDir()
-	serviceFixture(t, remote, "shop-service", "example.com/shop")
-	fixtureGit(t, remote, "init", "-q", "-b", "dev")
-	fixtureGit(t, remote, "add", ".")
-	fixtureGit(t, remote, "-c", "user.name=Test", "-c", "user.email=test@local", "commit", "-qm", "service")
-	writeTestFile(t, filepath.Join(root, "edge", "go.mod"), "module example.com/edge\n")
-	writeTestFile(t, filepath.Join(root, "edge", "deploy/docker/gateway.Dockerfile"), "FROM scratch\n")
-	writeTestFile(t, filepath.Join(root, "edge", "gateway.yaml"), "routes:\n- {name: shop, service: shop-service, prefix: /shop}\n")
-	m := Manifest{SchemaVersion: 1, Name: "team", Gateway: &Gateway{Mode: "managed", Listen: "127.0.0.1:8080", Path: "edge", Discovery: "static", ConfigFrom: ConfigFrom{Type: "file"}}, Services: map[string]Service{"shop": {Path: "shop", Repo: remote, Branch: "dev", HTTP: &HTTPBinding{Route: &Route{Prefix: "/shop"}}}}}
-	if _, err := PreviewPlan(root, m); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := prepareServiceSources(t.Context(), root, m); err != nil {
-		t.Fatal(err)
-	}
-}
-
-func TestOldStackGatewayPathCollision(t *testing.T) {
-	root := t.TempDir()
-	m := Manifest{SchemaVersion: 1, Name: "shop",
-		Gateway:  &Gateway{Mode: "managed", Listen: "127.0.0.1:8080", ConfigFrom: ConfigFrom{Type: "file"}, Discovery: "static"},
-		Services: map[string]Service{"catalog": {Path: "gateway", Repo: "https://example.org/catalog.git", Branch: "main"}},
+	m := Manifest{
+		SchemaVersion: CurrentSchemaVersion,
+		Name:          "shop",
+		Gateway:       &Gateway{Enabled: true, Listen: "127.0.0.1:8080", Discovery: "static"},
+		Services:      map[string]Service{"catalog": {Path: "gateway", Repo: "https://example.org/catalog.git", Branch: "main"}},
 	}
 	check := func() {
 		t.Helper()
 		_, err := PreviewPlan(root, m)
 		if err == nil || !strings.Contains(err.Error(), "gateway.path") || !strings.Contains(err.Error(), "catalog") {
-			t.Fatalf("expected migration instructions for catalog, got %v", err)
+			t.Fatalf("expected path collision instructions for catalog, got %v", err)
 		}
 	}
 	check()

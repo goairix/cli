@@ -1,0 +1,131 @@
+package check
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"go/version"
+	"io"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+
+	"github.com/goairix/cli/internal/locale"
+	"github.com/goairix/cli/internal/stack"
+)
+
+const minGoVersion = "go1.26.11"
+
+// ToolCheck describes one local developer tool inspected by goairix doctor.
+type ToolCheck struct {
+	Name     string `json:"name"`
+	Required bool   `json:"required"`
+	OK       bool   `json:"ok"`
+	Path     string `json:"path,omitempty"`
+	Version  string `json:"version,omitempty"`
+	Hint     string `json:"hint,omitempty"`
+}
+
+// DoctorReport holds all environment checks.
+type DoctorReport struct {
+	OK    bool        `json:"ok"`
+	Tools []ToolCheck `json:"tools"`
+}
+
+// RunDoctor inspects Go SDK, Git, wire, golangci-lint, buf, and optional Docker availability.
+func RunDoctor(ctx context.Context, root string) DoctorReport {
+	var tools []ToolCheck
+
+	// 1. Go SDK (preferring resolved project/workspace SDK >= go1.26.11).
+	goCheck := ToolCheck{Name: "go", Required: true}
+	if sdk, err := stack.ResolveServiceGo(ctx, root); err == nil {
+		goCheck.Path = sdk
+		goExe := "go"
+		if runtime.GOOS == "windows" {
+			goExe = "go.exe"
+		}
+		cmd := exec.CommandContext(ctx, filepath.Join(sdk, "bin", goExe), "version")
+		cmd.Env = append(cmd.Environ(), "GOROOT="+sdk, "GOTOOLCHAIN=local", "GOWORK=off")
+		if out, err := cmd.Output(); err == nil {
+			fields := strings.Fields(string(out))
+			if len(fields) >= 3 {
+				goCheck.Version = fields[2]
+				goCheck.OK = version.IsValid(goCheck.Version) && version.Compare(goCheck.Version, minGoVersion) >= 0
+			}
+		}
+	}
+	if !goCheck.OK {
+		goCheck.Hint = "install Go >= " + minGoVersion + " or use stack private SDK (.go/)"
+	}
+	tools = append(tools, goCheck)
+
+	// 2. Git (required).
+	tools = append(tools, probeTool(ctx, "git", true, []string{"--version"}, "install Git (Git for Windows on Windows)"))
+	// 3. Optional / dev-workflow tools.
+	tools = append(tools, probeTool(ctx, "wire", false, nil, "run `make init` or install github.com/google/wire/cmd/wire"))
+	tools = append(tools, probeTool(ctx, "golangci-lint", false, []string{"--version"}, "run `make init` to install golangci-lint v2"))
+	tools = append(tools, probeTool(ctx, "buf", false, []string{"--version"}, "only needed for gRPC proto services; run `make init`"))
+	tools = append(tools, probeTool(ctx, "docker", false, []string{"--version"}, "only needed when local infra containers (etcd/postgres/mysql/redis/rabbitmq/minio) are enabled"))
+
+	allRequiredOK := true
+	for _, tc := range tools {
+		if tc.Required && !tc.OK {
+			allRequiredOK = false
+		}
+	}
+	return DoctorReport{OK: allRequiredOK, Tools: tools}
+}
+
+func probeTool(ctx context.Context, name string, required bool, versionArgs []string, hint string) ToolCheck {
+	tc := ToolCheck{Name: name, Required: required}
+	p, err := exec.LookPath(name)
+	if err != nil {
+		tc.Hint = hint
+		return tc
+	}
+	tc.Path = p
+	tc.OK = true
+	if len(versionArgs) > 0 {
+		if out, err := exec.CommandContext(ctx, p, versionArgs...).Output(); err == nil {
+			first, _, _ := strings.Cut(strings.TrimSpace(string(out)), "\n")
+			if len(first) <= 80 {
+				tc.Version = first
+			}
+		}
+	}
+	return tc
+}
+
+// WriteDoctor renders DoctorReport in human-readable or JSON format.
+func WriteDoctor(r DoctorReport, asJSON bool, lang locale.Language, out io.Writer) error {
+	if asJSON {
+		enc := json.NewEncoder(out)
+		enc.SetIndent("", "  ")
+		return enc.Encode(r)
+	}
+	if _, err := fmt.Fprintln(out, lang.Text("Goairix developer environment check:", "Goairix 本地开发环境检查：")); err != nil {
+		return err
+	}
+	for _, tc := range r.Tools {
+		badge := "OK"
+		if !tc.OK {
+			if tc.Required {
+				badge = "FAIL"
+			} else {
+				badge = "OPTIONAL"
+			}
+		}
+		detail := tc.Version
+		if detail == "" {
+			detail = tc.Path
+		}
+		if !tc.OK && tc.Hint != "" {
+			detail = tc.Hint
+		}
+		if _, err := fmt.Fprintf(out, "  [%-8s] %-14s %s\n", badge, tc.Name, detail); err != nil {
+			return err
+		}
+	}
+	return nil
+}

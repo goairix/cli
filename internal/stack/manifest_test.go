@@ -1,86 +1,214 @@
 package stack
 
 import (
-	"encoding/json"
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
-	"gopkg.in/yaml.v3"
+	"github.com/goairix/cli/internal/locale"
 )
 
-func TestStackManifest(t *testing.T) {
-	for _, tc := range []struct {
-		extra string
-		valid bool
+func TestParseManifestV2Fixture(t *testing.T) {
+	b, err := os.ReadFile("testdata/shop-dev.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := ParseManifest(b)
+	if err != nil {
+		t.Fatalf("ParseManifest(shop-dev.yaml): %v", err)
+	}
+	if m.SchemaVersion != CurrentSchemaVersion || m.Name != "shop-dev" {
+		t.Fatalf("unexpected header: %+v", m)
+	}
+	if !m.EtcdEnabled() || m.EtcdUIEnabled() {
+		t.Fatalf("unexpected etcd flags: enabled=%v ui=%v", m.EtcdEnabled(), m.EtcdUIEnabled())
+	}
+	if !m.GatewayEnabled() || m.Gateway.EffectiveDiscovery() != "registry" {
+		t.Fatalf("unexpected gateway: %+v", m.Gateway)
+	}
+	order := m.Services["order"]
+	if order.Route == nil || order.Route.Prefix != "/api/order" || !order.Route.StripPrefix {
+		t.Fatalf("expected shorthand route with stripPrefix=true, got %+v", order.Route)
+	}
+	if order.GRPCClients["user"].Target != "user" {
+		t.Fatalf("unexpected grpc target: %+v", order.GRPCClients)
+	}
+}
+
+func TestParseManifestRejectsLegacyV1WithMigrationHint(t *testing.T) {
+	legacy := []byte(`schemaVersion: 1
+name: old-shop
+backends:
+  shared:
+    driver: etcd
+    mode: managed
+    members: 3
+`)
+	_, err := ParseManifest(legacy)
+	if err == nil {
+		t.Fatal("expected error for schemaVersion 1")
+	}
+	if !strings.Contains(err.Error(), "schemaVersion 2") {
+		t.Fatalf("expected migration guidance in EN error, got: %v", err)
+	}
+	zh := locale.Chinese.Localize(err)
+	if !strings.Contains(zh.Error(), "schemaVersion: 2") {
+		t.Fatalf("expected migration guidance in ZH error, got: %v", zh)
+	}
+}
+
+func TestManifestValidation(t *testing.T) {
+	cases := []struct {
+		name string
+		yaml string
 	}{
-		{"", true},
-		{"backends:\n  shared: {driver: etcd, mode: managed, members: 3}\nconfigCenter: {backend: shared, keyPrefix: /dev/cfg}\nregistry:\n  grpc: {backend: shared, prefix: /dev/grpc}\n", true},
-		{"more: 1\n", false}, {"name: duplicate\n", false}, {"backends:\n  shared: {driver: etcd, mode: managed, members: 2}\n", false},
-		{"registry:\n  http: {backend: missing, prefix: /http}\n", false}, {"---\nschemaVersion: 1\n", false},
-	} {
-		t.Run(strings.TrimSpace(tc.extra), func(t *testing.T) {
-			root := t.TempDir()
-			if err := os.WriteFile(filepath.Join(root, "goairix.stack.yaml"), []byte("schemaVersion: 1\nname: shop-dev\n"+tc.extra), 0600); err != nil {
-				t.Fatal(err)
-			}
-			_, err := Load(root)
-			if (err == nil) != tc.valid {
-				t.Fatalf("valid=%t, err=%v", tc.valid, err)
+		{
+			name: "ui without etcd",
+			yaml: "schemaVersion: 2\nname: demo\ninfra:\n  etcd:\n    enabled: false\n    ui: true\n",
+		},
+		{
+			name: "uiImages without ui",
+			yaml: "schemaVersion: 2\nname: demo\ninfra:\n  etcd:\n    enabled: true\n    ui: false\n    uiImages:\n      backend: example.com/etcd-manager-backend:v1\n",
+		},
+		{
+			name: "uiImages with whitespace",
+			yaml: "schemaVersion: 2\nname: demo\ninfra:\n  etcd:\n    enabled: true\n    ui: true\n    uiImages:\n      frontend: \"bad image:v1\"\n",
+		},
+		{
+			name: "registry gateway without etcd",
+			yaml: "schemaVersion: 2\nname: demo\ngateway:\n  enabled: true\n  discovery: registry\n",
+		},
+		{
+			name: "gateway configMode etcd without etcd",
+			yaml: "schemaVersion: 2\nname: demo\ngateway:\n  enabled: true\n  configMode: etcd\n",
+		},
+		{
+			name: "etcd configMode without etcd",
+			yaml: "schemaVersion: 2\nname: demo\nservices:\n  api:\n    path: ./api\n    configMode: etcd\n",
+		},
+		{
+			name: "duplicate explicit port",
+			yaml: "schemaVersion: 2\nname: demo\ngateway:\n  enabled: true\n  listen: 127.0.0.1:8080\nservices:\n  api:\n    path: ./api\n    ports:\n      http: 8080\n",
+		},
+		{
+			name: "duplicate route prefix",
+			yaml: "schemaVersion: 2\nname: demo\nservices:\n  a:\n    path: ./a\n    route: /api/v1\n  b:\n    path: ./b\n    route: {prefix: /api/v1, stripPrefix: false}\n",
+		},
+		{
+			name: "reserved alias gateway",
+			yaml: "schemaVersion: 2\nname: demo\nservices:\n  gateway:\n    path: ./gw\n",
+		},
+		{
+			name: "unknown grpc client target",
+			yaml: "schemaVersion: 2\nname: demo\nservices:\n  order:\n    path: ./order\n    grpcClients:\n      user:\n        target: missing\n",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := ParseManifest([]byte(tc.yaml)); err == nil {
+				t.Fatalf("expected validation error for %s", tc.name)
 			}
 		})
 	}
 }
 
-func TestInitRejectsGatewayInSkillDirectory(t *testing.T) {
-	for _, absolute := range []bool{false, true} {
-		parent := t.TempDir()
-		path := ".agents/skills/gateway"
-		if absolute {
-			path = filepath.Join(parent, "shop", path)
+func TestRouteFullObjectForm(t *testing.T) {
+	raw := []byte("schemaVersion: 2\nname: demo\nservices:\n  api:\n    path: ./api\n    route:\n      prefix: /v1\n      stripPrefix: false\n")
+	m, err := ParseManifest(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := m.Services["api"].Route
+	if r == nil || r.Prefix != "/v1" || r.StripPrefix {
+		t.Fatalf("unexpected route: %+v", r)
+	}
+}
+
+func TestManifestGoProxyValidation(t *testing.T) {
+	for _, valid := range []string{
+		"https://goproxy.cn,direct",
+		"https://goproxy.io|https://goproxy.cn,direct",
+		"direct",
+		"off",
+		"file:///tmp/modcache,direct",
+	} {
+		raw := []byte("schemaVersion: 2\nname: demo\ngoProxy: " + valid + "\n")
+		m, err := ParseManifest(raw)
+		if err != nil || m.GoProxy != valid {
+			t.Fatalf("valid goProxy %q failed: %+v, %v", valid, m, err)
 		}
-		m := Manifest{SchemaVersion: 1, Name: "shop", Gateway: &Gateway{
-			Mode: "managed", Path: path, Listen: "127.0.0.1:8080",
-			Discovery: "static", ConfigFrom: ConfigFrom{Type: "file"},
-		}}
-		if err := Init(parent, m); err == nil || !strings.Contains(err.Error(), "reserved stack path") {
-			t.Errorf("expected a reserved path error for %s, got %v", path, err)
-		}
-		if entries, err := os.ReadDir(parent); err != nil || len(entries) != 0 {
-			t.Fatalf("published an invalid stack: %v (%v)", entries, err)
+	}
+	for _, invalid := range []string{
+		"goproxy.cn",
+		"ftp://goproxy.cn",
+		"https://goproxy.cn,",
+		"https://goproxy.cn, direct",
+		"https://",
+	} {
+		raw := []byte("schemaVersion: 2\nname: demo\ngoProxy: \"" + invalid + "\"\n")
+		if _, err := ParseManifest(raw); err == nil {
+			t.Fatalf("expected error for invalid goProxy %q", invalid)
 		}
 	}
 }
 
-func TestGatewayConfigSourceCompatibility(t *testing.T) {
-	for _, entry := range []string{"configFrom", "routesFrom"} {
-		root := t.TempDir()
-		base := "schemaVersion: 1\nname: shop\ngateway:\n  mode: managed\n  discovery: static\n  listen: localhost:8080\n"
-		put := func(source string) {
-			t.Helper()
-			if err := os.WriteFile(filepath.Join(root, ManifestFile), []byte(base+source), 0600); err != nil {
-				t.Fatal(err)
+func TestManifestInfraMiddlewaresValidation(t *testing.T) {
+	validYAML := `schemaVersion: 2
+name: demo
+infra:
+  postgres:
+    enabled: true
+    image: postgres:17-alpine
+    port: 15432
+  mysql:
+    enabled: true
+    external: true
+    host: 10.0.0.10
+    port: 3306
+  redis:
+    enabled: true
+    port: 16379
+    password: secret
+  rabbitmq:
+    enabled: true
+    port: 15672
+    uiPort: 25672
+  minio:
+    enabled: true
+    port: 19000
+    uiPort: 19001
+services:
+  passport:
+    path: ./passport
+    database: passport_db
+`
+	m, err := ParseManifest([]byte(validYAML))
+	if err != nil {
+		t.Fatalf("expected valid infra manifest, got: %v", err)
+	}
+	if !m.PostgresLocal() || m.MySQLLocal() || !m.MySQLEnabled() || !m.RedisLocal() || !m.RabbitMQLocal() || !m.MinIOLocal() || !m.HasLocalDockerInfra() {
+		t.Fatalf("unexpected infra flags: %+v", m.Infra)
+	}
+	if m.Services["passport"].Database != "passport_db" {
+		t.Fatalf("unexpected service database: %+v", m.Services["passport"])
+	}
+
+	for _, tc := range []struct {
+		name string
+		yaml string
+	}{
+		{"host without external", "schemaVersion: 2\nname: demo\ninfra:\n  postgres:\n    enabled: true\n    host: 10.0.0.1\n"},
+		{"whitespace in image", "schemaVersion: 2\nname: demo\ninfra:\n  redis:\n    enabled: true\n    image: \"bad image\"\n"},
+		{"duplicate infra port", "schemaVersion: 2\nname: demo\ninfra:\n  postgres:\n    enabled: true\n    port: 5432\n  redis:\n    enabled: true\n    port: 5432\n"},
+		{"reserved alias postgres", "schemaVersion: 2\nname: demo\nservices:\n  postgres:\n    path: ./pg\n"},
+		{"invalid database name", "schemaVersion: 2\nname: demo\nservices:\n  passport:\n    path: ./passport\n    database: \"bad db;drop\"\n"},
+		{"invalid postgres username", "schemaVersion: 2\nname: demo\ninfra:\n  postgres:\n    enabled: true\n    username: \"bad'user\"\n"},
+		{"invalid mysql username", "schemaVersion: 2\nname: demo\ninfra:\n  mysql:\n    enabled: true\n    username: \"bad user\"\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := ParseManifest([]byte(tc.yaml)); err == nil {
+				t.Fatalf("expected error for %s", tc.name)
 			}
-		}
-		put("  " + entry + ": {type: file}\n")
-		m, err := Load(root)
-		if err != nil {
-			t.Fatal(err)
-		}
-		out, err := yaml.Marshal(m)
-		if err != nil || !strings.Contains(string(out), "configFrom:") || strings.Contains(string(out), "routesFrom:") {
-			t.Fatalf("canonical manifest: %s (%v)", out, err)
-		}
-		data, err := json.Marshal(m.Gateway)
-		if err != nil || !strings.Contains(string(data), `"RoutesFrom":`) {
-			t.Fatalf("incompatible applied state: %s (%v)", data, err)
-		}
-		for _, invalid := range []string{"  " + entry + ": {type: file, typo: true}\n", "  configFrom: {}\n  routesFrom: {type: file}\n", "  configFrom: {type: file}\n  routesFrom: null\n", "  " + entry + ": {type: file}\n  typo: 1\n"} {
-			put(invalid)
-			if _, err := Load(root); err == nil {
-				t.Errorf("accepted %s", invalid)
-			}
-		}
+		})
 	}
 }

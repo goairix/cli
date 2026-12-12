@@ -2,51 +2,49 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
-	"os"
+	"net"
+	"net/url"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
-	"golang.org/x/term"
-
+	"github.com/goairix/cli/internal/check"
 	"github.com/goairix/cli/internal/locale"
+	"github.com/goairix/cli/internal/scaffold"
 	"github.com/goairix/cli/internal/stack"
 )
 
 const stackHelpZH = `用法：goairix stack <命令>
-  init <名称>         配置网关、服务发现和配置中心
-  service add <路径>  登记已有服务
-  service new <名称>  创建服务并登记
-  plan               预览部署计划
-  up [--bootstrap]   启动部署环境
-  dev <服务别名>      构建并重载指定服务
-  logs <目标>         查看容器日志
-  status             查看运行状态
-  config render      将服务或托管网关的完整配置写入新文件
-  config get         读取服务或网关在 etcd 中的当前配置
-  config diff        预览本地配置与 etcd 中远端配置的差异
-  config publish     发布服务或托管网关配置
-  down               停止部署环境`
+  init <名称>            创建本地多微服务开发工作区
+  service add <路径>     登记已有服务
+  service new <名称>     创建服务并登记
+  service remove <别名>  从清单移除服务登记（保留源码目录）
+  sync                   拉齐工作区中缺失的 Git 仓库
+  up [别名...]           启动本地开发工作区（支持 --exclude 跳过服务供 IDE 调试，--watch 开启热重载）
+  restart <别名|gateway> 重新编译并重启单个服务或托管网关
+  logs [目标]            查看服务、网关或本地 etcd 日志
+  status [--json]        查看工作区各服务的运行、端口与 Git 状态
+  env <别名|gateway>     输出本机独立运行或 IDE 断点调试所需的参数和环境变量
+  test [别名...]         对工作区全部或指定服务运行测试
+  lint [别名...]         对工作区全部或指定服务运行 Lint
+  gen [别名...]          对工作区全部或指定服务运行 Wire / Proto 代码生成
+  check [--json]         巡检工作区各服务的 DDD 分层、模板版本与 goairix/* 依赖漂移
+  down [--clean]         停止工作区进程与本地底座（--clean 同时清理本地数据）`
 
-const stackUsage = "goairix stack init <name> | service add|new | plan | up [--bootstrap] | dev <alias> | logs <target> | status | config render|get|diff|publish | down"
-
-func terminalOutput(out io.Writer) io.Writer {
-	if f, ok := out.(*os.File); ok && term.IsTerminal(int(f.Fd())) {
-		return f
-	}
-	return nil
-}
+const stackUsage = "goairix stack init <name> | service add|new|remove | sync | up [alias...] [--exclude <list>] [--watch] | restart <alias|gateway> | logs [target] | status [--json] | env <alias|gateway> | test|lint|gen [alias...] | check [--json] | down [--clean]"
 
 func stackCommand(ctx context.Context, lang locale.Language, root string, args []string, in io.Reader, out io.Writer, tty bool) error {
 	help := lang.Text(stackUsage, stackHelpZH)
 	if len(args) == 0 {
 		return errors.New(help)
 	}
-	prompts := stackPrompts{lang: lang, read: newPromptReader(ctx, lang, in, out), output: out}
+	prompts := stackPrompts{ctx: ctx, lang: lang, read: newPromptReader(ctx, lang, in, out), output: out}
 	switch args[0] {
 	case "help", "--help", "-h":
 		_, err := fmt.Fprintln(out, help)
@@ -55,31 +53,47 @@ func stackCommand(ctx context.Context, lang locale.Language, root string, args [
 		if len(args) < 2 {
 			return errors.New(commandUsage(lang, "stack init"))
 		}
-		m := stack.Manifest{SchemaVersion: 1, Name: args[1]}
+		m := stack.Manifest{SchemaVersion: stack.CurrentSchemaVersion, Name: args[1]}
 		f := flag.NewFlagSet("stack init", flag.ContinueOnError)
 		f.StringVar(&m.GoModulePrefix, "go-module-prefix", "", lang.Text("default Go module prefix for new services", "新服务的默认 Go 模块前缀"))
+		f.StringVar(&m.GoProxy, "go-proxy", "", lang.Text("workspace GOPROXY (e.g. https://goproxy.cn,direct)", "工作区 GOPROXY（如 https://goproxy.cn,direct）"))
+		infraFlag := f.String("infra", "", lang.Text("comma-separated local middlewares to enable (etcd,postgres,mysql,redis,rabbitmq,minio)", "要启用的本地中间件列表，逗号分隔（etcd,postgres,mysql,redis,rabbitmq,minio）"))
 		if err := parseFlags(f, args[2:], lang, out); err != nil {
 			return err
 		}
 		if f.NArg() != 0 {
 			return errors.New(commandUsage(lang, "stack init"))
 		}
+		if *infraFlag != "" {
+			if err := applyInfraSelection(&m, *infraFlag, true); err != nil {
+				return err
+			}
+		}
 		if tty {
-			if err := prompts.initStack(&m); err != nil {
+			if err := prompts.initStack(&m, *infraFlag != ""); err != nil {
 				return err
 			}
 		}
 		if err := stack.Init(root, m); err != nil {
 			return err
 		}
-		_, err := fmt.Fprintln(out, lang.Text("Created stack", "已创建 stack"), filepath.Join(root, m.Name))
+		_, err := fmt.Fprintln(out, lang.Text("Created workspace", "已创建本地开发工作区"), filepath.Join(root, m.Name))
 		return err
 	case "service":
 		if len(args) < 3 {
 			return errors.New(commandUsage(lang, "stack service"))
 		}
+		if args[1] == "remove" {
+			if len(args) != 3 {
+				return errors.New(commandUsage(lang, "stack service remove"))
+			}
+			if err := stack.RemoveService(ctx, root, args[2]); err != nil {
+				return err
+			}
+			_, err := fmt.Fprintf(out, lang.Text("Removed service %s from %s\n", "已将服务 %s 从 %s 移除\n"), args[2], stack.ManifestFile)
+			return err
+		}
 		f := flag.NewFlagSet("stack service "+args[1], flag.ContinueOnError)
-
 		dry := f.Bool("dry-run", false, lang.Text("validate without writing", "预览修改"))
 		repo := f.String("repo", "", lang.Text("repository to clone if missing", "本地缺失时克隆的仓库地址"))
 		branch := f.String("branch", "", lang.Text("branch to clone", "克隆的分支"))
@@ -101,7 +115,6 @@ func stackCommand(ctx context.Context, lang locale.Language, root string, args [
 			if f.NArg() != 0 {
 				return errors.New(lang.Text("unexpected service add arguments", "service add 收到了多余的参数"))
 			}
-
 			if err := stack.AttachService(ctx, root, args[2], *as, choose, *dry); err != nil {
 				return err
 			}
@@ -143,14 +156,17 @@ func stackCommand(ctx context.Context, lang locale.Language, root string, args [
 				return err
 			}
 			var chooseGo stack.LocalGoChoice
+			var askProxy stack.ProxyPrompt
 			if tty {
-				chooseGo = prompts.selectGo
+				chooseGo = prompts.selectGoForStack(root)
+				askProxy = prompts.askProxy
 			}
-			if err := stack.ApplyNewService(ctx, root, args[2], *module, *dir, choices, choose, chooseGo, false); err != nil {
+			runCtx := stack.WithProgressOutput(ctx, out, lang, tty)
+			if err := stack.ApplyNewServiceWithProxy(runCtx, root, args[2], *module, *dir, choices, choose, chooseGo, askProxy, false); err != nil {
 				return err
 			}
 		default:
-			return errors.New(lang.Text("expected service add or new", "请使用 service add 或 service new"))
+			return errors.New(lang.Text("expected service add, new, or remove", "请使用 service add、new 或 remove"))
 		}
 		if *dry {
 			_, err := fmt.Fprintln(out, lang.Text("Validated service", "已验证服务"), args[2])
@@ -158,14 +174,85 @@ func stackCommand(ctx context.Context, lang locale.Language, root string, args [
 		}
 		_, err := fmt.Fprintf(out, lang.Text("Registered service %s in %s\n", "已将服务 %s 登记到 %s\n"), args[2], stack.ManifestFile)
 		return err
-	case "dev":
-		if len(args) != 2 {
-			return errors.New(commandUsage(lang, "stack dev"))
+	case "sync":
+		if len(args) != 1 {
+			return errors.New(commandUsage(lang, "stack sync"))
 		}
-		return stack.Dev(ctx, root, args[1], lang, out)
+		var askProxy stack.ProxyPrompt
+		if tty {
+			askProxy = prompts.askProxy
+		}
+		_, cloned, err := stack.SyncSourcesWithProxy(ctx, root, askProxy)
+		if err != nil {
+			return err
+		}
+		if len(cloned) == 0 {
+			_, err = fmt.Fprintln(out, lang.Text("All workspace repositories are already present.", "工作区中的所有仓库均已就绪。"))
+			return err
+		}
+		_, err = fmt.Fprintf(out, lang.Text("Cloned: %s\n", "已克隆：%s\n"), strings.Join(cloned, ", "))
+		return err
+	case "up":
+		var targets []string
+		var excludeRaw []string
+		f := flag.NewFlagSet("stack up", flag.ContinueOnError)
+		watch := f.Bool("watch", false, lang.Text("watch files and hot-reload changed services", "监听文件变更并自动热重载"))
+		f.Func("exclude", lang.Text("comma-separated service aliases to skip (for IDE debugging)", "跳过启动的服务别名（逗号分隔，方便 IDE 断点调试）"), func(v string) error {
+			for item := range strings.SplitSeq(v, ",") {
+				if item = strings.TrimSpace(item); item != "" {
+					excludeRaw = append(excludeRaw, item)
+				}
+			}
+			return nil
+		})
+		// Support positional targets before or after flags.
+		var flagArgs []string
+		for i := 1; i < len(args); i++ {
+			a := args[i]
+			if strings.HasPrefix(a, "-") {
+				flagArgs = append(flagArgs, a)
+				if (a == "-exclude" || a == "--exclude") && i+1 < len(args) {
+					i++
+					flagArgs = append(flagArgs, args[i])
+				}
+			} else {
+				targets = append(targets, a)
+			}
+		}
+		if err := parseFlags(f, flagArgs, lang, out); err != nil {
+			return err
+		}
+		targets = append(targets, f.Args()...)
+		opts := stack.UpOptions{Targets: targets, Exclude: excludeRaw}
+		if tty {
+			opts.AskProxy = prompts.askProxy
+		}
+		runCtx := stack.WithProgressOutput(ctx, out, lang, tty)
+		if *watch {
+			return stack.UpAndWatch(runCtx, root, opts, lang, out)
+		}
+		return stack.Up(runCtx, root, opts, lang, out)
+	case "down":
+		f := flag.NewFlagSet("stack down", flag.ContinueOnError)
+		clean := f.Bool("clean", false, lang.Text("also remove local etcd volumes and runtime cache", "同时清理本地 etcd 数据卷和运行缓存"))
+		if err := parseFlags(f, args[1:], lang, out); err != nil {
+			return err
+		}
+		if f.NArg() != 0 {
+			return errors.New(commandUsage(lang, "stack down"))
+		}
+		return stack.Down(ctx, root, *clean, lang, out)
+	case "restart":
+		if len(args) != 2 || strings.HasPrefix(args[1], "-") {
+			return errors.New(commandUsage(lang, "stack restart"))
+		}
+		return stack.Restart(ctx, root, args[1], lang, out)
 	case "logs":
-		if len(args) < 2 || strings.HasPrefix(args[1], "-") {
-			return errors.New(commandUsage(lang, "stack logs"))
+		var target string
+		flagStart := 1
+		if len(args) >= 2 && !strings.HasPrefix(args[1], "-") {
+			target = args[1]
+			flagStart = 2
 		}
 		f := flag.NewFlagSet("stack logs", flag.ContinueOnError)
 		var opts stack.LogOptions
@@ -174,23 +261,13 @@ func stackCommand(ctx context.Context, lang locale.Language, root string, args [
 		f.BoolVar(&opts.Timestamps, "timestamps", false, lang.Text("show timestamps", "显示时间戳"))
 		f.StringVar(&opts.Tail, "tail", "", lang.Text("number of lines to show from the end of the logs", "从末尾显示的日志行数"))
 		f.StringVar(&opts.Since, "since", "", lang.Text("show logs since timestamp or relative duration", "显示指定时间点或时长之后的日志"))
-		if err := parseFlags(f, args[2:], lang, out); err != nil {
+		if err := parseFlags(f, args[flagStart:], lang, out); err != nil {
 			return err
 		}
 		if f.NArg() != 0 {
 			return errors.New(commandUsage(lang, "stack logs"))
 		}
-		return stack.Logs(ctx, root, args[1], opts, out, out)
-	case "up":
-		if len(args) > 2 || len(args) == 2 && args[1] != "--bootstrap" {
-			return errors.New(commandUsage(lang, "stack up"))
-		}
-		return stack.Up(ctx, root, len(args) == 2, lang, terminalOutput(out))
-	case "down":
-		if len(args) != 1 {
-			return errors.New(commandUsage(lang, "stack down"))
-		}
-		return stack.Down(ctx, root, lang, terminalOutput(out))
+		return stack.Logs(ctx, root, target, opts, out, out)
 	case "status":
 		asJSON := len(args) == 2 && args[1] == "--json"
 		if len(args) > 2 || (len(args) == 2 && !asJSON) {
@@ -199,77 +276,101 @@ func stackCommand(ctx context.Context, lang locale.Language, root string, args [
 		if asJSON {
 			return stack.StatusJSON(ctx, root, lang, out)
 		}
-		if terminalOutput(out) != nil {
-			if _, err := fmt.Fprintln(out, lang.Text("Checking Docker and stack status…", "正在查询 Docker 和 stack 状态…")); err != nil {
-				return err
+		return stack.Status(ctx, root, lang, out)
+	case "env":
+		if len(args) < 2 || strings.HasPrefix(args[1], "-") {
+			return errors.New(commandUsage(lang, "stack env"))
+		}
+		f := flag.NewFlagSet("stack env", flag.ContinueOnError)
+		format := f.String("format", "shell", lang.Text("output format: shell, env, or json", "输出格式：shell、env 或 json"))
+		if err := parseFlags(f, args[2:], lang, out); err != nil {
+			return err
+		}
+		if f.NArg() != 0 {
+			return errors.New(commandUsage(lang, "stack env"))
+		}
+		info, err := stack.ResolveServiceEnv(root, args[1])
+		if err != nil {
+			return err
+		}
+		return writeServiceEnv(info, *format, out)
+	case "test", "lint", "gen":
+		for _, a := range args[1:] {
+			if strings.HasPrefix(a, "-") {
+				return errors.New(commandUsage(lang, "stack "+args[0]))
 			}
 		}
-		return stack.Status(ctx, root, lang, out)
-	case "config":
-		if len(args) < 3 {
-			return errors.New(commandUsage(lang, "stack config"))
-		}
-		switch args[1] {
-		case "render", "publish", "diff", "get":
-		default:
-			return errors.New(commandUsage(lang, "stack config"))
-		}
-		f := flag.NewFlagSet("stack config "+args[1], flag.ContinueOnError)
-		var file string
-		var force bool
-		switch args[1] {
-		case "render":
-			f.StringVar(&file, "out", "", lang.Text("new output YAML file", "新的输出配置文件"))
-		case "get":
-			f.StringVar(&file, "out", "", lang.Text("optional output YAML file", "可选的输出配置文件路径"))
-			f.BoolVar(&force, "force", false, lang.Text("overwrite an existing --out file", "覆盖已存在的 --out 文件"))
-		case "publish", "diff":
-			f.StringVar(&file, "file", "", lang.Text("YAML document", "YAML 配置文件"))
-		}
-		if err := parseFlags(f, args[3:], lang, out); err != nil {
-			return err
-		}
-		if f.NArg() != 0 || (args[1] != "get" && file == "") || (force && file == "") {
-			return errors.New(commandUsage(lang, f.Name()))
-		}
-		switch args[1] {
-		case "render":
-			return stack.RenderConfig(root, args[2], file)
-		case "get":
-			return stack.GetConfig(ctx, root, args[2], file, force, out)
-		case "diff":
-			return stack.DiffConfig(ctx, root, args[2], file, lang, out)
-		default:
-			return stack.Publish(ctx, root, args[2], file, lang, func(message string) error { _, err := fmt.Fprintln(out, message); return err })
-		}
-	case "plan":
+		return stack.WorkspaceRun(ctx, root, args[0], args[1:], lang, out)
+	case "check":
 		asJSON := len(args) == 2 && args[1] == "--json"
 		if len(args) > 2 || (len(args) == 2 && !asJSON) {
-			return errors.New(commandUsage(lang, "stack plan"))
+			return errors.New(commandUsage(lang, "stack check"))
 		}
-		m, err := stack.Load(root)
+		report, err := check.CheckWorkspace(ctx, root)
 		if err != nil {
 			return err
 		}
-		p, err := stack.PreviewPlan(root, m)
-		if err != nil {
+		if err := check.WriteWorkspaceReport(report, asJSON, lang, out); err != nil {
 			return err
 		}
-		if asJSON {
-			return p.WriteJSON(out)
+		if !report.OK() {
+			return locale.Errorf("workspace DDD boundary check failed", "工作区 DDD 分层检查未通过")
 		}
-		_, err = fmt.Fprint(out, p.Description(lang))
-		return err
+		return nil
 	default:
 		return fmt.Errorf(lang.Text("unknown stack command %q\n%s", "未知的 stack 命令 %q\n%s"), args[0], help)
 	}
 }
 
+func writeServiceEnv(info stack.ServiceEnv, format string, out io.Writer) error {
+	switch format {
+	case "json":
+		enc := json.NewEncoder(out)
+		enc.SetIndent("", "  ")
+		return enc.Encode(info)
+	case "env":
+		var envKeys []string
+		for k := range info.Env {
+			envKeys = append(envKeys, k)
+		}
+		slices.Sort(envKeys)
+		for _, k := range envKeys {
+			if _, err := fmt.Fprintf(out, "%s=%s\n", k, info.Env[k]); err != nil {
+				return err
+			}
+		}
+		_, err := fmt.Fprintf(out, "GOAIRIX_CONFIG=%s\n", info.ConfigPath)
+		return err
+	case "shell":
+		if _, err := fmt.Fprintf(out, "WORKDIR=%s\nCONFIG=%s\nARGS=%s\n", info.WorkDir, info.ConfigPath, strings.Join(info.Args, " ")); err != nil {
+			return err
+		}
+		var envKeys []string
+		for k := range info.Env {
+			envKeys = append(envKeys, k)
+		}
+		slices.Sort(envKeys)
+		for _, k := range envKeys {
+			if _, err := fmt.Fprintf(out, "export %s=%q\n", k, info.Env[k]); err != nil {
+				return err
+			}
+		}
+		return nil
+	default:
+		return fmt.Errorf("unsupported --format %q (use shell, env, or json)", format)
+	}
+}
+
 type stackPrompts struct {
-	lang   locale.Language
-	read   func(string) (string, error)
-	output io.Writer
-	err    error
+	ctx           context.Context
+	lang          locale.Language
+	read          func(string) (string, error)
+	output        io.Writer
+	probeDirect   func(context.Context, string) bool
+	detectProxy   func(context.Context, string) string
+	directHosts   map[string]bool
+	declinedProxy bool
+	err           error
 }
 
 func (p *stackPrompts) ask(label, fallback string) string {
@@ -287,140 +388,327 @@ func (p *stackPrompts) ask(label, fallback string) string {
 	return fallback
 }
 
-func (p *stackPrompts) backend(m *stack.Manifest, purpose string) string {
-	name := p.ask(purpose+p.lang.Text(" backend (use an existing name to share)", "后端名称（填写已有名称可共用后端）"), "shared")
-	if _, ok := m.Backends[name]; ok || p.err != nil {
-		return name
-	}
-	mode := p.ask(p.lang.Text("etcd source (managed/external)", "etcd 来源（managed 由 stack 创建，external 接入已有集群）"), "managed")
-	if p.err != nil {
-		return name
-	}
-	b := stack.Backend{Driver: "etcd", Mode: mode}
-	switch mode {
-	case "managed":
-		n := p.ask(p.lang.Text("etcd members (1/3)", "etcd 节点数（1 或 3）"), "3")
-		if p.err == nil {
-			b.Members, p.err = strconv.Atoi(n)
-			if p.err != nil {
-				p.err = fmt.Errorf(p.lang.Text("invalid etcd member count %q (use 1 or 3)", "etcd 节点数 %q 无效，请输入 1 或 3"), n)
-			}
-		}
-	case "external":
-		b.Endpoints = strings.FieldsFunc(p.ask(p.lang.Text("etcd URLs (comma separated)", "etcd 地址（多个 URL 用逗号分隔）"), ""), func(r rune) bool { return r == ',' || r == ' ' })
-		b.ClusterID = p.ask(p.lang.Text("Expected hexadecimal cluster ID", "预期的集群 ID（十六进制）"), "")
-		b.Auth.UsernameEnv = p.ask(p.lang.Text("Username environment variable", "存放用户名的环境变量名"), "")
-		if b.Auth.UsernameEnv != "" {
-			b.Auth.PasswordEnv = p.ask(p.lang.Text("Password environment variable", "存放密码的环境变量名"), "")
-		}
-		b.TLS.CAFile = p.ask(p.lang.Text("CA certificate file (optional)", "CA 证书路径（可选）"), "")
-	default:
-		p.err = fmt.Errorf(p.lang.Text("unknown backend mode %q", "未知的后端模式 %q"), mode)
-	}
-	m.Backends[name] = b
-	return name
-}
-
-func (p *stackPrompts) grpcTargets(s *stack.Service) {
+func (p *stackPrompts) askValidated(label, fallback string, validate func(string) (string, error)) string {
 	for {
-		key := p.ask(p.lang.Text("Existing gRPC client target to bind (empty to finish)", "要绑定的已有 gRPC 客户端目标（留空结束）"), "")
-		if key == "" {
-			break
+		if p.err != nil {
+			return ""
 		}
-		t := stack.GRPCTarget{Mode: p.ask(p.lang.Text("Target mode (fixed/discovery)", "目标模式（fixed 固定地址，discovery 服务发现）"), "fixed")}
-		if t.Mode == "fixed" {
-			t.Address = p.ask(p.lang.Text("Target host:port", "目标地址（主机:端口）"), "")
-		} else {
-			t.ServiceName = p.ask(p.lang.Text("Published gRPC service name", "已注册的 gRPC 服务名"), "")
+		v := p.ask(label, fallback)
+		if p.err != nil {
+			return ""
 		}
-		if s.GRPCClients == nil {
-			s.GRPCClients = map[string]stack.GRPCTarget{}
+		out, err := validate(v)
+		if err == nil {
+			return out
 		}
-		s.GRPCClients[key] = t
+		if _, werr := fmt.Fprintln(p.output, p.lang.Localize(err).Error()); werr != nil {
+			p.err = werr
+			return ""
+		}
 	}
 }
 
-func (p *stackPrompts) initStack(m *stack.Manifest) error {
-	m.Backends = map[string]stack.Backend{}
-	mode := p.ask(p.lang.Text("HTTP gateway (none/managed/external)", "HTTP 网关（none 关闭，managed 由 stack 创建，external 接入已有网关）"), "none")
-	if mode != "none" {
-		g := &stack.Gateway{Mode: mode}
-		if mode == "external" {
-			g.BaseURL = p.ask(p.lang.Text("Gateway URL", "网关 URL"), "")
-		} else {
-			g.Path = p.ask(p.lang.Text("Gateway source directory", "网关源码目录"), "./gateway")
-			g.Repo = p.ask(p.lang.Text("Gateway Git repository (empty for official v0.4.0)", "网关 Git 仓库（留空使用官方 v0.4.0）"), "")
-			if g.Repo != "" {
-				g.Branch = p.ask(p.lang.Text("Gateway Git branch", "网关 Git 分支"), "main")
+func applyInfraSelection(m *stack.Manifest, raw string, allowEtcd bool) error {
+	if strings.TrimSpace(raw) == "" {
+		return nil
+	}
+	for item := range strings.SplitSeq(raw, ",") {
+		name := strings.ToLower(strings.TrimSpace(item))
+		if name == "" {
+			continue
+		}
+		if m.Infra == nil {
+			m.Infra = &stack.Infra{}
+		}
+		switch name {
+		case "etcd":
+			if !allowEtcd {
+				return locale.Errorf("unknown middleware %q (choose from postgres, mysql, redis, rabbitmq, minio)", "未知中间件 %q（可选：postgres、mysql、redis、rabbitmq、minio）", name)
 			}
-			g.Listen = p.ask(p.lang.Text("Gateway listen", "网关监听地址"), "127.0.0.1:8080")
+			if m.Infra.Etcd == nil {
+				m.Infra.Etcd = &stack.EtcdInfra{Enabled: true}
+			} else {
+				m.Infra.Etcd.Enabled = true
+			}
+		case "postgres":
+			m.Infra.Postgres = &stack.PostgresInfra{Enabled: true}
+		case "mysql":
+			m.Infra.MySQL = &stack.MySQLInfra{Enabled: true}
+		case "redis":
+			m.Infra.Redis = &stack.RedisInfra{Enabled: true}
+		case "rabbitmq":
+			m.Infra.RabbitMQ = &stack.RabbitMQInfra{Enabled: true}
+		case "minio":
+			m.Infra.MinIO = &stack.MinIOInfra{Enabled: true}
+		default:
+			if allowEtcd {
+				return locale.Errorf("unknown middleware %q (choose from etcd, postgres, mysql, redis, rabbitmq, minio)", "未知中间件 %q（可选：etcd、postgres、mysql、redis、rabbitmq、minio）", name)
+			}
+			return locale.Errorf("unknown middleware %q (choose from postgres, mysql, redis, rabbitmq, minio)", "未知中间件 %q（可选：postgres、mysql、redis、rabbitmq、minio）", name)
 		}
-		g.ConfigFrom.Type = p.ask(p.lang.Text("Gateway configuration source (file/etcd)", "完整网关配置来源（file 或 etcd）"), "file")
-		if g.ConfigFrom.Type == "etcd" {
-			g.ConfigFrom.Backend = p.backend(m, p.lang.Text("gateway configuration", "完整网关配置"))
-			g.ConfigFrom.Key = p.ask(p.lang.Text("Complete gateway configuration key", "完整网关配置键"), "/"+m.Name+"/config/gateway.yaml")
-		} else if mode == "external" && g.ConfigFrom.Type == "file" {
-			g.ConfigFrom.File = p.ask(p.lang.Text("Operator gateway configuration file (relative to the stack, optional)", "维护方提供的完整网关配置文件（相对于 stack 目录，可选）"), "")
-		}
-		g.Discovery = p.ask(p.lang.Text("Upstreams (static/registry)", "上游服务来源（static 静态地址，registry 服务发现）"), "static")
-		if g.Discovery == "registry" {
-			m.Registry = &stack.Registry{HTTP: &stack.RegistryBinding{
-				Backend: p.backend(m, p.lang.Text("HTTP discovery", "HTTP 服务发现")),
-				Prefix:  p.ask(p.lang.Text("HTTP registry prefix", "HTTP 注册键前缀"), "/"+m.Name+"/http"),
-			}}
-		}
-		if mode == "external" && g.Discovery == "registry" {
-			m.Network = &stack.Network{External: p.ask(p.lang.Text("Docker network shared with the gateway", "与网关共用的 Docker 网络名"), "")}
-			g.Pools = map[string]string{}
-			for {
-				service := p.ask(p.lang.Text("Assigned HTTP pool (app.name, empty to finish)", "已分配的 HTTP 服务池（填写 app.name，留空结束）"), "")
-				if service == "" {
-					break
+	}
+	return nil
+}
+
+func (p *stackPrompts) initStack(m *stack.Manifest, infraFromFlag bool) error {
+	if p.yes(p.lang.Text("Enable local HTTP gateway?", "启用本地托管 HTTP 网关？"), true) {
+		g := &stack.Gateway{
+			Enabled: true,
+			Path:    p.ask(p.lang.Text("Gateway source directory", "网关源码目录"), "./gateway"),
+			Listen: p.askValidated(p.lang.Text("Gateway listen address", "网关监听地址"), stack.DefaultGatewayListen, func(v string) (string, error) {
+				host, portStr, err := net.SplitHostPort(v)
+				if err != nil || host == "" {
+					return "", locale.Errorf("invalid listen address %q (expected host:port, e.g. 127.0.0.1:8080)", "监听地址 %q 无效（需要 主机:端口 格式，例如 127.0.0.1:8080）", v)
 				}
-				g.Pools[service] = p.ask(p.lang.Text("Pool policy (dedicated/join)", "服务池策略（dedicated 独占，join 加入已有池）"), "dedicated")
-			}
+				port, err := strconv.Atoi(portStr)
+				if err != nil || port < 1 || port > 65535 {
+					return "", locale.Errorf("invalid listen port in %q (must be 1-65535)", "监听地址 %q 中的端口无效（范围 1-65535）", v)
+				}
+				return v, nil
+			}),
+			Discovery: "static",
 		}
 		m.Gateway = g
 	}
-	if p.yes(p.lang.Text("Enable gRPC discovery?", "启用 gRPC 服务发现？"), false) {
-		if m.Registry == nil {
-			m.Registry = &stack.Registry{}
+	if !infraFromFlag && p.yes(p.lang.Text("Enable local single-node etcd?", "启用本地单节点 etcd？"), false) {
+		etcd := &stack.EtcdInfra{
+			Enabled: true,
+			UI:      p.yes(p.lang.Text("Enable optional etcd-manager web UI?", "启用可选的 etcd-manager 管理页面？"), false),
 		}
-		m.Registry.GRPC = &stack.RegistryBinding{
-			Backend: p.backend(m, p.lang.Text("gRPC discovery", "gRPC 服务发现")),
-			Prefix:  p.ask(p.lang.Text("gRPC registry prefix", "gRPC 注册键前缀"), "/"+m.Name+"/grpc"),
+		if etcd.UI {
+			noSpaces := func(v string) (string, error) {
+				if v != "" && strings.ContainsAny(v, " \t\r\n") {
+					return "", locale.Errorf("image %q must not contain whitespace", "镜像名称 %q 不能包含空白字符", v)
+				}
+				return v, nil
+			}
+			backendImg := p.askValidated(p.lang.Text("etcd-manager backend image (empty = build from official repo)", "etcd-manager 后端镜像（留空则从官方仓库拉取源码构建）"), "", noSpaces)
+			frontendImg := p.askValidated(p.lang.Text("etcd-manager frontend image (empty = build from official repo)", "etcd-manager 前端镜像（留空则从官方仓库拉取源码构建）"), "", noSpaces)
+			if backendImg != "" || frontendImg != "" {
+				etcd.UIImages = &stack.EtcdUIImages{
+					Backend:  backendImg,
+					Frontend: frontendImg,
+				}
+			}
+		}
+		if m.Infra == nil {
+			m.Infra = &stack.Infra{}
+		}
+		m.Infra.Etcd = etcd
+	}
+	if m.EtcdEnabled() && m.Gateway != nil {
+		m.Gateway.Discovery = p.askValidated(p.lang.Text("Gateway upstream discovery (static/registry)", "网关上游发现模式（static 静态 / registry 注册发现）"), "static", func(v string) (string, error) {
+			if v != "static" && v != "registry" {
+				return "", locale.Errorf("invalid discovery mode %q (enter static or registry)", "发现模式 %q 无效（请输入 static 或 registry）", v)
+			}
+			return v, nil
+		})
+		m.Gateway.ConfigMode = p.askValidated(p.lang.Text("Gateway config mode (etcd/local)", "网关配置模式（etcd 同步到本地 etcd / local 本地文件）"), "etcd", func(v string) (string, error) {
+			if v != "etcd" && v != "local" {
+				return "", locale.Errorf("invalid config mode %q (enter etcd or local)", "配置模式 %q 无效（请输入 etcd 或 local）", v)
+			}
+			return v, nil
+		})
+	}
+	if !infraFromFlag {
+		selected := p.askValidated(
+			p.lang.Text("Additional local dev middlewares (comma-separated: postgres,mysql,redis,rabbitmq,minio; empty = none)", "其他本地开发中间件（逗号分隔：postgres,mysql,redis,rabbitmq,minio，留空不启用）"),
+			"",
+			func(v string) (string, error) {
+				var probe stack.Manifest
+				if err := applyInfraSelection(&probe, v, false); err != nil {
+					return "", err
+				}
+				return v, nil
+			},
+		)
+		if selected != "" {
+			_ = applyInfraSelection(m, selected, false)
 		}
 	}
-	if p.yes(p.lang.Text("Enable remote configuration?", "启用远程配置？"), false) {
-		m.ConfigCenter = &stack.ConfigCenter{
-			Backend:   p.backend(m, p.lang.Text("configuration", "配置中心")),
-			KeyPrefix: p.ask(p.lang.Text("Configuration key prefix", "配置键前缀"), "/"+m.Name+"/config"),
+	if m.PostgresEnabled() || m.MySQLEnabled() || m.RedisEnabled() || m.RabbitMQEnabled() || m.MinIOEnabled() {
+		if p.yes(p.lang.Text(
+			"Customize middleware settings (external instance, custom image, port, credentials)?",
+			"自定义中间件配置（外部实例、自定义镜像、端口、账号密码）？",
+		), false) {
+			p.customizeMiddlewares(m)
 		}
 	}
 	if m.GoModulePrefix == "" {
-		m.GoModulePrefix = p.ask(p.lang.Text("Go module prefix for new services (optional)", "新服务的 Go 模块前缀（可选）"), "")
+		m.GoModulePrefix = p.askValidated(p.lang.Text("Go module prefix for new services (optional)", "新服务的 Go 模块前缀（可选）"), "", stack.NormalizeGoModulePrefix)
+	}
+	if m.GoProxy == "" {
+		m.GoProxy = p.askValidated(p.lang.Text("GOPROXY for this workspace (optional, e.g. https://goproxy.cn,direct)", "工作区 GOPROXY（可选，如 https://goproxy.cn,direct）"), "", stack.NormalizeGoProxy)
 	}
 	if p.err != nil {
 		return p.err
 	}
-	if err := m.Validate(); err != nil {
-		return err
-	}
-	_, err := fmt.Fprint(p.output, (&stack.Plan{Manifest: *m}).Description(p.lang))
-	return err
+	return m.Validate()
 }
 
-// selectGo offers each compatible SDK once; unattended generation uses the stack's private copy.
+func (p *stackPrompts) askOptionalPort(label string, fallback int) int {
+	def := ""
+	if fallback > 0 {
+		def = strconv.Itoa(fallback)
+	}
+	raw := p.askValidated(label, def, func(v string) (string, error) {
+		if v == "" {
+			return "", nil
+		}
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 || n > 65535 {
+			return "", locale.Errorf("invalid port %q (must be 1-65535)", "端口 %q 无效（范围 1-65535）", v)
+		}
+		return v, nil
+	})
+	if raw == "" {
+		return 0
+	}
+	n, _ := strconv.Atoi(raw)
+	return n
+}
+
+func (p *stackPrompts) askNoSpace(label, fallback string) string {
+	return p.askValidated(label, fallback, func(v string) (string, error) {
+		if strings.ContainsAny(v, " \t\r\n") {
+			return "", locale.Errorf("value %q must not contain whitespace", "输入 %q 不能包含空白字符", v)
+		}
+		return v, nil
+	})
+}
+
+func (p *stackPrompts) customizeMiddlewares(m *stack.Manifest) {
+	if m.PostgresEnabled() {
+		pg := m.Infra.Postgres
+		pg.External = p.yes(p.lang.Text("Use external PostgreSQL instance (no local container)?", "PostgreSQL 使用外部已有实例（不启动本地容器）？"), false)
+		if pg.External {
+			pg.Host = p.askNoSpace(p.lang.Text("PostgreSQL host", "PostgreSQL 主机地址"), "127.0.0.1")
+			pg.Port = p.askOptionalPort(p.lang.Text("PostgreSQL port", "PostgreSQL 端口"), 5432)
+		} else {
+			pg.Image = p.askNoSpace(p.lang.Text("PostgreSQL image (empty = postgres:17-alpine)", "PostgreSQL 镜像（留空默认 postgres:17-alpine）"), "")
+			pg.Port = p.askOptionalPort(p.lang.Text("PostgreSQL host port (empty = auto)", "PostgreSQL 本地端口（留空自动分配）"), 0)
+		}
+		pg.Username = p.askNoSpace(p.lang.Text("PostgreSQL username (empty = postgres)", "PostgreSQL 用户名（留空默认 postgres）"), "")
+		pg.Password = p.ask(p.lang.Text("PostgreSQL password (empty = postgres)", "PostgreSQL 密码（留空默认 postgres）"), "")
+	}
+	if m.MySQLEnabled() {
+		my := m.Infra.MySQL
+		my.External = p.yes(p.lang.Text("Use external MySQL instance (no local container)?", "MySQL 使用外部已有实例（不启动本地容器）？"), false)
+		if my.External {
+			my.Host = p.askNoSpace(p.lang.Text("MySQL host", "MySQL 主机地址"), "127.0.0.1")
+			my.Port = p.askOptionalPort(p.lang.Text("MySQL port", "MySQL 端口"), 3306)
+		} else {
+			my.Image = p.askNoSpace(p.lang.Text("MySQL image (empty = mysql:8.4)", "MySQL 镜像（留空默认 mysql:8.4）"), "")
+			my.Port = p.askOptionalPort(p.lang.Text("MySQL host port (empty = auto)", "MySQL 本地端口（留空自动分配）"), 0)
+		}
+		my.Username = p.askNoSpace(p.lang.Text("MySQL username (empty = root)", "MySQL 用户名（留空默认 root）"), "")
+		my.Password = p.ask(p.lang.Text("MySQL password (empty = mysql)", "MySQL 密码（留空默认 mysql）"), "")
+	}
+	if m.RedisEnabled() {
+		rd := m.Infra.Redis
+		rd.External = p.yes(p.lang.Text("Use external Redis instance (no local container)?", "Redis 使用外部已有实例（不启动本地容器）？"), false)
+		if rd.External {
+			rd.Host = p.askNoSpace(p.lang.Text("Redis host", "Redis 主机地址"), "127.0.0.1")
+			rd.Port = p.askOptionalPort(p.lang.Text("Redis port", "Redis 端口"), 6379)
+		} else {
+			rd.Image = p.askNoSpace(p.lang.Text("Redis image (empty = redis:7-alpine)", "Redis 镜像（留空默认 redis:7-alpine）"), "")
+			rd.Port = p.askOptionalPort(p.lang.Text("Redis host port (empty = auto)", "Redis 本地端口（留空自动分配）"), 0)
+		}
+		rd.Password = p.ask(p.lang.Text("Redis password (optional)", "Redis 密码（可选）"), "")
+	}
+	if m.RabbitMQEnabled() {
+		mq := m.Infra.RabbitMQ
+		mq.External = p.yes(p.lang.Text("Use external RabbitMQ instance (no local container)?", "RabbitMQ 使用外部已有实例（不启动本地容器）？"), false)
+		if mq.External {
+			mq.Host = p.askNoSpace(p.lang.Text("RabbitMQ host", "RabbitMQ 主机地址"), "127.0.0.1")
+			mq.Port = p.askOptionalPort(p.lang.Text("RabbitMQ AMQP port", "RabbitMQ AMQP 端口"), 5672)
+		} else {
+			mq.Image = p.askNoSpace(p.lang.Text("RabbitMQ image (empty = rabbitmq:4-management-alpine)", "RabbitMQ 镜像（留空默认 rabbitmq:4-management-alpine）"), "")
+			mq.Port = p.askOptionalPort(p.lang.Text("RabbitMQ AMQP host port (empty = auto)", "RabbitMQ 本地 AMQP 端口（留空自动分配）"), 0)
+			mq.UIPort = p.askOptionalPort(p.lang.Text("RabbitMQ management UI port (empty = auto)", "RabbitMQ 管理页面端口（留空自动分配）"), 0)
+		}
+		mq.Username = p.askNoSpace(p.lang.Text("RabbitMQ username (empty = guest)", "RabbitMQ 用户名（留空默认 guest）"), "")
+		mq.Password = p.ask(p.lang.Text("RabbitMQ password (empty = guest)", "RabbitMQ 密码（留空默认 guest）"), "")
+		mq.VHost = p.askNoSpace(p.lang.Text("RabbitMQ vhost (empty = /)", "RabbitMQ vhost（留空默认 /）"), "")
+	}
+	if m.MinIOEnabled() {
+		mi := m.Infra.MinIO
+		mi.External = p.yes(p.lang.Text("Use external MinIO/S3 instance (no local container)?", "MinIO 使用外部已有实例（不启动本地容器）？"), false)
+		if mi.External {
+			mi.Host = p.askNoSpace(p.lang.Text("MinIO host", "MinIO 主机地址"), "127.0.0.1")
+			mi.Port = p.askOptionalPort(p.lang.Text("MinIO API port", "MinIO API 端口"), 9000)
+		} else {
+			mi.Image = p.askNoSpace(p.lang.Text("MinIO image (empty = minio/minio:latest)", "MinIO 镜像（留空默认 minio/minio:latest）"), "")
+			mi.Port = p.askOptionalPort(p.lang.Text("MinIO API host port (empty = auto)", "MinIO 本地 API 端口（留空自动分配）"), 0)
+			mi.UIPort = p.askOptionalPort(p.lang.Text("MinIO console port (empty = auto)", "MinIO 控制台端口（留空自动分配）"), 0)
+		}
+		mi.AccessKey = p.askNoSpace(p.lang.Text("MinIO access key (empty = minioadmin)", "MinIO AccessKey（留空默认 minioadmin）"), "")
+		mi.SecretKey = p.ask(p.lang.Text("MinIO secret key (empty = minioadmin)", "MinIO SecretKey（留空默认 minioadmin）"), "")
+		mi.Bucket = p.askNoSpace(p.lang.Text("MinIO default bucket (empty = workspace name)", "MinIO 默认 Bucket（留空默认工作区名）"), "")
+	}
+}
+
+func (p *stackPrompts) grpcTargets(m stack.Manifest, s *stack.Service) {
+	for {
+		key := p.ask(p.lang.Text("gRPC client target key to bind (empty to finish)", "要绑定的 gRPC 客户端目标键（留空结束）"), "")
+		if key == "" {
+			break
+		}
+		val := p.askValidated(p.lang.Text("Target service alias or host:port", "目标服务别名或 主机:端口"), "", func(v string) (string, error) {
+			if v == "" {
+				return "", nil
+			}
+			if strings.Contains(v, ":") {
+				if _, _, err := net.SplitHostPort(v); err != nil {
+					return "", locale.Errorf("invalid gRPC address %q (expected host:port)", "gRPC 地址 %q 无效（需要 主机:端口 格式）", v)
+				}
+				return v, nil
+			}
+			if _, ok := m.Services[v]; !ok {
+				return "", locale.Errorf("unknown service alias %q in workspace (enter an existing service alias or host:port)", "工作区中不存在服务别名 %q（请输入已登记的服务别名或 主机:端口）", v)
+			}
+			return v, nil
+		})
+		if val == "" {
+			continue
+		}
+		if s.GRPCClients == nil {
+			s.GRPCClients = map[string]stack.GRPCTarget{}
+		}
+		if strings.Contains(val, ":") {
+			s.GRPCClients[key] = stack.GRPCTarget{Address: val}
+		} else {
+			s.GRPCClients[key] = stack.GRPCTarget{Target: val}
+		}
+	}
+}
+
+func (p *stackPrompts) selectGoForStack(root string) stack.LocalGoChoice {
+	preferPrivate := stack.HasPrivateStackSDK(root)
+	return func(installed []stack.LocalSDK) (string, error) {
+		return p.selectGoWithDefault(installed, preferPrivate)
+	}
+}
+
+// selectGo offers each compatible SDK once; when compatible local SDKs exist, option 1 is the default.
 func (p *stackPrompts) selectGo(installed []stack.LocalSDK) (string, error) {
+	return p.selectGoWithDefault(installed, false)
+}
+
+func (p *stackPrompts) selectGoWithDefault(installed []stack.LocalSDK, preferPrivate bool) (string, error) {
 	if len(installed) > 0 {
 		for i, sdk := range installed {
 			if _, err := fmt.Fprintf(p.output, "%d) %s — %s\n", i+1, sdk.Version, sdk.Root); err != nil {
 				return "", err
 			}
 		}
+		fallback := "1"
+		if preferPrivate {
+			fallback = "0"
+		}
 		label := p.lang.Text("Choose an installed Go SDK (0 = use stack .go/)", "选择本机 Go 工具链（0 表示使用 stack 的 .go/）")
 		for {
-			answer := p.ask(label, "0")
+			answer := p.ask(label, fallback)
 			if p.err != nil {
 				return "", p.err
 			}
@@ -438,4 +726,89 @@ func (p *stackPrompts) selectGo(installed []stack.LocalSDK) (string, error) {
 	}
 	_, err := fmt.Fprintln(p.output, p.lang.Text("Using the stack SDK in .go/ (download on first use).", "使用 stack 的 .go/ 工具链，首次使用时下载。"))
 	return "", err
+}
+
+func probeHostKey(probeURL string) string {
+	if u, err := url.Parse(probeURL); err == nil && u.Host != "" {
+		return strings.ToLower(u.Host)
+	}
+	return strings.ToLower(strings.TrimSpace(probeURL))
+}
+
+// askProxy resolves network access in three silent-fallback stages:
+// 1) try direct connection first;
+// 2) if direct fails, silently probe env proxy and local 7890/7897 ports;
+// 3) only if both fail, ask the user for a proxy URL.
+func (p *stackPrompts) askProxy(probeURL string) (string, error) {
+	if p.err != nil {
+		return "", p.err
+	}
+	if p.declinedProxy {
+		return "", nil
+	}
+	hostKey := probeHostKey(probeURL)
+	if hostKey != "" && p.directHosts[hostKey] {
+		return "", nil
+	}
+
+	direct := p.probeDirect
+	if direct == nil {
+		direct = scaffold.ProbeDirect
+	}
+	if direct(p.ctx, probeURL) {
+		if hostKey != "" {
+			if p.directHosts == nil {
+				p.directHosts = map[string]bool{}
+			}
+			p.directHosts[hostKey] = true
+		}
+		return "", nil
+	}
+
+	detect := p.detectProxy
+	if detect == nil {
+		detect = scaffold.DetectLocalProxy
+	}
+	if _, err := fmt.Fprintln(p.output, p.lang.Text(
+		"Direct connection failed, trying local proxy (7890/7897)…",
+		"直连不可达，正在尝试本地代理（7890/7897）…",
+	)); err != nil {
+		return "", err
+	}
+	if detected := detect(p.ctx, probeURL); detected != "" {
+		_, err := fmt.Fprintf(p.output, p.lang.Text(
+			"Automatically using local proxy %s.\n",
+			"已自动使用本地代理：%s\n",
+		), detected)
+		return detected, err
+	}
+
+	if _, err := fmt.Fprintln(p.output, p.lang.Text(
+		"No working local proxy (7890/7897) was found.",
+		"未检测到可用的本地代理（7890/7897）。",
+	)); err != nil {
+		return "", err
+	}
+	label := p.lang.Text(
+		"Network proxy URL (e.g. http://127.0.0.1:7890, leave empty to try direct)",
+		"请输入网络代理地址（如 http://127.0.0.1:7890，留空则继续尝试直连）",
+	)
+	for {
+		raw := p.ask(label, "")
+		if p.err != nil {
+			return "", p.err
+		}
+		if raw == "" {
+			p.declinedProxy = true
+			return "", nil
+		}
+		validated, err := scaffold.ValidateProxyURL(raw)
+		if err != nil {
+			if _, werr := fmt.Fprintln(p.output, p.lang.Localize(err).Error()); werr != nil {
+				return "", werr
+			}
+			continue
+		}
+		return validated, nil
+	}
 }

@@ -39,6 +39,12 @@ func TestSkillInstallInExistingDirectory(t *testing.T) {
 	if got, err := os.ReadFile(filepath.Join(dir, relative)); err != nil || string(got) != "team guide" {
 		t.Fatalf("overwrote team guide: %v", err)
 	}
+	if err := install(dir, "--update"); err != nil {
+		t.Fatalf("skill install --update failed: %v", err)
+	}
+	if updated, err := os.ReadFile(filepath.Join(dir, relative)); err != nil || !bytes.Contains(updated, []byte("name: goairix-cli\n")) {
+		t.Fatalf("--update did not replace skill: %v", err)
+	}
 	if _, err := os.Stat(filepath.Join(root, ".agents")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("wrote outside the selected project", err)
 	}

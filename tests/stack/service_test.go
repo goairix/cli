@@ -31,16 +31,16 @@ func TestStackServiceNew(t *testing.T) {
 	run(base, binary, "stack", "init", "demo")
 	root := filepath.Join(base, "demo")
 	dest := filepath.Join(base, "shop API")
-	// new and add should resolve the same bindings for the actual generated checkout.
-	const manifest = `schemaVersion: 1
+	const manifest = `schemaVersion: 2
 name: demo
 goModulePrefix: example.com/shop/
-backends: {main: {mode: managed, driver: etcd, members: 1}}
-configCenter: {backend: main, keyPrefix: /demo/config}
-registry:
-  grpc: {backend: main, prefix: /demo/grpc}
-  http: {backend: main, prefix: /demo/http}
-gateway: {mode: managed, listen: '127.0.0.1:8080', discovery: registry, routesFrom: {type: file}}
+infra:
+  etcd:
+    enabled: true
+gateway:
+  enabled: true
+  listen: "127.0.0.1:8080"
+  discovery: registry
 `
 	writeManifest := func(dir string) {
 		t.Helper()
@@ -61,8 +61,7 @@ gateway: {mode: managed, listen: '127.0.0.1:8080', discovery: registry, routesFr
 		t.Fatal(err)
 	}
 	got := m.Services["inventory"]
-	if got.Path != "../shop API" || got.ConfigKey != "/demo/config/inventory" || got.HTTP == nil || got.HTTP.Route == nil ||
-		got.HTTP.Route.Prefix != "/api/inventory" || got.GRPC == nil || !got.GRPC.Register {
+	if got.Path != "../shop API" || got.ConfigMode != "etcd" || got.Route == nil || got.Route.Prefix != "/api/inventory" {
 		t.Fatalf("generated bindings: %+v", got)
 	}
 	other := filepath.Join(base, "second-stack")

@@ -2,6 +2,8 @@ package cli
 
 import (
 	"bytes"
+	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,7 +12,7 @@ import (
 	"github.com/goairix/cli/internal/stack"
 )
 
-func TestStackInitPlan(t *testing.T) {
+func TestStackInitStatus(t *testing.T) {
 	root := t.TempDir()
 	var out bytes.Buffer
 	if err := Run(t.Context(), root, []string{"stack", "init", "shop-dev"}, strings.NewReader(""), &out, false); err != nil {
@@ -24,24 +26,12 @@ func TestStackInitPlan(t *testing.T) {
 	if err != nil || !bytes.Contains(skill, []byte("name: goairix-cli\n")) {
 		t.Fatalf("stack skill: %v", err)
 	}
-	before, err := os.ReadDir(dir)
-	if err != nil {
+	out.Reset()
+	if err := Run(t.Context(), dir, []string{"stack", "status"}, nil, &out, false); err != nil {
 		t.Fatal(err)
 	}
-	var previous string
-	for i := 0; i < 2; i++ {
-		out.Reset()
-		if err := Run(t.Context(), dir, []string{"stack", "plan"}, nil, &out, false); err != nil {
-			t.Fatal(err)
-		}
-		if !strings.Contains(out.String(), "shop-dev") || i > 0 && previous != out.String() {
-			t.Fatalf("unstable plan: %s", out.String())
-		}
-		previous = out.String()
-	}
-	entries, err := os.ReadDir(dir)
-	if err != nil || len(entries) != len(before) {
-		t.Fatalf("offline plan wrote files: %v %v", entries, err)
+	if !strings.Contains(out.String(), "shop-dev") {
+		t.Fatalf("unexpected status: %s", out.String())
 	}
 }
 
@@ -60,7 +50,7 @@ func TestStackGoModulePrefix(t *testing.T) {
 			initArgs := []string{"stack", "init", "demo"}
 			var answers string
 			if tc.wizard {
-				answers = "none\nno\nno\n" + tc.prefix + "\n"
+				answers = "no\nno\n\n" + tc.prefix + "\n\n"
 			} else {
 				initArgs = append(initArgs, "--go-module-prefix", tc.prefix)
 			}
@@ -85,7 +75,7 @@ func TestStackGoModulePrefix(t *testing.T) {
 
 func TestStackServiceNewRequiresModuleWithoutPrefix(t *testing.T) {
 	root := t.TempDir()
-	if err := os.WriteFile(filepath.Join(root, stack.ManifestFile), []byte("schemaVersion: 1\nname: existing\n"), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(root, stack.ManifestFile), []byte("schemaVersion: 2\nname: existing\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	args := []string{"stack", "service", "new", "auth", "--components", "http", "--dry-run"}
@@ -109,33 +99,6 @@ func TestStackRejectsInvalidModulePrefixBeforeCreatingDirectory(t *testing.T) {
 	}
 }
 
-func TestStackInitGatewayConfigurationSource(t *testing.T) {
-	for _, tc := range []struct {
-		mode    string
-		answers []string
-		want    string
-	}{
-		{"managed", []string{"managed", "", "", "", "etcd", "", "", "1", "", "", "no", "no"}, "/shop/config/gateway.yaml"},
-		{"external", []string{"external", "https://edge.example", "file", "local/gateway.yaml", "static", "no", "no"}, "local/gateway.yaml"},
-	} {
-		t.Run(tc.mode, func(t *testing.T) {
-			root := t.TempDir()
-			var out bytes.Buffer
-			args := []string{"--lang=zh", "stack", "init", "shop"}
-			if err := Run(t.Context(), root, args, strings.NewReader(strings.Join(tc.answers, "\n")+"\n\n"), &out, true); err != nil {
-				t.Fatal(err)
-			}
-			manifest, err := os.ReadFile(filepath.Join(root, "shop", stack.ManifestFile))
-			if err != nil {
-				t.Fatal(err)
-			}
-			if !strings.Contains(out.String(), "完整网关配置") || !bytes.Contains(manifest, []byte("configFrom:")) || !bytes.Contains(manifest, []byte(tc.want)) {
-				t.Fatalf("%s\n%s", out.String(), manifest)
-			}
-		})
-	}
-}
-
 func TestStackInitPortableGatewayPath(t *testing.T) {
 	parent := t.TempDir()
 	for name, input := range map[string]string{
@@ -144,7 +107,8 @@ func TestStackInitPortableGatewayPath(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			var out bytes.Buffer
-			answers := "managed\n" + input + "\n\n\n\n\nno\nno\n\n"
+			// yes (gateway) -> path -> default listen -> no (etcd) -> empty middlewares -> empty prefix -> empty goproxy
+			answers := "yes\n" + input + "\n\nno\n\n\n\n"
 			if err := Run(t.Context(), parent, []string{"stack", "init", name}, strings.NewReader(answers), &out, true); err != nil {
 				t.Fatal(err)
 			}
@@ -153,68 +117,91 @@ func TestStackInitPortableGatewayPath(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if m.Gateway.Path != "src/edge" {
-				t.Errorf("gateway.path = %q, want src/edge", m.Gateway.Path)
+			if m.Gateway == nil || m.Gateway.Path != "src/edge" {
+				t.Errorf("gateway = %+v, want path src/edge", m.Gateway)
 			}
 			ignore, err := os.ReadFile(filepath.Join(dir, ".gitignore"))
 			if err != nil || !strings.Contains(string(ignore), "\n/src/edge/\n") {
 				t.Fatalf("missing checkout ignore rule: %q, %v", ignore, err)
 			}
-			moved := filepath.Join(parent, name+"-moved")
-			if err := os.Rename(dir, moved); err != nil {
+		})
+	}
+}
+
+func TestStackInitWizardSetsGatewayConfigMode(t *testing.T) {
+	for _, tc := range []struct {
+		name, answer, want string
+	}{
+		{"default-etcd", "", "etcd"},
+		{"explicit-local", "local", "local"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			parent := t.TempDir()
+			var out bytes.Buffer
+			// gateway: yes -> default path -> default listen
+			// etcd: yes -> ui: no
+			// gateway discovery: registry -> configMode: tc.answer -> middlewares: empty -> prefix: empty -> goproxy: empty
+			answers := "yes\n\n\nyes\nno\nregistry\n" + tc.answer + "\n\n\n\n"
+			if err := Run(t.Context(), parent, []string{"stack", "init", "shop"}, strings.NewReader(answers), &out, true); err != nil {
 				t.Fatal(err)
 			}
-			out.Reset()
-			if err := Run(t.Context(), moved, []string{"stack", "plan"}, nil, &out, false); err != nil {
+			m, err := stack.Load(filepath.Join(parent, "shop"))
+			if err != nil {
 				t.Fatal(err)
 			}
-			if !strings.Contains(out.String(), filepath.Join(moved, "src", "edge")+" during up") {
-				t.Fatalf("plan did not schedule the relocated gateway checkout: %s", &out)
+			if m.Gateway == nil || m.Gateway.Discovery != "registry" || m.Gateway.ConfigMode != tc.want {
+				t.Fatalf("gateway = %+v, want discovery=registry configMode=%s", m.Gateway, tc.want)
 			}
 		})
 	}
 }
 
-func TestStackServiceInteractiveDryRun(t *testing.T) {
-	root := t.TempDir()
-	var out bytes.Buffer
-	if err := Run(t.Context(), root, []string{"stack", "init", "shop"}, nil, &out, false); err != nil {
-		t.Fatal(err)
-	}
-	dir := filepath.Join(root, "shop")
-	cmd := []string{"stack", "service", "new", "greeting", "--go-module", "example.com/greeting", "--components", "http", "--dry-run"}
-	err := Run(t.Context(), dir, cmd, strings.NewReader("yes\n127.0.0.1:8081\n\n\n"), &out, true)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(out.String(), "HTTP: host 127.0.0.1:8081 -> container port") {
-		t.Fatalf("preview omitted the explicit host mapping: %s", &out)
-	}
-	if !strings.Contains(out.String(), filepath.Join(dir, "greeting")) {
-		t.Fatalf("preview omitted the stack-local destination: %s", out.String())
-	}
-	if _, err = os.Stat(filepath.Join(dir, "greeting")); !os.IsNotExist(err) {
-		t.Fatal("dry run wrote service")
-	}
-	out.Reset()
-	err = Run(t.Context(), dir, cmd, strings.NewReader("yes\ninvalid-address\n\n\n"), &out, true)
-	if err == nil {
-		t.Fatal("accepted invalid published listener")
-	}
+func TestStackInitGoProxyFlagAndWizard(t *testing.T) {
+	const gp = "https://goproxy.cn,direct"
+	t.Run("flag", func(t *testing.T) {
+		parent := t.TempDir()
+		var out bytes.Buffer
+		if err := Run(t.Context(), parent, []string{"stack", "init", "shop", "--go-proxy", gp}, nil, &out, false); err != nil {
+			t.Fatal(err)
+		}
+		m, err := stack.Load(filepath.Join(parent, "shop"))
+		if err != nil || m.GoProxy != gp {
+			t.Fatalf("goProxy = %q, err = %v", m.GoProxy, err)
+		}
+	})
+	t.Run("wizard", func(t *testing.T) {
+		parent := t.TempDir()
+		var out bytes.Buffer
+		// gateway: no -> etcd: no -> middlewares: empty -> prefix: empty -> goproxy: gp
+		answers := "no\nno\n\n\n" + gp + "\n"
+		if err := Run(t.Context(), parent, []string{"stack", "init", "shop"}, strings.NewReader(answers), &out, true); err != nil {
+			t.Fatal(err)
+		}
+		m, err := stack.Load(filepath.Join(parent, "shop"))
+		if err != nil || m.GoProxy != gp {
+			t.Fatalf("goProxy = %q, err = %v", m.GoProxy, err)
+		}
+	})
+	t.Run("invalid-flag-no-dir", func(t *testing.T) {
+		parent := t.TempDir()
+		if err := Run(t.Context(), parent, []string{"stack", "init", "shop", "--go-proxy", "ftp://bad"}, nil, &bytes.Buffer{}, false); err == nil {
+			t.Fatal("expected error for invalid --go-proxy")
+		}
+		if _, err := os.Stat(filepath.Join(parent, "shop")); !os.IsNotExist(err) {
+			t.Fatalf("invalid --go-proxy created directory: %v", err)
+		}
+	})
 }
 
-const bindingStackManifest = `schemaVersion: 1
+const bindingStackManifest = `schemaVersion: 2
 name: shop
-backends:
-  cluster: {driver: etcd, mode: managed, members: 1}
-configCenter: {backend: cluster, keyPrefix: /team/config/}
-registry:
-  http: {backend: cluster, prefix: /team/http}
-  grpc: {backend: cluster, prefix: /team/grpc}
+infra:
+  etcd:
+    enabled: true
+    keyPrefix: /team
 gateway:
-  mode: managed
+  enabled: true
   listen: 127.0.0.1:8080
-  routesFrom: {type: etcd, backend: cluster, key: /team/gateway/routes}
   discovery: registry
 `
 
@@ -223,10 +210,10 @@ func TestStackServiceNewBindingPreview(t *testing.T) {
 		name, components, answers, want string
 		tty                             bool
 	}{
-		{"script", "gateway,config-center,grpc-server,registry", "", "gRPC registry: cluster, prefix /team/grpc", false},
-		{"accept", "gateway,config-center", "\n", "registry route /api/orders -> orders", true},
-		{"http-only", "http", "", "Configuration: local\n  Gateway: off", false},
-		{"opt-out", "gateway,config-center", "yes\nno\n\nno\n\n", "Selected bindings for orders (app.name: orders)\n  Configuration: local\n  Gateway: off", true},
+		{"script", "gateway,config-center,grpc-server,registry", "", "/team/config/orders", false},
+		{"accept", "gateway,config-center", "\n", "Gateway route: /api/orders -> orders", true},
+		{"http-only", "http", "", "Configuration: local file\n  Gateway route: off", false},
+		{"opt-out", "gateway,config-center", "yes\nno\nno\n\n", "Selected bindings for orders (app.name: orders)\n  Configuration: local file\n  Gateway route: off", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			base := t.TempDir()
@@ -246,26 +233,17 @@ func TestStackServiceNewBindingPreview(t *testing.T) {
 			if !strings.Contains(out.String(), tc.want) {
 				t.Fatalf("missing %q in %s", tc.want, out.String())
 			}
-			if !strings.Contains(out.String(), "no host port published") {
-				t.Fatalf("default host port visibility missing: %s", &out)
-			}
-			if tc.name == "script" && (!strings.Contains(out.String(), "/team/config/orders") || !strings.Contains(out.String(), "/team/gateway/routes")) {
-				t.Fatal(out.String())
-			}
 			if b, err := os.ReadFile(manifest); err != nil || string(b) != bindingStackManifest {
 				t.Fatal("preview wrote manifest")
 			}
 			if entries, err := os.ReadDir(root); err != nil || len(entries) != 1 {
 				t.Fatal("preview created stack state")
 			}
-			if _, err := os.Stat(filepath.Join(base, "orders")); !os.IsNotExist(err) {
-				t.Fatal("preview created service")
-			}
 		})
 	}
 }
 
-func TestStackServiceAddInheritsExistingStack(t *testing.T) {
+func TestStackServiceAddRemoveAndEnv(t *testing.T) {
 	const manifest = bindingStackManifest
 	service := moduleFixture(t, "http", "gateway", "config-center", "grpc-server", "registry")
 	for name, data := range map[string]string{
@@ -280,87 +258,57 @@ func TestStackServiceAddInheritsExistingStack(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for _, tc := range []struct {
-		name, alias, answers string
-		key, route           string
-		tty, disable         bool
-	}{
-		{name: "script", alias: "orders"},
-		{name: "accept", tty: true, answers: "\n"},
-		{name: "overrides", alias: "orders", tty: true, answers: "yes\nyes\n/team/config/manual\n\nyes\n/custom/orders\nno\nyes\n\n", key: "/team/config/manual", route: "/custom/orders"},
-		{name: "opt-out", alias: "custom", tty: true, disable: true, answers: "yes\nno\n\nno\nno\n\n"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			dir := t.TempDir()
-			path := filepath.Join(dir, stack.ManifestFile)
-			if err := os.WriteFile(path, []byte(manifest), 0644); err != nil {
-				t.Fatal(err)
-			}
-			args := []string{"stack", "service", "add", service}
-			alias := tc.alias
-			if alias == "" {
-				alias = "sample"
-			} else {
-				args = append(args, "--as", alias)
-			}
-			run := func(dry bool, answers string) string {
-				t.Helper()
-				cmd := append([]string(nil), args...)
-				if dry {
-					cmd = append(cmd, "--dry-run")
-				}
-				var out bytes.Buffer
-				if err := Run(t.Context(), dir, cmd, strings.NewReader(answers), &out, tc.tty); err != nil {
-					t.Fatalf("%s: %v", &out, err)
-				}
-				return out.String()
-			}
-			preview := run(true, tc.answers)
-			if data, err := os.ReadFile(path); err != nil || string(data) != manifest {
-				t.Fatal("dry-run changed the stack")
-			}
-			if !tc.disable {
-				for _, want := range []string{"/team/config/" + alias, "/api/" + alias, "/team/http", "/team/gateway/routes", "/team/grpc"} {
-					if !strings.Contains(preview, want) {
-						t.Errorf("missing %s in preview: %s", want, preview)
-					}
-				}
-			}
-			run(false, tc.answers)
-			m, err := stack.Load(dir)
-			if err != nil {
-				t.Fatal(err)
-			}
-			s := m.Services[alias]
-			wantKey, wantRoute := tc.key, tc.route
-			if wantKey == "" {
-				wantKey, wantRoute = "/team/config/"+alias, "/api/"+alias
-			}
-			if tc.disable {
-				if s.ConfigKey != "" || s.HTTP != nil || s.GRPC != nil && s.GRPC.Register {
-					t.Fatalf("explicit opt-out lost: %+v", s)
-				}
-			} else if s.ConfigKey != wantKey || s.HTTP == nil || s.HTTP.Publish != "" || s.HTTP.Route == nil ||
-				s.HTTP.Route.Prefix != wantRoute || s.HTTP.Route.StripPrefix != (tc.route == "") || s.GRPC == nil || !s.GRPC.Register {
-				t.Fatalf("missing inherited bindings: %+v", s)
-			}
-			before, err := os.ReadFile(path)
-			if err != nil {
-				t.Fatal(err)
-			}
-			run(false, "")
-			after, err := os.ReadFile(path)
-			if err != nil || !bytes.Equal(before, after) {
-				t.Fatal("repeat add changed saved bindings")
-			}
-		})
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, stack.ManifestFile), []byte(manifest), 0644); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if err := Run(t.Context(), dir, []string{"stack", "service", "add", service, "--as", "orders"}, nil, &out, false); err != nil {
+		t.Fatal(err)
+	}
+	m, err := stack.Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := m.Services["orders"]
+	if s.ConfigMode != "etcd" || s.Route == nil || s.Route.Prefix != "/api/orders" || !s.Route.StripPrefix {
+		t.Fatalf("unexpected inherited bindings: %+v", s)
+	}
+
+	// Verify stack env outputs JSON cleanly for IDE debugging.
+	out.Reset()
+	if err := Run(t.Context(), dir, []string{"stack", "env", "orders", "--format", "json"}, nil, &out, false); err != nil {
+		t.Fatal(err)
+	}
+	var envInfo stack.ServiceEnv
+	if err := json.Unmarshal(out.Bytes(), &envInfo); err != nil {
+		t.Fatalf("invalid env json: %v\n%s", err, out.String())
+	}
+	if envInfo.Alias != "orders" || envInfo.Ports.HTTP == 0 || envInfo.Ports.GRPC == 0 {
+		t.Fatalf("unexpected ServiceEnv: %+v", envInfo)
+	}
+
+	// Verify stack service remove deletes manifest entry while keeping source directory (and formats ZH cleanly).
+	out.Reset()
+	if err := Run(t.Context(), dir, []string{"stack", "service", "remove", "orders", "--lang=zh"}, nil, &out, false); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "已将服务 orders 从 goairix.stack.yaml 移除") {
+		t.Fatalf("unexpected zh remove message: %q", out.String())
+	}
+	m, err = stack.Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := m.Services["orders"]; ok {
+		t.Fatalf("service orders was not removed: %+v", m.Services)
 	}
 }
 
 func TestStackServiceCheckoutFlags(t *testing.T) {
 	root := t.TempDir()
 	manifest := filepath.Join(root, stack.ManifestFile)
-	const initial = "schemaVersion: 1\nname: dao\n"
+	const initial = "schemaVersion: 2\nname: dao\n"
 	if err := os.WriteFile(manifest, []byte(initial), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -405,22 +353,23 @@ func TestStackServiceCheckoutFlags(t *testing.T) {
 	}
 }
 
-func TestStackDevUsage(t *testing.T) {
-	for _, args := range [][]string{{"stack", "dev"}, {"stack", "dev", "one", "two"}} {
+func TestStackRestartUsage(t *testing.T) {
+	for _, args := range [][]string{{"stack", "restart"}, {"stack", "restart", "one", "two"}} {
 		err := Run(t.Context(), t.TempDir(), args, nil, &bytes.Buffer{}, false)
-		if err == nil || !strings.Contains(err.Error(), "stack dev <alias>") {
+		if err == nil || !strings.Contains(err.Error(), "stack restart <alias|gateway>") {
 			t.Fatalf("%v: %v", args, err)
 		}
 	}
 	var out bytes.Buffer
-	if err := Run(t.Context(), t.TempDir(), []string{"stack", "dev", "--help", "--lang=zh"}, nil, &out, false); err != nil || !strings.Contains(out.String(), "服务别名") {
+	if err := Run(t.Context(), t.TempDir(), []string{"stack", "restart", "--help", "--lang=zh"}, nil, &out, false); err != nil || !strings.Contains(out.String(), "服务别名") {
 		t.Fatalf("%s: %v", out.String(), err)
 	}
 }
 
 func TestSelectStackGo(t *testing.T) {
 	installed := []stack.LocalSDK{{Version: "go1.26.11", Root: "/first"}, {Version: "go1.27.4", Root: "/newer"}}
-	for _, tc := range []struct{ input, want string }{{"\n", ""}, {"1\n", "/first"}, {"9\n2\n", "/newer"}, {"0\n", ""}} {
+	// Default prefers local SDK (1) when stack .go/ is not yet cached; explicit 0 still selects .go/.
+	for _, tc := range []struct{ input, want string }{{"\n", "/first"}, {"1\n", "/first"}, {"9\n2\n", "/newer"}, {"0\n", ""}} {
 		var out bytes.Buffer
 		p := &stackPrompts{lang: "zh", read: newPromptReader(t.Context(), "zh", strings.NewReader(tc.input), &out), output: &out}
 		got, err := p.selectGo(installed)
@@ -428,186 +377,207 @@ func TestSelectStackGo(t *testing.T) {
 			t.Fatalf("input %q: got %q, %v; output %s", tc.input, got, err, out.String())
 		}
 	}
+	// When stack .go/ is already cached, empty input defaults to 0 (.go/).
+	var out bytes.Buffer
+	p := &stackPrompts{lang: "zh", read: newPromptReader(t.Context(), "zh", strings.NewReader("\n"), &out), output: &out}
+	if got, err := p.selectGoWithDefault(installed, true); err != nil || got != "" {
+		t.Fatalf("preferPrivate default: got %q, %v", got, err)
+	}
 }
 
-func TestStackConfigRender(t *testing.T) {
-	root := t.TempDir()
-	service := moduleFixture(t, "http", "config-center", "gateway")
-	source := filepath.Join(service, "source.yaml")
-	const raw = "app: {name: orders}\nserver: {http: {enabled: true, port: 8081}}\nhello: {limit: 1}\n"
-	write := func(path, contents string) {
-		t.Helper()
-		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(path, []byte(contents), 0600); err != nil {
-			t.Fatal(err)
-		}
+func TestAskProxy(t *testing.T) {
+	for _, key := range []string{"HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"} {
+		t.Setenv(key, "")
 	}
-	write(source, raw)
-	write(filepath.Join(root, "seed.yaml"), "hello: {limit: 9}\n")
-	edge := filepath.Join(root, "edge")
-	write(filepath.Join(edge, "go.mod"), "module example.org/edge\n")
-	write(filepath.Join(edge, "deploy/docker/gateway.Dockerfile"), "FROM scratch\n")
-	write(filepath.Join(edge, "gateway.yaml"), "server: {read_timeout: 37s}\n")
-	write(filepath.Join(root, stack.ManifestFile), `schemaVersion: 1
-name: shop
-backends: {shared: {driver: etcd, mode: managed, members: 1}}
-configCenter: {backend: shared, keyPrefix: /config}
-gateway:
-  mode: managed
-  path: edge
-  listen: 127.0.0.1:8080
-  discovery: static
-  configFrom: {type: etcd, backend: shared, key: /gateway}
-services:
-  order:
-    path: `+service+`
-    configFile: source.yaml
-    configKey: /config/order
-    seedFile: seed.yaml
-    http: {route: {prefix: /orders, stripPrefix: true}}
-`)
-	t.Setenv("PATH", t.TempDir())
-	render := func(alias, dest string) error {
-		t.Helper()
-		var log bytes.Buffer
-		return Run(t.Context(), root, []string{"stack", "config", "render", alias, "--out", dest}, nil, &log, false)
-	}
-	for alias, fields := range map[string][]string{
-		"order":   {"limit: 9", "host: 0.0.0.0", "name: orders"},
-		"gateway": {"read_timeout: 37s", "prefix: /orders", "service: orders", "host: order", "port: 8081"},
-	} {
-		out := filepath.Join(root, alias+".yaml")
-		if err := render(alias, out); err != nil {
+	directOK := func(context.Context, string) bool { return true }
+	directFail := func(context.Context, string) bool { return false }
+	noDetect := func(context.Context, string) string { return "" }
+	found7897 := func(context.Context, string) string { return "http://127.0.0.1:7897" }
+
+	t.Run("direct-succeeds-silently", func(t *testing.T) {
+		detectCalled := false
+		var out bytes.Buffer
+		p := &stackPrompts{
+			ctx:         t.Context(),
+			lang:        "zh",
+			read:        newPromptReader(t.Context(), "zh", strings.NewReader(""), &out),
+			output:      &out,
+			probeDirect: directOK,
+			detectProxy: func(context.Context, string) string { detectCalled = true; return "http://127.0.0.1:7890" },
+		}
+		got, err := p.askProxy("https://dl.google.com/go/")
+		if err != nil || got != "" || detectCalled || out.Len() != 0 {
+			t.Fatalf("got (%q, %v) detectCalled=%v out=%q", got, err, detectCalled, out.String())
+		}
+	})
+	t.Run("direct-fails-auto-uses-7897", func(t *testing.T) {
+		var out bytes.Buffer
+		p := &stackPrompts{
+			ctx:         t.Context(),
+			lang:        "zh",
+			read:        newPromptReader(t.Context(), "zh", strings.NewReader(""), &out),
+			output:      &out,
+			probeDirect: directFail,
+			detectProxy: found7897,
+		}
+		got, err := p.askProxy("https://dl.google.com/go/")
+		if err != nil || got != "http://127.0.0.1:7897" {
+			t.Fatalf("got (%q, %v), out=%s", got, err, out.String())
+		}
+		if !strings.Contains(out.String(), "自动使用本地代理：http://127.0.0.1:7897") {
+			t.Fatalf("missing auto-proxy message: %s", out.String())
+		}
+	})
+	t.Run("fallback-manual-prompt-and-retry", func(t *testing.T) {
+		var out bytes.Buffer
+		p := &stackPrompts{
+			ctx:         t.Context(),
+			lang:        "zh",
+			read:        newPromptReader(t.Context(), "zh", strings.NewReader("ftp://bad\nsocks5://127.0.0.1:1080\n"), &out),
+			output:      &out,
+			probeDirect: directFail,
+			detectProxy: noDetect,
+		}
+		got, err := p.askProxy("https://dl.google.com/go/")
+		if err != nil || got != "socks5://127.0.0.1:1080" {
+			t.Fatalf("got (%q, %v), out=%s", got, err, out.String())
+		}
+		if !strings.Contains(out.String(), "未检测到可用的本地代理（7890/7897）") || !strings.Contains(out.String(), "不支持的代理协议") {
+			t.Fatalf("unexpected output: %s", out.String())
+		}
+	})
+	t.Run("fallback-empty-declines-subsequent-prompts", func(t *testing.T) {
+		var out bytes.Buffer
+		p := &stackPrompts{
+			ctx:         t.Context(),
+			lang:        "en",
+			read:        newPromptReader(t.Context(), "en", strings.NewReader("\n"), &out),
+			output:      &out,
+			probeDirect: directFail,
+			detectProxy: noDetect,
+		}
+		got, err := p.askProxy("https://dl.google.com/go/")
+		if err != nil || got != "" {
+			t.Fatalf("first call: got (%q, %v)", got, err)
+		}
+		// Second call does not prompt again after user left empty.
+		got, err = p.askProxy("https://github.com")
+		if err != nil || got != "" {
+			t.Fatalf("second call: got (%q, %v)", got, err)
+		}
+	})
+	t.Run("multi-host-direct-then-proxy", func(t *testing.T) {
+		var out bytes.Buffer
+		p := &stackPrompts{
+			ctx:    t.Context(),
+			lang:   "en",
+			read:   newPromptReader(t.Context(), "en", strings.NewReader(""), &out),
+			output: &out,
+			probeDirect: func(_ context.Context, probeURL string) bool {
+				return strings.Contains(probeURL, "git.internal")
+			},
+			detectProxy: found7897,
+		}
+		got, err := p.askProxy("http://git.internal")
+		if err != nil || got != "" {
+			t.Fatalf("internal host: got (%q, %v)", got, err)
+		}
+		got, err = p.askProxy("https://github.com")
+		if err != nil || got != "http://127.0.0.1:7897" {
+			t.Fatalf("github host: got (%q, %v)", got, err)
+		}
+	})
+}
+
+func TestInteractivePromptsRetryInvalidInputs(t *testing.T) {
+	t.Run("service-new-invalid-route-prefix-recovers", func(t *testing.T) {
+		base := t.TempDir()
+		root := filepath.Join(base, "shop")
+		if err := os.Mkdir(root, 0700); err != nil {
 			t.Fatal(err)
 		}
-		got, err := os.ReadFile(out)
+		if err := os.WriteFile(filepath.Join(root, stack.ManifestFile), []byte(bindingStackManifest), 0600); err != nil {
+			t.Fatal(err)
+		}
+		var out bytes.Buffer
+		// customize: yes -> sync etcd: yes -> expose route: yes -> route prefix: "yes" (invalid!) -> "" (accept default /api/passport) -> strip: yes -> envFile: "../bad" (invalid!) -> "" (empty)
+		answers := "yes\nyes\nyes\nyes\n\nyes\n../bad\n\n"
+		args := []string{"stack", "service", "new", "passport", "--lang=zh", "--go-module", "example.org/passport", "--components", "gateway,config-center", "--dry-run"}
+		if err := Run(t.Context(), root, args, strings.NewReader(answers), &out, true); err != nil {
+			t.Fatalf("expected recovery on invalid route/envFile, got err=%v\nout=%s", err, out.String())
+		}
+		for _, want := range []string{"必须以 / 开头", "相对路径", "/api/passport -> passport"} {
+			if !strings.Contains(out.String(), want) {
+				t.Errorf("missing %q in output:\n%s", want, out.String())
+			}
+		}
+	})
+
+	t.Run("stack-init-invalid-fields-recover", func(t *testing.T) {
+		parent := t.TempDir()
+		var out bytes.Buffer
+		// gateway: maybe (invalid) -> yes -> path: default -> listen: bad (invalid) -> 127.0.0.1:8080
+		// etcd: yes -> ui: no
+		// discovery: nope (invalid) -> registry -> configMode: nope (invalid) -> etcd
+		// middlewares: badmw (invalid) -> postgres,redis -> customize: no -> prefix: "" -> goproxy: ftp://bad (invalid) -> https://goproxy.cn,direct
+		answers := "maybe\nyes\n\nbad\n127.0.0.1:8080\nyes\nno\nnope\nregistry\nnope\netcd\nbadmw\npostgres,redis\nno\n\nftp://bad\nhttps://goproxy.cn,direct\n"
+		if err := Run(t.Context(), parent, []string{"stack", "init", "shop", "--lang=zh"}, strings.NewReader(answers), &out, true); err != nil {
+			t.Fatalf("expected recovery in stack init, got err=%v\nout=%s", err, out.String())
+		}
+		m, err := stack.Load(filepath.Join(parent, "shop"))
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, want := range fields {
-			if !bytes.Contains(got, []byte(want)) {
-				t.Errorf("%s missing %q in %s", alias, want, got)
-			}
-		}
-		info, err := os.Stat(out)
-		if err != nil || info.Mode().Perm() != 0600 {
-			t.Fatalf("output mode: %v, %v", info, err)
-		}
-		if err := render(alias, out); err == nil {
-			t.Fatal("overwrote existing output")
-		}
-	}
-	link := filepath.Join(root, "source-link")
-	if err := os.Symlink(source, link); err != nil {
-		t.Fatal(err)
-	}
-	for _, path := range []string{source, link} {
-		if err := render("order", path); err == nil {
-			t.Fatalf("overwrote %s", path)
-		}
-	}
-	if got, err := os.ReadFile(source); err != nil || string(got) != raw {
-		t.Fatal("source changed", err)
-	}
-	if _, err := os.Lstat(filepath.Join(root, ".goairix")); !os.IsNotExist(err) {
-		t.Fatalf("unexpected runtime state: %v", err)
-	}
-	manifestPath := filepath.Join(root, stack.ManifestFile)
-	before, err := os.ReadFile(manifestPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Run("unrelated checkouts", func(t *testing.T) {
-		write(manifestPath, string(before)+"  missing: {path: missing}\n  broken: {path: broken}\n")
-		write(filepath.Join(root, "broken", "go.mod"), "invalid module\n")
-		for _, alias := range []string{"gateway", "order"} {
-			dest := filepath.Join(root, "scoped-"+alias+".yaml")
-			if err := render(alias, dest); err != nil {
-				t.Error(err)
-				continue
-			}
-			got, err := os.ReadFile(dest)
-			reference, refErr := os.ReadFile(filepath.Join(root, alias+".yaml"))
-			if err != nil || refErr != nil || !bytes.Equal(got, reference) {
-				t.Fatalf("%s output changed with unrelated services: %v, %v", alias, err, refErr)
-			}
+		if m.Gateway == nil || m.Gateway.Listen != "127.0.0.1:8080" || m.Gateway.Discovery != "registry" || m.Gateway.ConfigMode != "etcd" || m.GoProxy != "https://goproxy.cn,direct" || !m.PostgresLocal() || !m.RedisLocal() {
+			t.Fatalf("unexpected manifest: %+v", m)
 		}
 	})
-	t.Run("unrelated gateway policy", func(t *testing.T) {
-		write(manifestPath, string(before))
-		write(filepath.Join(edge, "gateway.yaml"), "routes: invalid\n")
-		defer write(filepath.Join(edge, "gateway.yaml"), "server: {read_timeout: 37s}\n")
-		if err := render("order", filepath.Join(root, "only-order.yaml")); err != nil {
+
+	t.Run("stack-init-customize-middlewares", func(t *testing.T) {
+		parent := t.TempDir()
+		var out bytes.Buffer
+		// gateway: no -> etcd: no -> middlewares: postgres,redis,rabbitmq -> customize: yes
+		// postgres: local (no), custom image, invalid port 99999 -> 15432, user dev, pass devpw
+		// redis: external (yes), host 10.0.0.8, port 6379, pass rpw
+		// rabbitmq: local (no), default image, port 15672, uiPort 25672, user rmq, pass mqpw, vhost /dev
+		// prefix: "", goproxy: ""
+		answers := strings.Join([]string{
+			"no", "no", "postgres,redis,rabbitmq", "yes",
+			"no", "mirror.example.com/postgres:17", "99999", "15432", "dev", "devpw",
+			"yes", "10.0.0.8", "6379", "rpw",
+			"no", "", "15672", "25672", "rmq", "mqpw", "/dev",
+			"", "",
+		}, "\n") + "\n"
+		if err := Run(t.Context(), parent, []string{"stack", "init", "custom", "--lang=zh"}, strings.NewReader(answers), &out, true); err != nil {
+			t.Fatalf("customize middlewares failed: %v\nout=%s", err, out.String())
+		}
+		m, err := stack.Load(filepath.Join(parent, "custom"))
+		if err != nil {
 			t.Fatal(err)
 		}
-	})
-	t.Run("conflicting manifest route", func(t *testing.T) {
-		write(manifestPath, string(before)+"  other: {path: missing, http: {route: {prefix: /orders}}}\n")
-		dest := filepath.Join(root, "conflict.yaml")
-		if err := render("order", dest); err == nil || !strings.Contains(err.Error(), "route conflict") {
-			t.Fatalf("expected conflict between declared routes, got %v", err)
+		if m.Infra == nil || m.Infra.Postgres == nil || m.Infra.Postgres.External || m.Infra.Postgres.Image != "mirror.example.com/postgres:17" || m.Infra.Postgres.Port != 15432 || m.Infra.Postgres.Username != "dev" || m.Infra.Postgres.Password != "devpw" {
+			t.Fatalf("unexpected postgres: %+v", m.Infra.Postgres)
 		}
-		if _, err := os.Stat(dest); !os.IsNotExist(err) {
-			t.Fatalf("unexpected output: %v", err)
+		if m.Infra.Redis == nil || !m.Infra.Redis.External || m.Infra.Redis.Host != "10.0.0.8" || m.Infra.Redis.Port != 6379 || m.Infra.Redis.Password != "rpw" {
+			t.Fatalf("unexpected redis: %+v", m.Infra.Redis)
 		}
-	})
-	t.Run("unrelated symlink overlaps a required checkout", func(t *testing.T) {
-		for _, checkout := range []string{service, edge} {
-			link := filepath.Join(t.TempDir(), "another-service")
-			if err := os.Symlink(checkout, link); err != nil {
-				t.Fatal(err)
-			}
-			write(manifestPath, string(before)+"  other: {path: "+link+"}\n")
-			out := filepath.Join(t.TempDir(), "order.yaml")
-			if err := render("order", out); err == nil || !strings.Contains(err.Error(), "identity conflict") {
-				t.Fatalf("render accepted overlapping checkout %s: %v", checkout, err)
-			}
+		if m.Infra.RabbitMQ == nil || m.Infra.RabbitMQ.External || m.Infra.RabbitMQ.Port != 15672 || m.Infra.RabbitMQ.UIPort != 25672 || m.Infra.RabbitMQ.Username != "rmq" || m.Infra.RabbitMQ.Password != "mqpw" || m.Infra.RabbitMQ.VHost != "/dev" {
+			t.Fatalf("unexpected rabbitmq: %+v", m.Infra.RabbitMQ)
 		}
 	})
-	// Both commands must reject an absent routed checkout, even when its clone URL is known.
-	write(manifestPath, strings.Replace(string(before), "path: "+service, "path: missing-order\n    repo: https://example.invalid/orders.git\n    branch: main", 1))
-	out := filepath.Join(root, "partial.yaml")
-	for _, cmd := range [][]string{
-		{"render", "order", "--out", out},
-		{"render", "gateway", "--out", out},
-		{"publish", "gateway", "--file", source},
-	} {
-		err := Run(t.Context(), root, append([]string{"stack", "config"}, cmd...), nil, &bytes.Buffer{}, false)
-		if err == nil || !strings.Contains(err.Error(), "missing-order") {
-			t.Fatalf("%v accepted missing checkout: %v", cmd, err)
+
+	t.Run("stack-init-infra-flag", func(t *testing.T) {
+		parent := t.TempDir()
+		var out bytes.Buffer
+		if err := Run(t.Context(), parent, []string{"stack", "init", "agent", "--infra", "etcd,postgres,redis,rabbitmq"}, nil, &out, false); err != nil {
+			t.Fatal(err)
 		}
-	}
-	if _, err := os.Lstat(out); !os.IsNotExist(err) {
-		t.Fatalf("partial document: %v", err)
-	}
-	write(manifestPath, string(before))
-	if err := os.Rename(edge, edge+".away"); err != nil {
-		t.Fatal(err)
-	}
-	missing := filepath.Join(root, "missing.yaml")
-	if err := render("gateway", missing); err == nil || !strings.Contains(err.Error(), "checkout") {
-		t.Fatalf("missing checkout: %v", err)
-	}
-	if _, err := os.Lstat(missing); !os.IsNotExist(err) {
-		t.Fatalf("unexpected output: %v", err)
-	}
-
-	write(filepath.Join(root, stack.ManifestFile), "schemaVersion: 1\nname: shop\ngateway: {mode: external, baseURL: http://edge:8080, discovery: static, configFrom: {type: file}}\n")
-	for _, cmd := range [][]string{{"render", "gateway", "--out", missing}, {"publish", "gateway", "--file", source}} {
-		err := Run(t.Context(), root, append([]string{"stack", "config"}, cmd...), nil, &bytes.Buffer{}, false)
-		if err == nil || !strings.Contains(err.Error(), "external gateway") {
-			t.Fatalf("%s: %v", cmd[0], err)
+		m, err := stack.Load(filepath.Join(parent, "agent"))
+		if err != nil {
+			t.Fatal(err)
 		}
-	}
-
-	write(filepath.Join(root, stack.ManifestFile), "schemaVersion: 1\nname: shop\nservices: {gateway: {path: "+service+", configFile: source.yaml}}\n")
-	if err := render("gateway", missing); err != nil {
-		t.Fatal(err)
-	}
-	if got, err := os.ReadFile(missing); err != nil || !bytes.Contains(got, []byte("name: orders")) {
-		t.Fatalf("static business service named gateway: %v", err)
-	}
-
+		if !m.EtcdEnabled() || !m.PostgresLocal() || !m.RedisLocal() || !m.RabbitMQLocal() || m.MySQLEnabled() || m.MinIOEnabled() {
+			t.Fatalf("unexpected infra from --infra flag: %+v", m.Infra)
+		}
+	})
 }

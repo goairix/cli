@@ -1,11 +1,12 @@
-// Package stack describes a deployment independently of its service repositories.
+// Package stack manages a local multi-service development workspace independently of its service repositories.
 package stack
 
 import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
-	"fmt"
 	"io"
-	"maps"
 	"net"
 	"net/url"
 	"os"
@@ -21,360 +22,854 @@ import (
 	"github.com/goairix/cli/internal/locale"
 )
 
-const ManifestFile = "goairix.stack.yaml"
+const (
+	ManifestFile         = "goairix.stack.yaml"
+	CurrentSchemaVersion = 2
+	DefaultGatewayListen = "127.0.0.1:8080"
+)
 
-// Manifest contains the portable inputs for one local deployment.
+// Manifest describes a local multi-service development workspace.
 type Manifest struct {
-	SchemaVersion int    `yaml:"schemaVersion"`
-	Name          string `yaml:"name"`
-	// GoModulePrefix supplies the default module path for newly created services.
+	SchemaVersion  int                `yaml:"schemaVersion"`
+	Name           string             `yaml:"name"`
 	GoModulePrefix string             `yaml:"goModulePrefix,omitempty"`
-	Backends       map[string]Backend `yaml:"backends,omitempty"`
-	ConfigCenter   *ConfigCenter      `yaml:"configCenter,omitempty"`
-	Registry       *Registry          `yaml:"registry,omitempty"`
+	GoProxy        string             `yaml:"goProxy,omitempty"`
+	Infra          *Infra             `yaml:"infra,omitempty"`
 	Gateway        *Gateway           `yaml:"gateway,omitempty"`
-	Network        *Network           `yaml:"network,omitempty"`
 	Services       map[string]Service `yaml:"services,omitempty"`
 }
 
-type Backend struct {
-	Driver    string   `yaml:"driver"`
-	Mode      string   `yaml:"mode"`
-	ClusterID string   `yaml:"clusterID,omitempty"`
-	Members   int      `yaml:"members,omitempty"`
-	Endpoints []string `yaml:"endpoints,omitempty"`
-	Auth      Auth     `yaml:"auth,omitempty"`
-	TLS       TLS      `yaml:"tls,omitempty"`
+// Infra declares optional local development infrastructure (single-node containers or external shared instances).
+type Infra struct {
+	Etcd     *EtcdInfra     `yaml:"etcd,omitempty"`
+	Postgres *PostgresInfra `yaml:"postgres,omitempty"`
+	MySQL    *MySQLInfra    `yaml:"mysql,omitempty"`
+	Redis    *RedisInfra    `yaml:"redis,omitempty"`
+	RabbitMQ *RabbitMQInfra `yaml:"rabbitmq,omitempty"`
+	MinIO    *MinIOInfra    `yaml:"minio,omitempty"`
 }
 
-// Auth stores environment variable names. Values are resolved for the consumer process.
-type Auth struct {
-	UsernameEnv string `yaml:"usernameEnv,omitempty"`
-	PasswordEnv string `yaml:"passwordEnv,omitempty"`
+// PostgresInfra configures a local single-node PostgreSQL container or an external PostgreSQL instance.
+type PostgresInfra struct {
+	Enabled  bool   `yaml:"enabled"`
+	External bool   `yaml:"external,omitempty"`
+	Host     string `yaml:"host,omitempty"`
+	Port     int    `yaml:"port,omitempty"`
+	Image    string `yaml:"image,omitempty"`
+	Username string `yaml:"username,omitempty"`
+	Password string `yaml:"password,omitempty"`
 }
 
-type TLS struct {
-	CAFile string `yaml:"caFile,omitempty"`
+// MySQLInfra configures a local single-node MySQL container or an external MySQL instance.
+type MySQLInfra struct {
+	Enabled  bool   `yaml:"enabled"`
+	External bool   `yaml:"external,omitempty"`
+	Host     string `yaml:"host,omitempty"`
+	Port     int    `yaml:"port,omitempty"`
+	Image    string `yaml:"image,omitempty"`
+	Username string `yaml:"username,omitempty"`
+	Password string `yaml:"password,omitempty"`
 }
 
-type ConfigCenter struct {
-	Backend     string `yaml:"backend"`
-	KeyPrefix   string `yaml:"keyPrefix"`
-	Auth        Auth   `yaml:"auth,omitempty"`
-	PublishAuth Auth   `yaml:"publishAuth,omitempty"`
+// RedisInfra configures a local single-node Redis container or an external Redis instance.
+type RedisInfra struct {
+	Enabled  bool   `yaml:"enabled"`
+	External bool   `yaml:"external,omitempty"`
+	Host     string `yaml:"host,omitempty"`
+	Port     int    `yaml:"port,omitempty"`
+	Image    string `yaml:"image,omitempty"`
+	Password string `yaml:"password,omitempty"`
 }
 
-type Registry struct {
-	HTTP *RegistryBinding `yaml:"http,omitempty"`
-	GRPC *RegistryBinding `yaml:"grpc,omitempty"`
+// RabbitMQInfra configures a local single-node RabbitMQ container (with management UI) or an external instance.
+type RabbitMQInfra struct {
+	Enabled  bool   `yaml:"enabled"`
+	External bool   `yaml:"external,omitempty"`
+	Host     string `yaml:"host,omitempty"`
+	Port     int    `yaml:"port,omitempty"`
+	UIPort   int    `yaml:"uiPort,omitempty"`
+	Image    string `yaml:"image,omitempty"`
+	Username string `yaml:"username,omitempty"`
+	Password string `yaml:"password,omitempty"`
+	VHost    string `yaml:"vhost,omitempty"`
 }
 
-type RegistryBinding struct {
-	ReadAuth Auth   `yaml:"readAuth,omitempty"`
-	Backend  string `yaml:"backend"`
-	Prefix   string `yaml:"prefix"`
-	Auth     Auth   `yaml:"auth,omitempty"`
+// MinIOInfra configures a local single-node MinIO S3 container or an external MinIO/S3 endpoint.
+type MinIOInfra struct {
+	Enabled   bool   `yaml:"enabled"`
+	External  bool   `yaml:"external,omitempty"`
+	Host      string `yaml:"host,omitempty"`
+	Port      int    `yaml:"port,omitempty"`
+	UIPort    int    `yaml:"uiPort,omitempty"`
+	Image     string `yaml:"image,omitempty"`
+	AccessKey string `yaml:"accessKey,omitempty"`
+	SecretKey string `yaml:"secretKey,omitempty"`
+	Bucket    string `yaml:"bucket,omitempty"`
 }
 
-type Network struct {
-	External string `yaml:"external"`
+// EtcdInfra configures the optional local single-node etcd container and its optional etcd-manager UI.
+type EtcdInfra struct {
+	Enabled   bool          `yaml:"enabled"`
+	Port      int           `yaml:"port,omitempty"`
+	UI        bool          `yaml:"ui,omitempty"`
+	UIPort    int           `yaml:"uiPort,omitempty"`
+	UIImages  *EtcdUIImages `yaml:"uiImages,omitempty"`
+	KeyPrefix string        `yaml:"keyPrefix,omitempty"`
 }
 
+// EtcdUIImages optionally specifies prebuilt images for etcd-manager backend and frontend.
+// Any omitted role falls back to building from the official github.com/goairix/etcd-manager repository.
+type EtcdUIImages struct {
+	Backend  string `yaml:"backend,omitempty"`
+	Frontend string `yaml:"frontend,omitempty"`
+}
+
+// Gateway configures the optional host-native local HTTP gateway.
 type Gateway struct {
-	Path       string            `yaml:"path,omitempty"`
-	Repo       string            `yaml:"repo,omitempty"`
-	Branch     string            `yaml:"branch,omitempty"`
-	Mode       string            `yaml:"mode"`
-	Listen     string            `yaml:"listen,omitempty"`
-	BaseURL    string            `yaml:"baseURL,omitempty"`
-	ConfigFrom ConfigFrom        `yaml:"configFrom" json:"RoutesFrom"`
-	Discovery  string            `yaml:"discovery"`
-	Pools      map[string]string `yaml:"pools,omitempty"`
+	Enabled    bool   `yaml:"enabled"`
+	Path       string `yaml:"path,omitempty"`
+	Repo       string `yaml:"repo,omitempty"`
+	Branch     string `yaml:"branch,omitempty"`
+	Listen     string `yaml:"listen,omitempty"`
+	Discovery  string `yaml:"discovery,omitempty"`
+	ConfigMode string `yaml:"configMode,omitempty"` // "" (auto: etcd if infra.etcd enabled, else local) | local | etcd
 }
 
-// UnmarshalYAML accepts the original manifest spelling while preserving strict field checks.
-func (g *Gateway) UnmarshalYAML(decode func(any) error) error {
-	type plain Gateway
-	var input struct {
-		Values plain      `yaml:",inline"`
-		Legacy ConfigFrom `yaml:"routesFrom"`
-	}
-	if err := decode(&input); err != nil {
-		return err
-	}
-	var fields map[string]yaml.Node
-	if err := decode(&fields); err != nil {
-		return err
-	}
-	if _, legacy := fields["routesFrom"]; legacy {
-		if _, current := fields["configFrom"]; current {
-			return locale.Errorf("gateway: specify only configFrom; remove routesFrom", "gateway 中只能指定一个配置来源，请保留 configFrom 并移除 routesFrom")
+// Service binds one local Goairix service repository into the workspace.
+type Service struct {
+	Path         string                `yaml:"path"`
+	Repo         string                `yaml:"repo,omitempty"`
+	Branch       string                `yaml:"branch,omitempty"`
+	Route        *Route                `yaml:"route,omitempty"`
+	Ports        *ServicePorts         `yaml:"ports,omitempty"`
+	ConfigMode   string                `yaml:"configMode,omitempty"`
+	Database     string                `yaml:"database,omitempty"`
+	EnvFile      string                `yaml:"envFile,omitempty"`
+	OverrideFile string                `yaml:"overrideFile,omitempty"`
+	GRPCClients  map[string]GRPCTarget `yaml:"grpcClients,omitempty"`
+}
+
+// Route maps a gateway HTTP prefix to a service.
+// It supports both YAML scalar shorthand ("/api/order", stripPrefix=true) and full mapping form.
+type Route struct {
+	Prefix      string `yaml:"prefix"`
+	StripPrefix bool   `yaml:"stripPrefix"`
+}
+
+// UnmarshalYAML accepts either a plain route prefix string or a full Route mapping.
+func (r *Route) UnmarshalYAML(value *yaml.Node) error {
+	if value.Kind == yaml.ScalarNode {
+		var prefix string
+		if err := value.Decode(&prefix); err != nil {
+			return err
 		}
-		input.Values.ConfigFrom = input.Legacy
+		r.Prefix = prefix
+		r.StripPrefix = true
+		return nil
 	}
-	*g = Gateway(input.Values)
+	var decoded struct {
+		Prefix      string `yaml:"prefix"`
+		StripPrefix *bool  `yaml:"stripPrefix"`
+	}
+	if err := value.Decode(&decoded); err != nil {
+		return err
+	}
+	r.Prefix = decoded.Prefix
+	if decoded.StripPrefix == nil {
+		r.StripPrefix = true
+	} else {
+		r.StripPrefix = *decoded.StripPrefix
+	}
 	return nil
 }
 
-// ConfigFrom locates the complete gateway configuration document.
-type ConfigFrom struct {
-	PublishAuth Auth   `yaml:"publishAuth,omitempty"`
-	File        string `yaml:"file,omitempty"`
-	Type        string `yaml:"type"`
-	Backend     string `yaml:"backend,omitempty"`
-	Key         string `yaml:"key,omitempty"`
-	Auth        Auth   `yaml:"auth,omitempty"`
+// MarshalYAML emits the concise scalar form when stripPrefix uses the default (true).
+func (r Route) MarshalYAML() (any, error) {
+	if r.StripPrefix {
+		return r.Prefix, nil
+	}
+	type plain Route
+	return plain(r), nil
 }
 
-// Service binds a checked-out project to the selected deployment resources.
-type Service struct {
-	Path        string                `yaml:"path"`
-	Repo        string                `yaml:"repo,omitempty"`
-	Branch      string                `yaml:"branch,omitempty"`
-	ConfigFile  string                `yaml:"configFile,omitempty"`
-	EnvFile     string                `yaml:"envFile,omitempty"`
-	ConfigKey   string                `yaml:"configKey,omitempty"`
-	SeedFile    string                `yaml:"seedFile,omitempty"`
-	HTTP        *HTTPBinding          `yaml:"http,omitempty"`
-	GRPC        *GRPCBinding          `yaml:"grpc,omitempty"`
-	GRPCClients map[string]GRPCTarget `yaml:"grpcClients,omitempty"`
-	Build       *Build                `yaml:"build,omitempty"`
+// ServicePorts optionally pins host loopback ports for a service. Omitted/zero fields are auto-allocated.
+type ServicePorts struct {
+	HTTP   int `yaml:"http,omitempty" json:"http,omitempty"`
+	GRPC   int `yaml:"grpc,omitempty" json:"grpc,omitempty"`
+	WS     int `yaml:"ws,omitempty" json:"ws,omitempty"`
+	Health int `yaml:"health,omitempty" json:"health,omitempty"`
 }
 
-type Build struct {
-	Dockerfile string `yaml:"dockerfile"`
-}
-type HTTPBinding struct {
-	Probe   *RouteProbe `yaml:"probe,omitempty"`
-	Route   *Route      `yaml:"route,omitempty"`
-	Publish string      `yaml:"publish,omitempty"`
-}
-type Route struct {
-	Prefix      string `yaml:"prefix"`
-	StripPrefix bool   `yaml:"stripPrefix,omitempty"`
-}
-type GRPCBinding struct {
-	Register bool `yaml:"register"`
-}
+// GRPCTarget points a gRPC client key at another workspace service, a fixed address, or a discovered service name.
 type GRPCTarget struct {
-	Mode        string `yaml:"mode"`
-	ServiceName string `yaml:"serviceName,omitempty"`
+	Target      string `yaml:"target,omitempty"`
 	Address     string `yaml:"address,omitempty"`
+	ServiceName string `yaml:"serviceName,omitempty"`
 }
 
-var validStackName = regexp.MustCompile(`^[a-z][a-z0-9]*(-[a-z0-9]+)*$`)
-var validEnvName = regexp.MustCompile(`^[A-Za-z_][A-Za-z_0-9]*$`)
+var stackName = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
+var dbNamePattern = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_-]*$`)
 
-func keys[V any](m map[string]V) []string { return slices.Sorted(maps.Keys(m)) }
+func validName(s string) bool { return len(s) <= 63 && stackName.MatchString(s) }
 
-// Load reads exactly one schema-checked manifest. Unknown keys are errors.
+func validDatabaseName(s string) bool { return len(s) <= 63 && dbNamePattern.MatchString(s) }
+
+// EtcdEnabled reports whether local single-node etcd is enabled.
+func (m Manifest) EtcdEnabled() bool {
+	return m.Infra != nil && m.Infra.Etcd != nil && m.Infra.Etcd.Enabled
+}
+
+// EtcdUIEnabled reports whether the optional local etcd-manager UI is enabled.
+func (m Manifest) EtcdUIEnabled() bool {
+	return m.EtcdEnabled() && m.Infra.Etcd.UI
+}
+
+// PostgresEnabled reports whether PostgreSQL is enabled (local container or external).
+func (m Manifest) PostgresEnabled() bool {
+	return m.Infra != nil && m.Infra.Postgres != nil && m.Infra.Postgres.Enabled
+}
+
+// PostgresLocal reports whether a local Docker PostgreSQL container should be started.
+func (m Manifest) PostgresLocal() bool { return m.PostgresEnabled() && !m.Infra.Postgres.External }
+
+// MySQLEnabled reports whether MySQL is enabled (local container or external).
+func (m Manifest) MySQLEnabled() bool {
+	return m.Infra != nil && m.Infra.MySQL != nil && m.Infra.MySQL.Enabled
+}
+
+// MySQLLocal reports whether a local Docker MySQL container should be started.
+func (m Manifest) MySQLLocal() bool { return m.MySQLEnabled() && !m.Infra.MySQL.External }
+
+// RedisEnabled reports whether Redis is enabled (local container or external).
+func (m Manifest) RedisEnabled() bool {
+	return m.Infra != nil && m.Infra.Redis != nil && m.Infra.Redis.Enabled
+}
+
+// RedisLocal reports whether a local Docker Redis container should be started.
+func (m Manifest) RedisLocal() bool { return m.RedisEnabled() && !m.Infra.Redis.External }
+
+// RabbitMQEnabled reports whether RabbitMQ is enabled (local container or external).
+func (m Manifest) RabbitMQEnabled() bool {
+	return m.Infra != nil && m.Infra.RabbitMQ != nil && m.Infra.RabbitMQ.Enabled
+}
+
+// RabbitMQLocal reports whether a local Docker RabbitMQ container should be started.
+func (m Manifest) RabbitMQLocal() bool { return m.RabbitMQEnabled() && !m.Infra.RabbitMQ.External }
+
+// MinIOEnabled reports whether MinIO is enabled (local container or external).
+func (m Manifest) MinIOEnabled() bool {
+	return m.Infra != nil && m.Infra.MinIO != nil && m.Infra.MinIO.Enabled
+}
+
+// MinIOLocal reports whether a local Docker MinIO container should be started.
+func (m Manifest) MinIOLocal() bool { return m.MinIOEnabled() && !m.Infra.MinIO.External }
+
+// HasLocalDockerInfra reports whether any workspace middleware needs local Docker containers.
+func (m Manifest) HasLocalDockerInfra() bool {
+	return m.EtcdEnabled() || m.PostgresLocal() || m.MySQLLocal() || m.RedisLocal() || m.RabbitMQLocal() || m.MinIOLocal()
+}
+
+// HasAnyInfra reports whether any workspace middleware (local or external) is enabled.
+func (m Manifest) HasAnyInfra() bool {
+	return m.EtcdEnabled() || m.PostgresEnabled() || m.MySQLEnabled() || m.RedisEnabled() || m.RabbitMQEnabled() || m.MinIOEnabled()
+}
+
+func (p *PostgresInfra) EffectiveHost() string {
+	if p != nil && p.External && strings.TrimSpace(p.Host) != "" {
+		return strings.TrimSpace(p.Host)
+	}
+	return "127.0.0.1"
+}
+
+func (p *PostgresInfra) EffectiveImage() string {
+	if p != nil && strings.TrimSpace(p.Image) != "" {
+		return strings.TrimSpace(p.Image)
+	}
+	return defaultPostgresImage
+}
+
+func (p *PostgresInfra) EffectiveUsername() string {
+	if p != nil && strings.TrimSpace(p.Username) != "" {
+		return strings.TrimSpace(p.Username)
+	}
+	return "postgres"
+}
+
+func (p *PostgresInfra) EffectivePassword() string {
+	if p != nil && p.Password != "" {
+		return p.Password
+	}
+	return "postgres"
+}
+
+func (my *MySQLInfra) EffectiveHost() string {
+	if my != nil && my.External && strings.TrimSpace(my.Host) != "" {
+		return strings.TrimSpace(my.Host)
+	}
+	return "127.0.0.1"
+}
+
+func (my *MySQLInfra) EffectiveImage() string {
+	if my != nil && strings.TrimSpace(my.Image) != "" {
+		return strings.TrimSpace(my.Image)
+	}
+	return defaultMySQLImage
+}
+
+func (my *MySQLInfra) EffectiveUsername() string {
+	if my != nil && strings.TrimSpace(my.Username) != "" {
+		return strings.TrimSpace(my.Username)
+	}
+	return "root"
+}
+
+func (my *MySQLInfra) EffectivePassword() string {
+	if my != nil && my.Password != "" {
+		return my.Password
+	}
+	return "mysql"
+}
+
+func (r *RedisInfra) EffectiveHost() string {
+	if r != nil && r.External && strings.TrimSpace(r.Host) != "" {
+		return strings.TrimSpace(r.Host)
+	}
+	return "127.0.0.1"
+}
+
+func (r *RedisInfra) EffectiveImage() string {
+	if r != nil && strings.TrimSpace(r.Image) != "" {
+		return strings.TrimSpace(r.Image)
+	}
+	return defaultRedisImage
+}
+
+func (mq *RabbitMQInfra) EffectiveHost() string {
+	if mq != nil && mq.External && strings.TrimSpace(mq.Host) != "" {
+		return strings.TrimSpace(mq.Host)
+	}
+	return "127.0.0.1"
+}
+
+func (mq *RabbitMQInfra) EffectiveImage() string {
+	if mq != nil && strings.TrimSpace(mq.Image) != "" {
+		return strings.TrimSpace(mq.Image)
+	}
+	return defaultRabbitMQImage
+}
+
+func (mq *RabbitMQInfra) EffectiveUsername() string {
+	if mq != nil && strings.TrimSpace(mq.Username) != "" {
+		return strings.TrimSpace(mq.Username)
+	}
+	return "guest"
+}
+
+func (mq *RabbitMQInfra) EffectivePassword() string {
+	if mq != nil && mq.Password != "" {
+		return mq.Password
+	}
+	return "guest"
+}
+
+func (mq *RabbitMQInfra) EffectiveVHost() string {
+	if mq != nil && strings.TrimSpace(mq.VHost) != "" {
+		return strings.TrimSpace(mq.VHost)
+	}
+	return "/"
+}
+
+func (mi *MinIOInfra) EffectiveHost() string {
+	if mi != nil && mi.External && strings.TrimSpace(mi.Host) != "" {
+		return strings.TrimSpace(mi.Host)
+	}
+	return "127.0.0.1"
+}
+
+func (mi *MinIOInfra) EffectiveImage() string {
+	if mi != nil && strings.TrimSpace(mi.Image) != "" {
+		return strings.TrimSpace(mi.Image)
+	}
+	return defaultMinIOImage
+}
+
+func (mi *MinIOInfra) EffectiveAccessKey() string {
+	if mi != nil && strings.TrimSpace(mi.AccessKey) != "" {
+		return strings.TrimSpace(mi.AccessKey)
+	}
+	return "minioadmin"
+}
+
+func (mi *MinIOInfra) EffectiveSecretKey() string {
+	if mi != nil && mi.SecretKey != "" {
+		return mi.SecretKey
+	}
+	return "minioadmin"
+}
+
+func (mi *MinIOInfra) EffectiveBucket(fallback string) string {
+	if mi != nil && strings.TrimSpace(mi.Bucket) != "" {
+		return strings.TrimSpace(mi.Bucket)
+	}
+	return fallback
+}
+
+// GatewayEnabled reports whether the local host-native gateway is enabled.
+func (m Manifest) GatewayEnabled() bool {
+	return m.Gateway != nil && m.Gateway.Enabled
+}
+
+// EffectiveKeyPrefix returns the normalized etcd key root prefix (default "/<name>").
+func (m Manifest) EffectiveKeyPrefix() string {
+	if m.Infra != nil && m.Infra.Etcd != nil && strings.TrimSpace(m.Infra.Etcd.KeyPrefix) != "" {
+		return strings.TrimRight(strings.TrimSpace(m.Infra.Etcd.KeyPrefix), "/")
+	}
+	return "/" + m.Name
+}
+
+// ConfigKey returns the default etcd configuration key for a service alias.
+func (m Manifest) ConfigKey(alias string) string {
+	return m.EffectiveKeyPrefix() + "/config/" + alias
+}
+
+// GatewayConfigKey returns the etcd configuration key for the managed gateway.
+func (m Manifest) GatewayConfigKey() string {
+	return m.EffectiveKeyPrefix() + "/config/gateway.yaml"
+}
+
+// EffectiveGatewayConfigMode returns "etcd" or "local" for the managed gateway.
+// When omitted, it defaults to "etcd" if infra.etcd is enabled, otherwise "local".
+func (m Manifest) EffectiveGatewayConfigMode() string {
+	if m.Gateway != nil && strings.TrimSpace(m.Gateway.ConfigMode) != "" {
+		return strings.TrimSpace(m.Gateway.ConfigMode)
+	}
+	if m.EtcdEnabled() {
+		return "etcd"
+	}
+	return "local"
+}
+
+// HTTPRegistryPrefix returns the etcd HTTP registry prefix for the workspace.
+func (m Manifest) HTTPRegistryPrefix() string {
+	return m.EffectiveKeyPrefix() + "/http/"
+}
+
+// GRPCRegistryPrefix returns the etcd gRPC registry prefix for the workspace.
+func (m Manifest) GRPCRegistryPrefix() string {
+	return m.EffectiveKeyPrefix() + "/grpc/"
+}
+
+// EffectiveListen returns the gateway listen address (default 127.0.0.1:8080).
+func (g *Gateway) EffectiveListen() string {
+	if g == nil || strings.TrimSpace(g.Listen) == "" {
+		return DefaultGatewayListen
+	}
+	return strings.TrimSpace(g.Listen)
+}
+
+// EffectiveDiscovery returns "static" or "registry".
+func (g *Gateway) EffectiveDiscovery() string {
+	if g == nil || strings.TrimSpace(g.Discovery) == "" {
+		return "static"
+	}
+	return strings.TrimSpace(g.Discovery)
+}
+
+// EffectiveConfigMode returns "local" or "etcd".
+func (s Service) EffectiveConfigMode() string {
+	if strings.TrimSpace(s.ConfigMode) == "" {
+		return "local"
+	}
+	return strings.TrimSpace(s.ConfigMode)
+}
+
+// Load reads and validates goairix.stack.yaml from root.
 func Load(root string) (Manifest, error) {
-	var m Manifest
-	f, err := os.Open(filepath.Join(root, ManifestFile))
+	if _, err := checkStackDirectory(root); err != nil {
+		return Manifest{}, err
+	}
+	b, err := os.ReadFile(filepath.Join(root, ManifestFile))
 	if err != nil {
-		return m, err
+		return Manifest{}, err
 	}
-	defer func() { _ = f.Close() }()
-	d := yaml.NewDecoder(f)
+	return ParseManifest(b)
+}
+
+// ParseManifest decodes and validates a raw YAML manifest, giving a migration error for v1 manifests.
+func ParseManifest(b []byte) (Manifest, error) {
+	var probe struct {
+		SchemaVersion int            `yaml:"schemaVersion"`
+		Backends      map[string]any `yaml:"backends"`
+		ConfigCenter  any            `yaml:"configCenter"`
+		Registry      any            `yaml:"registry"`
+		Network       any            `yaml:"network"`
+	}
+	if err := yaml.Unmarshal(b, &probe); err == nil {
+		if probe.SchemaVersion == 1 || probe.Backends != nil || probe.ConfigCenter != nil || probe.Registry != nil || probe.Network != nil {
+			return Manifest{}, locale.Errorf(
+				"goairix.stack.yaml uses legacy schemaVersion 1 (Docker deployment format); migrate to schemaVersion 2 local dev workspace format (replace backends/configCenter/registry with infra.etcd, gateway.mode with gateway.enabled, and services.*.http.route with services.*.route)",
+				"goairix.stack.yaml 使用旧版 schemaVersion: 1（Docker 部署格式），请迁移到新版 schemaVersion: 2 本地开发工作区格式（将 backends/configCenter/registry 简化为 infra.etcd，gateway.mode 改为 gateway.enabled，services.*.http.route 改为 services.*.route）",
+			)
+		}
+	}
+	var m Manifest
+	d := yaml.NewDecoder(bytes.NewReader(b))
 	d.KnownFields(true)
-	if err = d.Decode(&m); err != nil {
-		return m, fmt.Errorf("%s: %w", ManifestFile, err)
+	if err := d.Decode(&m); err != nil {
+		return Manifest{}, err
 	}
-	var trailing yaml.Node
-	if err = d.Decode(&trailing); !errors.Is(err, io.EOF) {
-		return m, locale.Errorf("%s must contain one YAML document", "%s 必须包含一个 YAML 文档", ManifestFile)
+	var trailing any
+	if err := d.Decode(&trailing); !errors.Is(err, io.EOF) {
+		return Manifest{}, locale.Errorf("manifest must contain one YAML document", "stack 清单只能包含一个 YAML 文档")
 	}
 	return m, m.Validate()
 }
 
-func validName(name string) bool { return len(name) <= 63 && validStackName.MatchString(name) }
-
-func checkAuth(a Auth) error {
-	if a == (Auth{}) {
+// Validate checks workspace schema, ports, gateway, etcd, and service bindings.
+func (m Manifest) Validate() error {
+	if m.SchemaVersion != CurrentSchemaVersion {
+		return locale.Errorf("unsupported schemaVersion %d (expected %d)", "不支持的 schemaVersion %d（需要 %d）", m.SchemaVersion, CurrentSchemaVersion)
+	}
+	if !validName(m.Name) {
+		return locale.Errorf("invalid stack name %q (use lowercase letters, digits and hyphens)", "stack 名称 %q 无效（请使用小写字母、数字和短横线）", m.Name)
+	}
+	if _, err := NormalizeGoModulePrefix(m.GoModulePrefix); err != nil {
+		return err
+	}
+	if _, err := NormalizeGoProxy(m.GoProxy); err != nil {
+		return err
+	}
+	usedPorts := map[int]string{}
+	reservePort := func(port int, owner string) error {
+		if port == 0 {
+			return nil
+		}
+		if port < 1 || port > 65535 {
+			return locale.Errorf("%s: invalid port %d", "%s：端口 %d 无效", owner, port)
+		}
+		if prev, ok := usedPorts[port]; ok {
+			return locale.Errorf("port %d conflicts between %s and %s", "端口 %d 在 %s 与 %s 之间冲突", port, prev, owner)
+		}
+		usedPorts[port] = owner
 		return nil
 	}
-	if !validEnvName.MatchString(a.UsernameEnv) || !validEnvName.MatchString(a.PasswordEnv) {
-		return locale.Errorf("usernameEnv and passwordEnv must name environment variables", "usernameEnv 和 passwordEnv 必须填写环境变量名")
-	}
-	return nil
-}
-
-func checkWebURL(raw string) bool {
-	u, err := url.Parse(raw)
-	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Hostname() != "" && u.User == nil && u.RawQuery == "" && u.Fragment == ""
-}
-
-func checkBackend(b Backend) error {
-	if b.Driver != "etcd" {
-		return locale.Errorf("unsupported backend driver %q", "不支持的后端驱动 %q", b.Driver)
-	}
-	switch b.Mode {
-	case "managed":
-		if b.Members != 1 && b.Members != 3 {
-			return locale.Errorf("managed etcd members must be 1 or 3", "托管 etcd 的节点数必须为 1 或 3")
+	if m.Infra != nil && m.Infra.Etcd != nil {
+		e := m.Infra.Etcd
+		if e.UI && !e.Enabled {
+			return locale.Errorf("infra.etcd.ui requires infra.etcd.enabled: true", "启用 infra.etcd.ui 前必须开启 infra.etcd.enabled: true")
 		}
-		if b.ClusterID != "" || len(b.Endpoints) > 0 || b.Auth != (Auth{}) || b.TLS != (TLS{}) {
-			return locale.Errorf("external connection settings on managed etcd", "托管 etcd 无需填写外部连接配置")
-		}
-	case "external":
-		id, err := strconv.ParseUint(b.ClusterID, 16, 64)
-		if err != nil || id == 0 || len(b.Endpoints) == 0 || b.Members != 0 {
-			return locale.Errorf("external etcd needs endpoints and a hexadecimal clusterID, without members", "外部 etcd 需要端点和十六进制 clusterID，请移除 members 配置")
-		}
-		for _, ep := range b.Endpoints {
-			if !checkWebURL(ep) {
-				return locale.Errorf("expected an HTTP(S) etcd endpoint without credentials or query", "etcd 端点须为 HTTP(S) 地址，地址中不能包含凭据或查询参数")
+		if e.UIImages != nil {
+			backend := strings.TrimSpace(e.UIImages.Backend)
+			frontend := strings.TrimSpace(e.UIImages.Frontend)
+			if (backend != "" || frontend != "") && !e.UI {
+				return locale.Errorf("infra.etcd.uiImages requires infra.etcd.ui: true", "配置 infra.etcd.uiImages 前必须开启 infra.etcd.ui: true")
+			}
+			for field, img := range map[string]string{"backend": backend, "frontend": frontend} {
+				if img != "" && strings.ContainsAny(img, " \t\r\n") {
+					return locale.Errorf("infra.etcd.uiImages.%s %q must not contain whitespace", "infra.etcd.uiImages.%s %q 不能包含空白字符", field, img)
+				}
 			}
 		}
-		return checkAuth(b.Auth)
-	default:
-		return locale.Errorf("backend mode must be external or managed", "后端模式应为 external 或 managed")
-	}
-	return nil
-}
-
-func checkSocket(address string) bool {
-	_, p, err := net.SplitHostPort(address)
-	n, e := strconv.Atoi(p)
-	return err == nil && e == nil && n > 0 && n <= 65535
-}
-
-func (m Manifest) checkBinding(backend, location string, a Auth) error {
-	if _, ok := m.Backends[backend]; !ok {
-		return locale.Errorf("unknown backend %q", "未知后端 %q", backend)
-	}
-	if location == "" {
-		return locale.Errorf("empty etcd key or prefix", "etcd 键或前缀不能为空")
-	}
-	return checkAuth(a)
-}
-
-func (m Manifest) serviceModule(name string) string {
-	return strings.TrimSuffix(m.GoModulePrefix, "/") + "/" + name
-}
-
-// Validate checks cross-references before planning or creating resources.
-func (m Manifest) Validate() error {
-	if m.SchemaVersion != 1 || !validName(m.Name) {
-		return locale.Errorf("stack requires schemaVersion 1 and a lowercase project name", "stack 的 schemaVersion 应为 1，项目名须使用小写格式")
-	}
-	if m.GoModulePrefix != "" {
-		// Check a child path: the prefix itself need not be a valid standalone module (e.g. example.org/v1).
-		if err := module.CheckPath(m.serviceModule("service")); err != nil {
-			return locale.Errorf("invalid goModulePrefix %q: %w", "goModulePrefix %q 无效：%w", m.GoModulePrefix, err)
+		if e.KeyPrefix != "" && (!strings.HasPrefix(e.KeyPrefix, "/") || strings.ContainsAny(e.KeyPrefix, " \t\r\n")) {
+			return locale.Errorf("infra.etcd.keyPrefix %q must start with / and contain no whitespace", "infra.etcd.keyPrefix %q 必须以 / 开头且不能包含空白字符", e.KeyPrefix)
 		}
-	}
-	for _, key := range keys(m.Backends) {
-		if !validName(key) {
-			return locale.Errorf("invalid backend name %q", "后端名称 %q 无效", key)
-		}
-		if err := checkBackend(m.Backends[key]); err != nil {
-			return locale.Errorf("backends.%s: %w", "backends.%s：%w", key, err)
-		}
-	}
-	if c := m.ConfigCenter; c != nil {
-		if err := m.checkBinding(c.Backend, c.KeyPrefix, c.Auth); err != nil {
-			return locale.Errorf("configCenter: %w", "configCenter：%w", err)
-		}
-		if err := checkAuth(c.PublishAuth); err != nil {
-			return err
-		}
-	}
-	if r := m.Registry; r != nil {
-		for _, b := range []*RegistryBinding{r.HTTP, r.GRPC} {
-			if b != nil {
-				if err := checkAuth(b.ReadAuth); err != nil {
+		if e.Enabled {
+			if err := reservePort(e.Port, "infra.etcd.port"); err != nil {
+				return err
+			}
+			if e.UI {
+				if err := reservePort(e.UIPort, "infra.etcd.uiPort"); err != nil {
 					return err
 				}
-				if err := m.checkBinding(b.Backend, b.Prefix, b.Auth); err != nil {
-					return locale.Errorf("registry: %w", "registry：%w", err)
-				}
 			}
 		}
 	}
-	if g := m.Gateway; g != nil {
-		switch g.Mode {
-		case "external":
-			if g.Path != "" || g.Repo != "" || g.Branch != "" {
-				return locale.Errorf("external gateway cannot bind source code", "外部网关不能绑定源码")
-			}
-			if !checkWebURL(g.BaseURL) || g.Listen != "" {
-				return locale.Errorf("external gateway needs baseURL and cannot own a listener", "外部网关需要 baseURL，请移除监听地址配置")
-			}
-		case "managed":
-			if err := (Service{Repo: g.Repo, Branch: g.Branch}).ValidateSource(); err != nil {
-				return fmt.Errorf("gateway: %w", err)
-			}
-			if !checkSocket(g.Listen) || g.BaseURL != "" {
-				return locale.Errorf("managed gateway needs a listen address", "托管网关需要有效的监听地址")
-			}
-		default:
-			return locale.Errorf("invalid gateway mode", "网关模式无效，请选择 none、managed 或 external")
+	validateMW := func(name string, enabled, external bool, host, image string, port, uiPort int) error {
+		if !enabled {
+			return nil
 		}
-		switch g.Discovery {
-		case "registry":
-			if m.Registry == nil || m.Registry.HTTP == nil {
-				return locale.Errorf("gateway discovery requires registry.http", "网关服务发现需要配置 registry.http")
-			}
-		case "static":
-		default:
-			return locale.Errorf("gateway discovery must be registry or static", "网关服务发现方式应为 registry 或 static")
+		if strings.ContainsAny(image, " \t\r\n") {
+			return locale.Errorf("infra.%s.image %q must not contain whitespace", "infra.%s.image %q 不能包含空白字符", name, image)
 		}
-		r := g.ConfigFrom
-		if r.PublishAuth != (Auth{}) {
-			if g.Mode != "managed" || r.Type != "etcd" {
-				return fmt.Errorf("gateway publishAuth requires a managed gateway with etcd configuration")
+		if strings.ContainsAny(host, " \t\r\n") {
+			return locale.Errorf("infra.%s.host %q must not contain whitespace", "infra.%s.host %q 不能包含空白字符", name, host)
+		}
+		if !external && strings.TrimSpace(host) != "" {
+			return locale.Errorf("infra.%s.host requires external: true", "配置 infra.%s.host 需要设置 external: true", name)
+		}
+		if port < 0 || port > 65535 {
+			return locale.Errorf("infra.%s.port: invalid port %d", "infra.%s.port：端口 %d 无效", name, port)
+		}
+		if uiPort < 0 || uiPort > 65535 {
+			return locale.Errorf("infra.%s.uiPort: invalid port %d", "infra.%s.uiPort：端口 %d 无效", name, uiPort)
+		}
+		if !external {
+			if err := reservePort(port, "infra."+name+".port"); err != nil {
+				return err
 			}
-			if err := checkAuth(r.PublishAuth); err != nil {
+			if err := reservePort(uiPort, "infra."+name+".uiPort"); err != nil {
 				return err
 			}
 		}
-		if r.File != "" && (r.Type != "file" || g.Mode != "external" || !filepath.IsLocal(r.File)) {
-			return locale.Errorf("configFrom.file must name a complete external gateway configuration relative to the stack directory", "configFrom.file 必须是完整外部网关配置文件相对于 stack 目录的路径")
+		return nil
+	}
+	validateUser := func(field, val string) error {
+		if val != "" && strings.ContainsAny(val, " \t\r\n'\"`;") {
+			return locale.Errorf("%s %q contains invalid characters", "%s %q 包含非法字符（不能含空白、引号或分号）", field, val)
 		}
-		switch r.Type {
-		case "file":
-			if r.Backend != "" || r.Key != "" || r.Auth != (Auth{}) {
-				return locale.Errorf("file gateway configuration cannot bind etcd", "文件网关配置不支持绑定 etcd")
+		return nil
+	}
+	if m.Infra != nil {
+		if p := m.Infra.Postgres; p != nil {
+			if err := validateMW("postgres", p.Enabled, p.External, p.Host, p.Image, p.Port, 0); err != nil {
+				return err
 			}
-		case "etcd":
-			if err := m.checkBinding(r.Backend, r.Key, r.Auth); err != nil {
-				return locale.Errorf("configFrom: %w", "configFrom：%w", err)
+			if p.Enabled {
+				if err := validateUser("infra.postgres.username", p.Username); err != nil {
+					return err
+				}
 			}
-		default:
-			return locale.Errorf("configFrom.type must be file or etcd", "configFrom.type 应为 file 或 etcd")
 		}
-		for _, pool := range g.Pools {
-			if pool != "dedicated" && pool != "join" {
-				return locale.Errorf("gateway pool must be dedicated or join", "网关服务池策略应为 dedicated 或 join")
+		if my := m.Infra.MySQL; my != nil {
+			if err := validateMW("mysql", my.Enabled, my.External, my.Host, my.Image, my.Port, 0); err != nil {
+				return err
+			}
+			if my.Enabled {
+				if err := validateUser("infra.mysql.username", my.Username); err != nil {
+					return err
+				}
+			}
+		}
+		if r := m.Infra.Redis; r != nil {
+			if err := validateMW("redis", r.Enabled, r.External, r.Host, r.Image, r.Port, 0); err != nil {
+				return err
+			}
+		}
+		if mq := m.Infra.RabbitMQ; mq != nil {
+			if err := validateMW("rabbitmq", mq.Enabled, mq.External, mq.Host, mq.Image, mq.Port, mq.UIPort); err != nil {
+				return err
+			}
+			if mq.Enabled {
+				if err := validateUser("infra.rabbitmq.username", mq.Username); err != nil {
+					return err
+				}
+			}
+		}
+		if mi := m.Infra.MinIO; mi != nil {
+			if err := validateMW("minio", mi.Enabled, mi.External, mi.Host, mi.Image, mi.Port, mi.UIPort); err != nil {
+				return err
+			}
+			if mi.Enabled {
+				if err := validateUser("infra.minio.accessKey", mi.AccessKey); err != nil {
+					return err
+				}
 			}
 		}
 	}
-	for _, a := range keys(m.Services) {
-		s := m.Services[a]
-		if !validName(a) || s.Path == "" {
-			return locale.Errorf("invalid service name or path %q", "服务名称或路径 %q 无效", a)
+	if m.Gateway != nil && m.Gateway.Enabled {
+		listen := m.Gateway.EffectiveListen()
+		host, portStr, err := net.SplitHostPort(listen)
+		if err != nil || host == "" {
+			return locale.Errorf("gateway.listen %q must be host:port", "gateway.listen %q 必须是 主机:端口 格式", listen)
+		}
+		port, err := strconv.Atoi(portStr)
+		if err != nil || port < 1 || port > 65535 {
+			return locale.Errorf("gateway.listen %q has invalid port", "gateway.listen %q 端口无效", listen)
+		}
+		if err := reservePort(port, "gateway.listen"); err != nil {
+			return err
+		}
+		switch m.Gateway.EffectiveDiscovery() {
+		case "static":
+		case "registry":
+			if !m.EtcdEnabled() {
+				return locale.Errorf("gateway.discovery=registry requires infra.etcd.enabled: true", "gateway.discovery 为 registry 时必须开启 infra.etcd.enabled: true")
+			}
+		default:
+			return locale.Errorf("gateway.discovery must be static or registry", "gateway.discovery 必须为 static 或 registry")
+		}
+		switch strings.TrimSpace(m.Gateway.ConfigMode) {
+		case "", "local":
+		case "etcd":
+			if !m.EtcdEnabled() {
+				return locale.Errorf("gateway.configMode=etcd requires infra.etcd.enabled: true", "gateway.configMode 为 etcd 时必须开启 infra.etcd.enabled: true")
+			}
+		default:
+			return locale.Errorf("gateway.configMode must be local or etcd", "gateway.configMode 必须为 local 或 etcd")
+		}
+		if err := (Service{Repo: m.Gateway.Repo, Branch: m.Gateway.Branch}).ValidateSource(); err != nil {
+			return locale.Errorf("gateway: %w", "gateway：%w", err)
+		}
+	}
+	seenRoutes := map[string]string{}
+	for _, alias := range keys(m.Services) {
+		switch alias {
+		case "gateway", "etcd", "etcd-manager", "postgres", "mysql", "redis", "rabbitmq", "minio":
+			return locale.Errorf("invalid service alias %q (reserved name)", "服务别名 %q 为保留名称", alias)
+		}
+		if !validName(alias) {
+			return locale.Errorf("invalid service alias %q", "服务别名 %q 无效", alias)
+		}
+		s := m.Services[alias]
+		if s.Database != "" && !validDatabaseName(s.Database) {
+			return locale.Errorf("services.%s.database %q is invalid", "services.%s.database %q 无效", alias, s.Database)
+		}
+		if strings.TrimSpace(s.Path) == "" {
+			return locale.Errorf("services.%s.path is required", "services.%s.path 不能为空", alias)
 		}
 		if err := s.ValidateSource(); err != nil {
-			return locale.Errorf("services.%s: %w", "服务 %s：%w", a, err)
+			return locale.Errorf("services.%s: %w", "services.%s：%w", alias, err)
 		}
-		if s.ConfigKey != "" && m.ConfigCenter == nil || s.SeedFile != "" && s.ConfigKey == "" {
-			return locale.Errorf("%s: configKey requires configCenter; seedFile requires configKey", "%s：configKey 需要 configCenter，seedFile 需要 configKey", a)
-		}
-		if s.GRPC != nil && s.GRPC.Register && (m.Registry == nil || m.Registry.GRPC == nil) {
-			return locale.Errorf("%s: missing registry.grpc", "%s：缺少 registry.grpc", a)
-		}
-		if h := s.HTTP; h != nil {
-			if h.Probe != nil && !validRouteProbe(h.Route, h.Probe) {
-				return locale.Errorf("%s: invalid read-only route probe", "%s：只读路由探测配置无效", a)
+		if s.Route != nil {
+			if !strings.HasPrefix(s.Route.Prefix, "/") || strings.ContainsAny(s.Route.Prefix, " \t\r\n") {
+				return locale.Errorf("services.%s.route %q must start with /", "services.%s.route %q 必须以 / 开头", alias, s.Route.Prefix)
 			}
-			if h.Route != nil && (m.Gateway == nil || !strings.HasPrefix(h.Route.Prefix, "/")) {
-				return locale.Errorf("%s: route requires gateway and absolute prefix", "%s：路由需要网关和以 / 开头的前缀", a)
+			if prev, ok := seenRoutes[s.Route.Prefix]; ok {
+				return locale.Errorf("route %s conflicts between %s and %s", "路由 %s 在服务 %s 与 %s 之间冲突", s.Route.Prefix, prev, alias)
 			}
-			if h.Publish != "" && !checkSocket(h.Publish) {
-				return locale.Errorf("%s: invalid http.publish", "%s：http.publish 地址无效", a)
+			seenRoutes[s.Route.Prefix] = alias
+		}
+		if s.Ports != nil {
+			if err := reservePort(s.Ports.HTTP, "services."+alias+".ports.http"); err != nil {
+				return err
+			}
+			if err := reservePort(s.Ports.GRPC, "services."+alias+".ports.grpc"); err != nil {
+				return err
+			}
+			if err := reservePort(s.Ports.WS, "services."+alias+".ports.ws"); err != nil {
+				return err
+			}
+			if err := reservePort(s.Ports.Health, "services."+alias+".ports.health"); err != nil {
+				return err
+			}
+		}
+		switch s.EffectiveConfigMode() {
+		case "local":
+		case "etcd":
+			if !m.EtcdEnabled() {
+				return locale.Errorf("services.%s.configMode=etcd requires infra.etcd.enabled: true", "services.%s.configMode 为 etcd 时必须开启 infra.etcd.enabled: true", alias)
+			}
+		default:
+			return locale.Errorf("services.%s.configMode must be local or etcd", "services.%s.configMode 必须为 local 或 etcd", alias)
+		}
+		if s.EnvFile != "" && !filepath.IsLocal(s.EnvFile) {
+			return locale.Errorf("services.%s.envFile must be inside the workspace directory", "services.%s.envFile 必须位于工作区目录内", alias)
+		}
+		if s.OverrideFile != "" && !filepath.IsLocal(s.OverrideFile) {
+			return locale.Errorf("services.%s.overrideFile must be inside the workspace directory", "services.%s.overrideFile 必须位于工作区目录内", alias)
+		}
+		for _, key := range keys(s.GRPCClients) {
+			t := s.GRPCClients[key]
+			count := 0
+			if t.Target != "" {
+				count++
+			}
+			if t.Address != "" {
+				count++
+			}
+			if t.ServiceName != "" {
+				count++
+			}
+			if count != 1 {
+				return locale.Errorf("services.%s.grpcClients.%s must specify exactly one of target, address, or serviceName", "services.%s.grpcClients.%s 必须在 target、address、serviceName 中且仅指定一项", alias, key)
+			}
+			if t.Target != "" {
+				if _, ok := m.Services[t.Target]; !ok {
+					return locale.Errorf("services.%s.grpcClients.%s references unknown service %q", "services.%s.grpcClients.%s 引用了未知服务 %q", alias, key, t.Target)
+				}
+			}
+			if t.Address != "" {
+				if _, _, err := net.SplitHostPort(t.Address); err != nil {
+					return locale.Errorf("services.%s.grpcClients.%s address %q must be host:port", "services.%s.grpcClients.%s 地址 %q 必须是 主机:端口 格式", alias, key, t.Address)
+				}
+			}
+			if t.ServiceName != "" && !m.EtcdEnabled() {
+				return locale.Errorf("services.%s.grpcClients.%s discovery requires infra.etcd.enabled: true", "services.%s.grpcClients.%s 使用服务发现时必须开启 infra.etcd.enabled: true", alias, key)
 			}
 		}
 	}
 	return nil
+}
+
+// NormalizeGoModulePrefix trims a trailing slash and validates prefix as a Go module path prefix.
+func NormalizeGoModulePrefix(raw string) (string, error) {
+	prefix := strings.TrimSpace(raw)
+	if prefix == "" {
+		return "", nil
+	}
+	prefix = strings.TrimSuffix(prefix, "/")
+	if prefix == "" || strings.HasSuffix(prefix, "/") {
+		return "", locale.Errorf("invalid goModulePrefix %q", "goModulePrefix %q 无效", raw)
+	}
+	if err := module.CheckPath(prefix + "/service"); err != nil {
+		return "", locale.Errorf("invalid goModulePrefix %q: %w", "goModulePrefix %q 无效：%w", raw, err)
+	}
+	return prefix, nil
+}
+
+// NormalizeGoProxy trims surrounding whitespace and validates a Go GOPROXY value
+// (comma- or pipe-separated list of http(s)/file URLs, "direct", or "off").
+func NormalizeGoProxy(raw string) (string, error) {
+	v := strings.TrimSpace(raw)
+	if v == "" {
+		return "", nil
+	}
+	if strings.ContainsAny(v, " \t\r\n") {
+		return "", locale.Errorf("invalid goProxy %q (must not contain whitespace)", "goProxy %q 无效（不能包含空白字符）", raw)
+	}
+	parts := strings.FieldsFunc(v, func(r rune) bool { return r == ',' || r == '|' })
+	if len(parts) == 0 || strings.HasPrefix(v, ",") || strings.HasPrefix(v, "|") || strings.HasSuffix(v, ",") || strings.HasSuffix(v, "|") ||
+		strings.Contains(v, ",,") || strings.Contains(v, "||") || strings.Contains(v, ",|") || strings.Contains(v, "|,") {
+		return "", locale.Errorf("invalid goProxy %q (example: https://goproxy.cn,direct)", "goProxy %q 无效（示例：https://goproxy.cn,direct）", raw)
+	}
+	for _, part := range parts {
+		if part == "direct" || part == "off" {
+			continue
+		}
+		u, err := url.Parse(part)
+		if err != nil {
+			return "", locale.Errorf("invalid goProxy entry %q (example: https://goproxy.cn,direct)", "goProxy 项 %q 无效（示例：https://goproxy.cn,direct）", part)
+		}
+		switch strings.ToLower(u.Scheme) {
+		case "http", "https":
+			if u.Host == "" {
+				return "", locale.Errorf("invalid goProxy entry %q (missing host)", "goProxy 项 %q 无效（缺少主机地址）", part)
+			}
+		case "file":
+			if u.Path == "" {
+				return "", locale.Errorf("invalid goProxy entry %q (missing file path)", "goProxy 项 %q 无效（缺少文件路径）", part)
+			}
+		default:
+			return "", locale.Errorf("invalid goProxy entry %q (use http, https, file, direct, or off)", "goProxy 项 %q 无效（请使用 http、https、file、direct 或 off）", part)
+		}
+	}
+	return v, nil
+}
+
+func keys[V any](m map[string]V) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	slices.Sort(out)
+	return out
+}
+
+func digest(b []byte) string {
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:8])
+}
+
+// marshalYAML2 encodes v as YAML using 2-space indentation (never tabs or 4 spaces).
+func marshalYAML2(v any) ([]byte, error) {
+	var buf bytes.Buffer
+	enc := yaml.NewEncoder(&buf)
+	enc.SetIndent(2)
+	if err := enc.Encode(v); err != nil {
+		return nil, err
+	}
+	if err := enc.Close(); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
 }

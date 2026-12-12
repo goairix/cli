@@ -10,7 +10,6 @@ import (
 	"path/filepath"
 	"reflect"
 	"sort"
-	"strings"
 
 	"github.com/goairix/cli/internal/locale"
 	"github.com/goairix/cli/internal/scaffold"
@@ -55,8 +54,8 @@ func checkRegistration(root, target, alias, module string, m Manifest) (Service,
 		return Service{}, false, err
 	}
 	entry := Service{Path: relative}
-	if g := m.Gateway; g != nil && g.Mode == "managed" {
-		path, err := canonicalPath(servicePath(root, g.source().Path))
+	if m.GatewayEnabled() {
+		path, err := canonicalPath(servicePath(root, m.Gateway.source().Path))
 		if err != nil {
 			return entry, false, err
 		}
@@ -89,7 +88,7 @@ func checkRegistration(root, target, alias, module string, m Manifest) (Service,
 			if _, err := cloneDestination(root, s.Path); err != nil {
 				return entry, false, err
 			}
-			continue // Its module identity is checked once the missing source is available.
+			continue
 		}
 		if err != nil {
 			return entry, false, err
@@ -106,7 +105,6 @@ func checkRegistration(root, target, alias, module string, m Manifest) (Service,
 	return entry, same, nil
 }
 
-// withService builds the candidate manifest without mutating the snapshot used for publication.
 func (m Manifest) withService(alias string, s Service) Manifest {
 	m.Services = maps.Clone(m.Services)
 	if m.Services == nil {
@@ -121,12 +119,12 @@ func validateRegistration(root, alias string, s Service, m Manifest) error {
 	return err
 }
 
-// AddService reads the business repository and records its deployment bindings in the stack.
+// AddService reads the business repository and registers its local workspace binding.
 func AddService(ctx context.Context, root, path, alias string, dry bool) error {
 	return AttachService(ctx, root, path, alias, nil, dry)
 }
 
-// ServiceAttachment contains the deployment choices available for a service.
+// ServiceAttachment describes a service's proposed local workspace bindings.
 type ServiceAttachment struct {
 	ServicePlan
 	Manifest      Manifest
@@ -135,7 +133,7 @@ type ServiceAttachment struct {
 	GatewayNote   locale.Message
 }
 
-// BindingSelector optionally lets the caller customize a service's proposed deployment bindings.
+// BindingSelector optionally lets callers customize proposed workspace bindings.
 type BindingSelector func(ServiceAttachment) (Service, error)
 
 func (choose BindingSelector) selectFor(m Manifest, project scaffold.Project, base ServicePlan, registered bool) (Service, error) {
@@ -156,46 +154,30 @@ func (choose BindingSelector) selectFor(m Manifest, project scaffold.Project, ba
 	return selected, err
 }
 
-// Service entries are checked separately so unrelated registrations can finish during a prompt.
-func (m Manifest) deploymentSettings() Manifest {
+func (m Manifest) workspaceSettings() Manifest {
 	m.Services = nil
 	return m
 }
 
 func (a *ServiceAttachment) setDefaults(project scaffold.Project) {
 	m := a.Manifest
-	if project.Has("config-center") && m.ConfigCenter != nil {
-		a.Binding.ConfigKey = strings.TrimRight(m.ConfigCenter.KeyPrefix, "/") + "/" + a.Alias
+	if project.Has("config-center") && m.EtcdEnabled() {
+		a.Binding.ConfigMode = "etcd"
 	}
-	if a.GRPCEnabled && project.Has("registry") && m.Registry != nil && m.Registry.GRPC != nil {
-		a.Binding.GRPC = &GRPCBinding{Register: true}
-	}
-	g := m.Gateway
-	if g == nil || !a.HTTPEnabled {
+	if !m.GatewayEnabled() || !a.HTTPEnabled {
 		return
 	}
-	switch {
-	case g.Discovery == "registry" && !project.Has("gateway"):
+	if m.Gateway.EffectiveDiscovery() == "registry" && !project.Has("gateway") {
 		a.GatewayNote = locale.Message{
-			En: "dynamic registration requires the gateway component",
-			Zh: "动态注册需要 gateway 组件",
+			En: "registry discovery requires the gateway component",
+			Zh: "registry 服务发现模式需要 gateway 组件",
 		}
-	case g.Mode == "external" && g.Discovery == "registry" && g.Pools[a.Name] == "":
-		a.GatewayNote = locale.Message{
-			En: fmt.Sprintf("no external gateway pool assigned to %s", a.Name),
-			Zh: fmt.Sprintf("外部网关尚未给 %s 分配服务池", a.Name),
-		}
-	case g.Mode == "external" && g.Discovery == "static":
-		a.GatewayNote = locale.Message{
-			En: "an external static gateway needs a reachable http.publish address",
-			Zh: "外部静态网关需要一个可访问的 http.publish 地址",
-		}
-	default:
-		a.Binding.HTTP = &HTTPBinding{Route: &Route{Prefix: "/api/" + a.Alias, StripPrefix: true}}
+		return
 	}
+	a.Binding.Route = &Route{Prefix: "/api/" + a.Alias, StripPrefix: true}
 }
 
-// AttachService selects bindings before taking the write lock. Repeated additions keep the saved entry.
+// AttachService registers an existing Goairix service directory in goairix.stack.yaml.
 func AttachService(ctx context.Context, root, path, alias string, choose BindingSelector, dry bool) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -250,7 +232,7 @@ func AttachService(ctx context.Context, root, path, alias string, choose Binding
 		if err != nil {
 			return err
 		}
-		deployment := m.deploymentSettings()
+		ws := m.workspaceSettings()
 		if !write || choose == nil {
 			base, err := resolveService(root, alias, s, m)
 			if err != nil {
@@ -260,8 +242,8 @@ func AttachService(ctx context.Context, root, path, alias string, choose Binding
 			if err != nil {
 				return err
 			}
-			preview = deployment
-		} else if !same && !reflect.DeepEqual(deployment, preview) {
+			preview = ws
+		} else if !same && !reflect.DeepEqual(ws, preview) {
 			return locale.Errorf("stack manifest changed since the binding preview; retry service add", "绑定预览后 stack 清单发生变化，请重新执行 service add")
 		}
 		if same && !reflect.DeepEqual(s, selected) {
@@ -294,4 +276,39 @@ func AttachService(ctx context.Context, root, path, alias string, choose Binding
 		return err
 	}
 	return scaffold.WithDirectoryLock(ctx, root, func(r *os.Root) error { return apply(r, true) })
+}
+
+// RemoveService removes a service entry from goairix.stack.yaml without deleting its source directory.
+func RemoveService(ctx context.Context, root, alias string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	real, err := checkStackDirectory(root)
+	if err != nil {
+		return err
+	}
+	return scaffold.WithDirectoryLock(ctx, real, func(r *os.Root) error {
+		m, b, err := readManifestSnapshot(r, real)
+		if err != nil {
+			return err
+		}
+		if _, ok := m.Services[alias]; !ok {
+			return locale.Errorf("unknown stack service %q", "stack 中没有服务 %q", alias)
+		}
+		for _, other := range keys(m.Services) {
+			if other == alias {
+				continue
+			}
+			for _, key := range keys(m.Services[other].GRPCClients) {
+				if m.Services[other].GRPCClients[key].Target == alias {
+					return locale.Errorf(
+						"cannot remove %q: services.%s.grpcClients.%s references it",
+						"无法移除 %q：services.%s.grpcClients.%s 仍引用该服务",
+						alias, other, key,
+					)
+				}
+			}
+		}
+		return removeServiceFromManifest(r, b, alias)
+	})
 }
