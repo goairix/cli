@@ -112,8 +112,8 @@ func TestResolvePortsAndSynthesizeServiceConfig(t *testing.T) {
 	if got := at(doc, "config_center.type"); got != "etcd" {
 		t.Fatalf("config_center.type = %v, want etcd", got)
 	}
-	if got := at(doc, "config_center.etcd.key"); got != "/shop-dev/config/order" {
-		t.Fatalf("config_center.etcd.key = %v, want /shop-dev/config/order", got)
+	if got := at(doc, "config_center.etcd.key"); got != "/shop-dev/config/order.yaml" {
+		t.Fatalf("config_center.etcd.key = %v, want /shop-dev/config/order.yaml", got)
 	}
 
 	env, err := ParseEnvFile(filepath.Join(root, "local", "order.env"))

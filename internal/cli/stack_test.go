@@ -210,7 +210,7 @@ func TestStackServiceNewBindingPreview(t *testing.T) {
 		name, components, answers, want string
 		tty                             bool
 	}{
-		{"script", "gateway,config-center,grpc-server,registry", "", "/team/config/orders", false},
+		{"script", "gateway,config-center,grpc-server,registry", "", "/team/config/orders.yaml", false},
 		{"accept", "gateway,config-center", "\n", "Gateway route: /api/orders -> orders", true},
 		{"http-only", "http", "", "Configuration: local file\n  Gateway route: off", false},
 		{"opt-out", "gateway,config-center", "yes\nno\nno\n\n", "Selected bindings for orders (app.name: orders)\n  Configuration: local file\n  Gateway route: off", true},

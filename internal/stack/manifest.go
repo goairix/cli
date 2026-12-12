@@ -429,7 +429,7 @@ func (m Manifest) EffectiveKeyPrefix() string {
 
 // ConfigKey returns the default etcd configuration key for a service alias.
 func (m Manifest) ConfigKey(alias string) string {
-	return m.EffectiveKeyPrefix() + "/config/" + alias
+	return m.EffectiveKeyPrefix() + "/config/" + alias + ".yaml"
 }
 
 // GatewayConfigKey returns the etcd configuration key for the managed gateway.

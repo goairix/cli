@@ -68,7 +68,7 @@ func TestStackLanguagePreservesBindings(t *testing.T) {
 			if err = Run(t.Context(), filepath.Join(root, "shop"), args, strings.NewReader("example.org/orders\nhttp,config-center\n否\n"), &out, true); err != nil {
 				t.Fatal(err)
 			}
-			for _, want := range []string{"Go 模块路径", "工作区默认绑定", "自定义", "/shop/config/orders", "创建并登记服务"} {
+			for _, want := range []string{"Go 模块路径", "工作区默认绑定", "自定义", "/shop/config/orders.yaml", "创建并登记服务"} {
 				if !strings.Contains(out.String(), want) {
 					t.Errorf("binding preview missing %q: %s", want, &out)
 				}
