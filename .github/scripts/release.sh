@@ -218,7 +218,12 @@ generate_notes() {
         echo ""
         echo "### 预编译二进制"
         echo ""
-        echo "从下方 Assets 下载对应平台的 \`goairix-<os>-<arch>\`（Windows 为 \`goairix-windows-amd64.exe\`），并使用 \`SHA256SUMS\` 校验完整性。"
+        echo "从下方 Assets 下载对应平台的 \`goairix-<os>-<arch>\`（Windows 为 \`goairix-windows-amd64.exe\`），并使用 \`SHA256SUMS\` 或 GitHub Attestation 校验完整性："
+        echo ""
+        echo '```bash'
+        echo "sha256sum -c --ignore-missing SHA256SUMS"
+        echo "gh attestation verify goairix-<os>-<arch> --repo goairix/cli"
+        echo '```'
 
         if [[ -n "$PREVIOUS_TAG" ]]; then
             echo ""

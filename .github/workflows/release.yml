@@ -36,6 +36,10 @@ jobs:
     needs: windows
     if: ${{ always() && (needs.windows.result == 'success' || needs.windows.result == 'skipped') }}
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
     env:
       GOWORK: 'off'
       GOTOOLCHAIN: local
@@ -92,6 +96,13 @@ jobs:
             done
           done
           (cd dist && sha256sum goairix-* > SHA256SUMS)
+
+      - name: Attest build provenance
+        if: ${{ env.NOTES_ONLY != '1' }}
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            dist/goairix-*
 
       - name: Create or update GitHub Release
         env:
