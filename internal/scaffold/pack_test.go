@@ -10,6 +10,7 @@ import (
 	"io"
 	"io/fs"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -300,5 +301,67 @@ func TestEmbeddedPackCached(t *testing.T) {
 	}
 	if first == second {
 		t.Fatal("expected EmbeddedPack to return distinct shallow copies")
+	}
+}
+
+func TestResolvePackMirrorAndProxy(t *testing.T) {
+	data, lock := samplePack(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/"+lock.Version+"/"+releaseAsset {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = w.Write(data)
+	}))
+	defer srv.Close()
+
+	// Reject insecure non-localhost HTTP mirror URLs and URLs with query/fragment.
+	for _, bad := range []string{
+		"http://mirror.example.com/releases",
+		"https://mirror.example.com/releases?token=1",
+		"https://mirror.example.com/releases#frag",
+	} {
+		t.Setenv(releaseBaseEnvVar, bad)
+		if _, _, err := resolveReleaseBase(); err == nil {
+			t.Fatalf("expected invalid mirror URL %q to be rejected", bad)
+		}
+	}
+
+	// Localhost HTTP mirror works end-to-end with SHA-256 verification.
+	t.Setenv(releaseBaseEnvVar, srv.URL)
+	baseStr, baseURL, err := resolveReleaseBase()
+	if err != nil {
+		t.Fatalf("resolveReleaseBase: %v", err)
+	}
+	client, err := newReleaseClient(ContextWithProxy(t.Context(), ""), baseURL)
+	if err != nil {
+		t.Fatalf("newReleaseClient: %v", err)
+	}
+	// Custom mirror client must NOT allow redirecting away to public GitHub.
+	ghReq, _ := http.NewRequest(http.MethodGet, "https://github.com/goairix/cli", nil)
+	if err := client.CheckRedirect(ghReq, []*http.Request{ghReq}); err == nil {
+		t.Fatal("custom mirror client unexpectedly allowed redirect to github.com")
+	}
+	pack, err := resolveCachedPackFromBase(t.Context(), client, baseStr, t.TempDir(), lock)
+	if err != nil {
+		t.Fatalf("resolveCachedPackFromBase: %v", err)
+	}
+	if pack.Lock != lock {
+		t.Fatalf("resolved lock = %+v, want %+v", pack.Lock, lock)
+	}
+
+	// ContextWithProxy configures explicit HTTP proxy on transport.
+	proxied, err := newReleaseClient(ContextWithProxy(t.Context(), "http://127.0.0.1:7890"), baseURL)
+	if err != nil {
+		t.Fatalf("newReleaseClient with proxy: %v", err)
+	}
+	tr, ok := proxied.Transport.(*http.Transport)
+	if !ok || tr.Proxy == nil {
+		t.Fatalf("expected proxy function on transport")
+	}
+	req, _ := http.NewRequest(http.MethodGet, "https://github.com/goairix/cli", nil)
+	gotProxy, err := tr.Proxy(req)
+	if err != nil || gotProxy == nil || gotProxy.String() != "http://127.0.0.1:7890" {
+		t.Fatalf("transport proxy = (%v, %v), want http://127.0.0.1:7890", gotProxy, err)
 	}
 }

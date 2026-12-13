@@ -4,11 +4,15 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
 
 func TestMakeRunPreparesFresh(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX make and shell fixture")
+	}
 	makePath, err := exec.LookPath("make")
 	if err != nil {
 		t.Skip("make unavailable")
@@ -50,6 +54,9 @@ func TestMakeRunPreparesFresh(t *testing.T) {
 }
 
 func TestMakeToolchainResolution(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX make and shell fixture")
+	}
 	makePath, err := exec.LookPath("make")
 	if err != nil {
 		t.Skip("make unavailable")

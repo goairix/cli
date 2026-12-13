@@ -18,12 +18,13 @@ func TestVersionJSON(t *testing.T) {
 	}
 	var payload struct {
 		CLIVersion string                `json:"cli_version"`
+		GoVersion  string                `json:"go_version"`
 		Template   scaffold.TemplateLock `json:"template"`
 	}
 	if err := json.Unmarshal(out.Bytes(), &payload); err != nil {
 		t.Fatalf("invalid json: %v\n%s", err, out.String())
 	}
-	if payload.CLIVersion != scaffold.Version || payload.Template.Version == "" || len(payload.Template.SHA256) != 64 {
+	if payload.CLIVersion != scaffold.Version || payload.GoVersion == "" || payload.Template.Version == "" || len(payload.Template.SHA256) != 64 {
 		t.Fatalf("unexpected version json payload: %+v", payload)
 	}
 }

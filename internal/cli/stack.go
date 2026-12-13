@@ -28,7 +28,7 @@ const stackHelpZH = `用法：goairix stack <命令>
   sync                   拉齐工作区中缺失的 Git 仓库
   up [别名...]           启动本地开发工作区（支持 --exclude 跳过服务供 IDE 调试，--watch 开启热重载）
   restart <别名|gateway> 重新编译并重启单个服务或托管网关
-  logs [目标]            查看服务、网关或本地 etcd 日志
+  logs [目标]            查看服务、网关或本地中间件日志
   status [--json]        查看工作区各服务的运行、端口与 Git 状态
   routes [--json]        查看网关 HTTP 路由表、直连端口与 gRPC 调用拓扑
   dash [别名...]         进入交互式开发控制台（彩色聚合日志 + 快捷键重启/过滤）
@@ -42,10 +42,11 @@ const stackHelpZH = `用法：goairix stack <命令>
   check [--json]         巡检工作区各服务的 DDD 分层、模板版本与 goairix/* 依赖漂移
   upgrade [--dry-run]    批量对工作区服务执行三方安全模板升级
   deps sync [--dry-run]  统一对齐工作区各服务的 goairix/* 框架依赖版本
-  link [调用方 目标服务]  链接/解除本地跨服务 api replace 并自动登记 grpcClients
+  link [调用方 目标服务]  通过工作区 go.work 关联/解绑跨服务 api 契约（静态直连加 --static）
+  proto status|sync      查看全工作区 Proto 契约版本状态并同步调用方 go.mod
   down [--clean]         停止工作区进程与本地底座（--clean 同时清理本地数据）`
 
-const stackUsage = "goairix stack init <name> | service add|new|remove | sync | up [alias...] [--exclude <list>] [--watch] | restart <alias|gateway> | logs [target] | status [--json] | routes [--json] | dash [alias...] | ide <vscode|goland|all> [--open] | open [target] | shell <postgres|mysql|redis> [alias] | env <alias|gateway> | test|lint|gen [alias...] | check [--json] | upgrade [--dry-run] [alias...] | deps sync [--dry-run] [alias...] | link [<caller> <peer>] [--unlink] | down [--clean]"
+const stackUsage = "goairix stack init <name> | service add|new|remove | sync | up [alias...] [--exclude <list>] [--watch] | restart <alias|gateway> | logs [target] | status [--json] | routes [--json] | dash [alias...] | ide <vscode|goland|all> [--open] | open [target] | shell <postgres|mysql|redis> [alias] | env <alias|gateway> | test|lint|gen [alias...] | check [--json] | upgrade [--dry-run] [alias...] | deps sync [--dry-run] [alias...] | link [<caller> <peer>] [--static] [--unlink] | proto status|sync | down [--clean]"
 
 func stackCommand(ctx context.Context, lang locale.Language, root string, args []string, in io.Reader, out io.Writer, tty bool) error {
 	help := lang.Text(stackUsage, stackHelpZH)

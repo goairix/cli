@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"time"
 
 	"github.com/goairix/cli/internal/locale"
 	"github.com/goairix/cli/internal/stack"
@@ -66,7 +67,7 @@ func RunDoctor(ctx context.Context, root string) DoctorReport {
 	tools = append(tools, probeTool(ctx, "wire", false, nil, "run `make init` or install github.com/google/wire/cmd/wire"))
 	tools = append(tools, probeTool(ctx, "golangci-lint", false, []string{"--version"}, "run `make init` to install golangci-lint v2"))
 	tools = append(tools, probeTool(ctx, "buf", false, []string{"--version"}, "only needed for gRPC proto services; run `make init`"))
-	tools = append(tools, probeTool(ctx, "docker", false, []string{"--version"}, "only needed when local infra containers (etcd/postgres/mysql/redis/rabbitmq/minio) are enabled"))
+	tools = append(tools, probeDocker(ctx))
 
 	allRequiredOK := true
 	for _, tc := range tools {
@@ -93,6 +94,28 @@ func probeTool(ctx context.Context, name string, required bool, versionArgs []st
 				tc.Version = first
 			}
 		}
+	}
+	return tc
+}
+
+func probeDocker(ctx context.Context) ToolCheck {
+	tc := probeTool(ctx, "docker", false, []string{"--version"}, "only needed when local infra containers (etcd/postgres/mysql/redis/rabbitmq/minio) are enabled")
+	if !tc.OK {
+		return tc
+	}
+	composeCtx, cancelCompose := context.WithTimeout(ctx, 3*time.Second)
+	defer cancelCompose()
+	if err := exec.CommandContext(composeCtx, tc.Path, "compose", "version").Run(); err != nil {
+		tc.OK = false
+		tc.Hint = "docker is installed, but `docker compose` plugin is unavailable (required for local infra containers)"
+		return tc
+	}
+	infoCtx, cancelInfo := context.WithTimeout(ctx, 3*time.Second)
+	defer cancelInfo()
+	if err := exec.CommandContext(infoCtx, tc.Path, "info", "--format", "{{.ServerVersion}}").Run(); err != nil {
+		tc.OK = false
+		tc.Hint = "docker is installed, but the Docker daemon is not running (start Docker Desktop / dockerd to use local infra containers)"
+		return tc
 	}
 	return tc
 }

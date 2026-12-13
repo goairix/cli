@@ -11,6 +11,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"slices"
 	"strings"
 
@@ -27,7 +28,7 @@ const helpZH = `用法：goairix [--lang=zh] <命令>
   add <组件...>      为已有服务追加组件
   upgrade [--dry-run] 将已有服务的框架层与规范文件安全升级到最新模板
   module add <名称>  添加 DDD 业务模块（自动注册 DI 与仓储层）
-  proto new <名称>   创建符合规范的 gRPC Proto 契约并自动生成代码
+  proto new|status|release  创建、查看或发布符合规范的 gRPC Proto 契约
   dev                本机热重载运行当前服务
   gen                统一执行当前服务的 Wire 与 Proto 代码生成
   check [--staged]   检查当前服务的 DDD 分层红线、模板与规范状态（支持 --json）
@@ -35,7 +36,7 @@ const helpZH = `用法：goairix [--lang=zh] <命令>
   stack              管理本地多微服务开发工作区，运行 goairix --lang=zh stack help 查看子命令
   skill install      在指定目录安装或升级（--update）项目级 CLI 使用技能
   completion <shell>  输出 zsh、Bash 或 PowerShell 补全脚本
-  version            查看 CLI 和模板版本`
+  version [--json]   查看 CLI 和模板版本`
 
 const skillUsage = "goairix skill install [--dir <path>] [--update]"
 
@@ -43,7 +44,9 @@ const moduleUsage = "goairix module add <name> [--dry-run] [--no-wire] [--with-r
 
 const protoUsage = "goairix proto new <name> [--dry-run] [--no-gen]"
 
-const usage = "goairix new <name> --go-module <path> [--components <list>] [--dry-run]\ngoairix add <component...> [--dry-run]\ngoairix upgrade [--dry-run]\n" + moduleUsage + "\n" + protoUsage + "\ngoairix dev [--config <path>] [--no-watch]\ngoairix gen\ngoairix check [--staged] [--json]\ngoairix doctor [--json]\n" + stackUsage + "\n" + skillUsage + "\n" + completionUsage + "\ngoairix version"
+const protoAllUsage = "goairix proto new <name> [--dry-run] [--no-gen] | status [--json] | release [patch|minor|major|vX.Y.Z] [--dry-run] [--skip-breaking]"
+
+const usage = "goairix new <name> --go-module <path> [--components <list>] [--dry-run]\ngoairix add <component...> [--dry-run]\ngoairix upgrade [--dry-run]\n" + moduleUsage + "\n" + protoAllUsage + "\ngoairix dev [--config <path>] [--no-watch]\ngoairix gen\ngoairix check [--staged] [--json]\ngoairix doctor [--json]\n" + stackUsage + "\n" + skillUsage + "\n" + completionUsage + "\ngoairix version [--json]"
 
 // Run executes one command in root. Interactive prompts share flag validation.
 func Run(ctx context.Context, root string, args []string, in io.Reader, out io.Writer, tty bool) (result error) {
@@ -92,18 +95,33 @@ func Run(ctx context.Context, root string, args []string, in io.Reader, out io.W
 		if err != nil {
 			return err
 		}
+		goVer, vcsRev, vcsDirty := readBuildMeta()
 		if asJSON {
 			enc := json.NewEncoder(out)
 			enc.SetIndent("", "  ")
 			return enc.Encode(struct {
-				CLIVersion string                `json:"cli_version"`
-				Template   scaffold.TemplateLock `json:"template"`
+				CLIVersion  string                `json:"cli_version"`
+				GoVersion   string                `json:"go_version,omitempty"`
+				VCSRevision string                `json:"vcs_revision,omitempty"`
+				VCSModified bool                  `json:"vcs_modified,omitempty"`
+				Template    scaffold.TemplateLock `json:"template"`
 			}{
-				CLIVersion: scaffold.Version,
-				Template:   p.Lock,
+				CLIVersion:  scaffold.Version,
+				GoVersion:   goVer,
+				VCSRevision: vcsRev,
+				VCSModified: vcsDirty,
+				Template:    p.Lock,
 			})
 		}
-		if _, err := fmt.Fprintf(out, lang.Text("goairix %s\ntemplates %s sha256=%s\napp %s\n", "goairix %s\n模板 %s sha256=%s\napp %s\n"), scaffold.Version, p.Lock.Version, p.Lock.SHA256, p.Lock.AppCommit); err != nil {
+		verLine := scaffold.Version
+		if vcsRev != "" {
+			suffix := vcsRev
+			if vcsDirty {
+				suffix += "+dirty"
+			}
+			verLine += " (" + suffix + ")"
+		}
+		if _, err := fmt.Fprintf(out, lang.Text("goairix %s\ntemplates %s sha256=%s\napp %s\n", "goairix %s\n模板 %s sha256=%s\napp %s\n"), verLine, p.Lock.Version, p.Lock.SHA256, p.Lock.AppCommit); err != nil {
 			return err
 		}
 		return nil
@@ -410,24 +428,32 @@ func addModule(ctx context.Context, lang locale.Language, root string, args []st
 		return errors.New(commandUsage(lang, "module add"))
 	}
 	var dry, noWire, withRepo bool
-	for _, flagArg := range args[2:] {
-		switch flagArg {
-		case "--dry-run":
+	var name string
+	for _, arg := range args[1:] {
+		switch {
+		case arg == "--dry-run":
 			dry = true
-		case "--no-wire":
+		case arg == "--no-wire":
 			noWire = true
-		case "--with-repo":
+		case arg == "--with-repo":
 			withRepo = true
+		case strings.HasPrefix(arg, "-"):
+			return errors.New(commandUsage(lang, "module add"))
+		case name == "":
+			name = arg
 		default:
 			return errors.New(commandUsage(lang, "module add"))
 		}
+	}
+	if name == "" {
+		return errors.New(commandUsage(lang, "module add"))
 	}
 	if !dry {
 		if err := scaffold.RecoverAdd(ctx, root); err != nil {
 			return err
 		}
 	}
-	changes, err := scaffold.PlanModuleWithOptions(ctx, root, args[1], scaffold.ModuleOptions{WithRepo: withRepo})
+	changes, err := scaffold.PlanModuleWithOptions(ctx, root, name, scaffold.ModuleOptions{WithRepo: withRepo})
 	if err != nil {
 		return err
 	}
@@ -496,22 +522,30 @@ func addProto(ctx context.Context, lang locale.Language, root string, args []str
 		return errors.New(commandUsage(lang, "proto"))
 	}
 	var dry, noGen bool
-	for _, flagArg := range args[2:] {
-		switch flagArg {
-		case "--dry-run":
+	var name string
+	for _, arg := range args[1:] {
+		switch {
+		case arg == "--dry-run":
 			dry = true
-		case "--no-gen":
+		case arg == "--no-gen":
 			noGen = true
+		case strings.HasPrefix(arg, "-"):
+			return errors.New(commandUsage(lang, "proto new"))
+		case name == "":
+			name = arg
 		default:
 			return errors.New(commandUsage(lang, "proto new"))
 		}
+	}
+	if name == "" {
+		return errors.New(commandUsage(lang, "proto new"))
 	}
 	if !dry {
 		if err := scaffold.RecoverAdd(ctx, root); err != nil {
 			return err
 		}
 	}
-	plan, err := scaffold.PlanProto(ctx, root, args[1])
+	plan, err := scaffold.PlanProto(ctx, root, name)
 	if err != nil {
 		return err
 	}
@@ -532,8 +566,29 @@ func addProto(ctx context.Context, lang locale.Language, root string, args []str
 	_, err = fmt.Fprintf(out, lang.Text(
 		"Tip: with etcd registry enabled, other services can call `clients.Dial(\"%s.%s\")` directly (zero config).\nFor static mode without etcd, bind `grpcClients.%s: { target: %s }` in goairix.stack.yaml.\n",
 		"提示：开启本地 etcd 注册中心后，其他服务可直接通过 `clients.Dial(\"%s.%s\")` 零配置发现调用，无需手配 grpcClients；\n纯静态模式（未开 etcd）可在 goairix.stack.yaml 添加 `grpcClients.%s: { target: %s }`。\n",
-	), plan.ServiceName, plan.ProtoService, args[1], plan.ServiceName)
+	), plan.ServiceName, plan.ProtoService, name, plan.ServiceName)
 	return err
+}
+
+func readBuildMeta() (goVersion, vcsRevision string, vcsModified bool) {
+	info, ok := debug.ReadBuildInfo()
+	if !ok {
+		return "", "", false
+	}
+	goVersion = info.GoVersion
+	for _, s := range info.Settings {
+		switch s.Key {
+		case "vcs.revision":
+			if len(s.Value) > 12 {
+				vcsRevision = s.Value[:12]
+			} else {
+				vcsRevision = s.Value
+			}
+		case "vcs.modified":
+			vcsModified = s.Value == "true"
+		}
+	}
+	return goVersion, vcsRevision, vcsModified
 }
 
 func installSkill(lang locale.Language, root string, args []string, out io.Writer) error {

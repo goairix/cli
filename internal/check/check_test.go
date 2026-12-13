@@ -1,12 +1,15 @@
 package check
 
 import (
+	"bytes"
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/goairix/cli/internal/locale"
 	"github.com/goairix/cli/internal/scaffold"
 	"github.com/goairix/cli/internal/stack"
 )
@@ -209,5 +212,84 @@ require github.com/goairix/agent/passport/api v0.0.0
 	}
 	if rep.OK() || len(rep.LocalReplaceViolations) != 1 {
 		t.Fatalf("expected staged go.mod replace violation to fail CheckServiceStaged, got %+v", rep)
+	}
+}
+
+func TestDoctorAndReportFormatters(t *testing.T) {
+	rep := RunDoctor(t.Context(), t.TempDir())
+	if len(rep.Tools) < 6 {
+		t.Fatalf("expected at least 6 doctor tool checks, got %d", len(rep.Tools))
+	}
+	var jsonBuf bytes.Buffer
+	if err := WriteDoctor(rep, true, locale.English, &jsonBuf); err != nil {
+		t.Fatal(err)
+	}
+	var decoded DoctorReport
+	if err := json.Unmarshal(jsonBuf.Bytes(), &decoded); err != nil {
+		t.Fatalf("invalid doctor JSON: %v\n%s", err, jsonBuf.String())
+	}
+	if len(decoded.Tools) != len(rep.Tools) {
+		t.Fatalf("decoded tools count = %d, want %d", len(decoded.Tools), len(rep.Tools))
+	}
+	var textBuf bytes.Buffer
+	if err := WriteDoctor(rep, false, locale.Chinese, &textBuf); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(textBuf.String(), "Goairix 本地开发环境检查") {
+		t.Fatalf("unexpected Chinese doctor text:\n%s", textBuf.String())
+	}
+
+	// Test ServiceReport & WorkspaceReport formatters (text + JSON + staged + violations).
+	sr := ServiceReport{
+		Alias:                  "order",
+		Name:                   "order",
+		Path:                   "/tmp/order",
+		Module:                 "example.com/team/order",
+		TemplateVersion:        "v0.12.0",
+		LatestTemplate:         "v0.13.0",
+		TemplateUpToDate:       false,
+		SkillStatus:            "outdated",
+		HooksConfigured:        true,
+		GolangciPresent:        true,
+		DDDViolations:          []Violation{{File: "internal/domain/order/bad.go", Line: 3, Layer: "domain", Import: "github.com/gin-gonic/gin", Rule: "domain must not depend on HTTP"}},
+		LocalReplaceViolations: []string{"example.com/team/user/api => ../user/api"},
+		PlaceholderDeps:        []string{"example.com/team/user/api@v0.0.0"},
+	}
+	var srText bytes.Buffer
+	if err := WriteServiceReport(sr, false, locale.Chinese, &srText); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"落后", "DDD 分层违规", "跨仓库本地 replace", "开发占位依赖"} {
+		if !strings.Contains(srText.String(), want) {
+			t.Fatalf("ServiceReport text missing %q:\n%s", want, srText.String())
+		}
+	}
+	sr.StagedOnly = true
+	srText.Reset()
+	if err := WriteServiceReport(sr, false, locale.English, &srText); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(srText.String(), "Forbidden cross-repo local replace") || !strings.Contains(srText.String(), "unreleased v0.0.0") {
+		t.Fatalf("unexpected staged report text:\n%s", srText.String())
+	}
+
+	ws := WorkspaceReport{
+		Workspace: "shop",
+		Services:  []ServiceReport{sr},
+		DepDrifts: []DepDrift{{Module: "github.com/goairix/config", Versions: map[string]string{"order": "v0.1.0", "user": "v0.2.0"}}},
+	}
+	var wsText, wsJSON bytes.Buffer
+	if err := WriteWorkspaceReport(ws, false, locale.English, &wsText); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(wsText.String(), "Cross-service goairix/* dependency drift") {
+		t.Fatalf("unexpected workspace text:\n%s", wsText.String())
+	}
+	if err := WriteWorkspaceReport(ws, true, locale.English, &wsJSON); err != nil {
+		t.Fatal(err)
+	}
+	var decodedWS WorkspaceReport
+	if err := json.Unmarshal(wsJSON.Bytes(), &decodedWS); err != nil || decodedWS.Workspace != "shop" {
+		t.Fatalf("invalid workspace JSON: %v\n%s", err, wsJSON.String())
 	}
 }

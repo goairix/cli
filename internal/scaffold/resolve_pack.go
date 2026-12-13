@@ -7,13 +7,18 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 )
 
-const releaseBase = "https://github.com/goairix/cli/releases/download/"
-const releaseAsset = "goairix-templates.zip"
+const (
+	releaseBase       = "https://github.com/goairix/cli/releases/download/"
+	releaseBaseEnvVar = "GOAIRIX_TEMPLATE_BASE_URL"
+	releaseAsset      = "goairix-templates.zip"
+)
 
 // The v0.3.0 release has no template asset. Preserve the published project lock offline.
 const legacy030Digest = "2b650b9c2f8c5fbacbe32f497da662fc4e9acae3ed23a34ccdcfc8bebb623081"
@@ -21,17 +26,62 @@ const legacy030Digest = "2b650b9c2f8c5fbacbe32f497da662fc4e9acae3ed23a34ccdcfc8b
 //go:embed compat/templates-v0.3.0.zip
 var legacy030Archive []byte
 
-var releaseClient = &http.Client{
-	Timeout: 2 * time.Minute,
-	CheckRedirect: func(req *http.Request, via []*http.Request) error {
-		if len(via) < 5 && req.URL.Scheme == "https" && req.URL.User == nil && req.URL.Port() == "" {
-			switch req.URL.Hostname() {
-			case "github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com":
+func resolveReleaseBase() (string, *url.URL, error) {
+	raw := strings.TrimSpace(os.Getenv(releaseBaseEnvVar))
+	if raw == "" {
+		raw = releaseBase
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+		return "", nil, fmt.Errorf("invalid %s %q", releaseBaseEnvVar, raw)
+	}
+	host := strings.ToLower(u.Hostname())
+	localHTTP := u.Scheme == "http" && (host == "127.0.0.1" || host == "localhost" || host == "::1")
+	if u.Scheme != "https" && !localHTTP {
+		return "", nil, fmt.Errorf("%s must use https (or localhost http), got %q", releaseBaseEnvVar, raw)
+	}
+	if !strings.HasSuffix(raw, "/") {
+		raw += "/"
+	}
+	return raw, u, nil
+}
+
+func newReleaseClient(ctx context.Context, base *url.URL) (*http.Client, error) {
+	tr := http.DefaultTransport.(*http.Transport).Clone()
+	if proxyStr, configured := ProxySettingFromContext(ctx); configured {
+		if proxyStr == "" {
+			tr.Proxy = nil
+		} else {
+			proxyURL, err := url.Parse(proxyStr)
+			if err != nil {
+				return nil, fmt.Errorf("invalid proxy URL: %w", err)
+			}
+			tr.Proxy = http.ProxyURL(proxyURL)
+		}
+	}
+	allowedHost := strings.ToLower(base.Hostname())
+	allowedScheme := base.Scheme
+	allowedPort := base.Port()
+	return &http.Client{
+		Timeout:   2 * time.Minute,
+		Transport: tr,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if len(via) >= 5 || req.URL.User != nil {
+				return fmt.Errorf("invalid template release redirect")
+			}
+			host := strings.ToLower(req.URL.Hostname())
+			if allowedHost == "github.com" && req.URL.Scheme == "https" && req.URL.Port() == "" {
+				switch host {
+				case "github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com":
+					return nil
+				}
+			}
+			if req.URL.Scheme == allowedScheme && host == allowedHost && req.URL.Port() == allowedPort {
 				return nil
 			}
-		}
-		return fmt.Errorf("invalid template release redirect")
-	},
+			return fmt.Errorf("invalid template release redirect")
+		},
+	}, nil
 }
 
 func validateLock(lock TemplateLock) error {
@@ -68,11 +118,19 @@ func ResolvePack(ctx context.Context, lock TemplateLock) (*Pack, error) {
 	if lock.SHA256 == legacy030Digest {
 		return readPack(legacy030Archive, lock)
 	}
+	baseStr, baseURL, err := resolveReleaseBase()
+	if err != nil {
+		return nil, err
+	}
+	client, err := newReleaseClient(ctx, baseURL)
+	if err != nil {
+		return nil, err
+	}
 	root, err := os.UserCacheDir()
 	if err != nil {
 		return nil, err
 	}
-	p, err = resolveCachedPack(ctx, releaseClient, filepath.Join(root, "goairix", "templates"), lock)
+	p, err = resolveCachedPackFromBase(ctx, client, baseStr, filepath.Join(root, "goairix", "templates"), lock)
 	if err != nil {
 		return nil, fmt.Errorf("template %s: %w", lock.Version, err)
 	}
@@ -104,6 +162,10 @@ func readCachedPack(name string, lock TemplateLock) (*Pack, error) {
 }
 
 func resolveCachedPack(ctx context.Context, client *http.Client, cache string, lock TemplateLock) (*Pack, error) {
+	return resolveCachedPackFromBase(ctx, client, releaseBase, cache, lock)
+}
+
+func resolveCachedPackFromBase(ctx context.Context, client *http.Client, baseURL, cache string, lock TemplateLock) (*Pack, error) {
 	select {
 	case resolveSlot <- struct{}{}:
 		defer func() { <-resolveSlot }()
@@ -118,7 +180,7 @@ func resolveCachedPack(ctx context.Context, client *http.Client, cache string, l
 	if !errors.Is(err, os.ErrNotExist) {
 		return nil, fmt.Errorf("remove invalid template cache %s and retry: %w", dest, err)
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, releaseBase+lock.Version+"/"+releaseAsset, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, baseURL+lock.Version+"/"+releaseAsset, nil)
 	if err != nil {
 		return nil, err
 	}
