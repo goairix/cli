@@ -41,6 +41,9 @@ func TestLinkAndUnlinkPeerAPI(t *testing.T) {
 	if err := LinkPeerAPI(t.Context(), root, "chat", "passport", LinkOptions{NoTidy: true}, locale.Chinese, &buf); err != nil {
 		t.Fatal(err)
 	}
+	if strings.Contains(buf.String(), "%!(EXTRA") || !strings.Contains(buf.String(), "请先在 passport 执行 `goairix proto release`") {
+		t.Fatalf("unexpected Chinese link output:\n%s", buf.String())
+	}
 	chatMod, err := os.ReadFile(filepath.Join(root, "chat", "go.mod"))
 	if err != nil {
 		t.Fatal(err)
@@ -116,6 +119,9 @@ func TestLinkPeerAPIWithEtcdZeroConfigAndStatic(t *testing.T) {
 	var buf bytes.Buffer
 	if err := LinkPeerAPI(t.Context(), root, "chat", "passport", LinkOptions{NoTidy: true}, locale.Chinese, &buf); err != nil {
 		t.Fatal(err)
+	}
+	if strings.Contains(buf.String(), "%!(EXTRA") || !strings.Contains(buf.String(), "请先在 passport 执行 `goairix proto release`") {
+		t.Fatalf("unexpected Chinese link output:\n%s", buf.String())
 	}
 	updatedManifest, err := Load(root)
 	if err != nil {

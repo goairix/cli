@@ -45,7 +45,7 @@ func (s Service) ValidateSource() error {
 					}
 				}
 			case "file":
-				if u.Host == "" && u.User == nil && filepath.IsAbs(u.Path) {
+				if u.Host == "" && u.User == nil && isAbsFileURLPath(u.Path) {
 					return nil
 				}
 			}
@@ -96,8 +96,19 @@ func cloneDestination(root, name string) (string, error) {
 	return target, nil
 }
 
+func isAbsFileURLPath(p string) bool {
+	if filepath.IsAbs(p) || strings.HasPrefix(p, "/") {
+		// RFC 8089 file:///C:/... on Windows has a leading slash before drive letter.
+		if len(p) >= 3 && p[0] == '/' && ((p[1] >= 'A' && p[1] <= 'Z') || (p[1] >= 'a' && p[1] <= 'z')) && p[2] == ':' {
+			return true
+		}
+		return strings.HasPrefix(p, "/")
+	}
+	return false
+}
+
 func isRemoteRepo(repo string) bool {
-	if repo == "" || filepath.IsAbs(repo) {
+	if repo == "" || filepath.IsAbs(repo) || strings.HasPrefix(repo, "/") {
 		return false
 	}
 	if u, err := url.Parse(repo); err == nil && strings.EqualFold(u.Scheme, "file") {

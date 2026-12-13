@@ -2,7 +2,9 @@ package stack
 
 import (
 	"bytes"
+	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -46,5 +48,37 @@ func TestWorkspaceRunTest(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), "passed for 2 service(s)") {
 		t.Fatalf("unexpected output:\n%s", out.String())
+	}
+}
+
+func TestFindCachedGoairixToolAndPATHPrepend(t *testing.T) {
+	cache := t.TempDir()
+	t.Setenv("GOAIRIX_TOOL_CACHE", cache)
+	exe := ""
+	if runtime.GOOS == "windows" {
+		exe = ".exe"
+	}
+	platform := runtime.GOOS + "-" + runtime.GOARCH
+	bufBin := filepath.Join(cache, "go1.26.11", platform, "abc123", "buf", "buf"+exe)
+	if err := os.MkdirAll(filepath.Dir(bufBin), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(bufBin, []byte("fake"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	got := findCachedGoairixTool("", "buf")
+	if got != bufBin {
+		t.Fatalf("findCachedGoairixTool = %q, want %q", got, bufBin)
+	}
+	env := prependToolDirsToPATH([]string{"FOO=bar", "PATH=/usr/bin"}, filepath.Dir(bufBin), filepath.Dir(bufBin), "")
+	var pathVal string
+	for _, kv := range env {
+		if v, ok := strings.CutPrefix(kv, "PATH="); ok {
+			pathVal = v
+		}
+	}
+	wantPrefix := filepath.Dir(bufBin) + string(os.PathListSeparator) + "/usr/bin"
+	if pathVal != wantPrefix {
+		t.Fatalf("PATH = %q, want %q", pathVal, wantPrefix)
 	}
 }

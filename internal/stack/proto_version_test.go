@@ -83,14 +83,17 @@ func TestProtoReleaseAndWorkspaceSync(t *testing.T) {
 	if err := ReleaseProtoContract(t.Context(), passportDir, "", ProtoReleaseOptions{}, locale.Chinese, &buf); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(buf.String(), "api/v0.1.0") {
-		t.Fatalf("expected api/v0.1.0 in release output:\n%s", buf.String())
+	if !strings.Contains(buf.String(), "已为 example.com/agent/passport/api 创建 Proto 契约标签 api/v0.1.0。") {
+		t.Fatalf("expected formatted Chinese release line in output:\n%s", buf.String())
 	}
 
 	// 3. Release a minor bump -> api/v0.2.0.
 	buf.Reset()
 	if err := ReleaseProtoContract(t.Context(), passportDir, "minor", ProtoReleaseOptions{}, locale.English, &buf); err != nil {
 		t.Fatal(err)
+	}
+	if !strings.Contains(buf.String(), "Created proto contract tag api/v0.2.0 for example.com/agent/passport/api.") {
+		t.Fatalf("expected formatted English release line in output:\n%s", buf.String())
 	}
 	tag, ver, err := LatestProtoAPIVersion(passportDir)
 	if err != nil || tag != "api/v0.2.0" || ver != "v0.2.0" {

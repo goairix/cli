@@ -374,6 +374,9 @@ services: {other: {path: ../other, route: /api/store}}
 }
 
 func TestScaffoldCandidatePinned(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX open-directory rename and shell fixture")
+	}
 	dir := t.TempDir()
 	old := filepath.Join(dir, "candidate")
 	if err := os.Mkdir(old, 0700); err != nil {

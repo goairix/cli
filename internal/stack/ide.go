@@ -230,25 +230,56 @@ func OpenIDE(ctx context.Context, root, target string) error {
 	}
 }
 
+func startIDECommand(ctx context.Context, bin, root string) error {
+	if runtime.GOOS == "windows" {
+		ext := strings.ToLower(filepath.Ext(bin))
+		if ext == ".cmd" || ext == ".bat" {
+			return exec.CommandContext(ctx, "cmd", "/c", bin, root).Start()
+		}
+	}
+	return exec.CommandContext(ctx, bin, root).Start()
+}
+
 func launchGoLand(ctx context.Context, root string) error {
-	if bin, err := exec.LookPath("goland"); err == nil {
-		return exec.CommandContext(ctx, bin, root).Start()
+	for _, name := range []string{"goland", "goland64.exe", "goland.cmd", "goland.bat", "goland.sh"} {
+		if bin, err := exec.LookPath(name); err == nil {
+			return startIDECommand(ctx, bin, root)
+		}
 	}
 	if runtime.GOOS == "darwin" {
 		return exec.CommandContext(ctx, "open", "-a", "GoLand", root).Start()
 	}
-	if bin, err := exec.LookPath("goland.sh"); err == nil {
-		return exec.CommandContext(ctx, bin, root).Start()
+	if runtime.GOOS == "windows" {
+		if localAppData := os.Getenv("LOCALAPPDATA"); localAppData != "" {
+			for _, cand := range []string{
+				filepath.Join(localAppData, "JetBrains", "Toolbox", "scripts", "goland.cmd"),
+				filepath.Join(localAppData, "Programs", "GoLand", "bin", "goland64.exe"),
+			} {
+				if _, err := os.Stat(cand); err == nil {
+					return startIDECommand(ctx, cand, root)
+				}
+			}
+		}
 	}
 	return locale.Errorf("GoLand command not found in PATH; open %s manually in GoLand", "PATH 中未找到 GoLand 命令，请在 GoLand 中手动打开目录 %s", root)
 }
 
 func launchVSCode(ctx context.Context, root string) error {
-	if bin, err := exec.LookPath("code"); err == nil {
-		return exec.CommandContext(ctx, bin, root).Start()
+	for _, name := range []string{"code", "code.cmd"} {
+		if bin, err := exec.LookPath(name); err == nil {
+			return startIDECommand(ctx, bin, root)
+		}
 	}
 	if runtime.GOOS == "darwin" {
 		return exec.CommandContext(ctx, "open", "-a", "Visual Studio Code", root).Start()
+	}
+	if runtime.GOOS == "windows" {
+		if localAppData := os.Getenv("LOCALAPPDATA"); localAppData != "" {
+			cand := filepath.Join(localAppData, "Programs", "Microsoft VS Code", "bin", "code.cmd")
+			if _, err := os.Stat(cand); err == nil {
+				return startIDECommand(ctx, cand, root)
+			}
+		}
 	}
 	return locale.Errorf("VS Code `code` command not found in PATH; open %s manually in VS Code", "PATH 中未找到 VS Code `code` 命令，请在 VS Code 中手动打开目录 %s", root)
 }

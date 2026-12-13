@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/goairix/cli/internal/locale"
@@ -166,5 +167,79 @@ func main() {
 	}
 	if status3.Services[0].Running {
 		t.Fatalf("expected greeter stopped after Down, got: %+v", status3.Services[0])
+	}
+}
+
+func TestPIDStoreConcurrentUpdates(t *testing.T) {
+	root := t.TempDir()
+	const workers = 12
+	var wg sync.WaitGroup
+	stopReader := make(chan struct{})
+	readerErr := make(chan error, 1)
+
+	// Concurrently poll loadPIDStore like dash.refreshStatus while writers update pids.json.
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for {
+			select {
+			case <-stopReader:
+				return
+			default:
+				if _, err := loadPIDStore(root); err != nil {
+					select {
+					case readerErr <- err:
+					default:
+					}
+					return
+				}
+			}
+		}
+	}()
+
+	var writerWG sync.WaitGroup
+	errs := make(chan error, workers)
+	for i := range workers {
+		writerWG.Add(1)
+		go func(idx int) {
+			defer writerWG.Done()
+			alias := fmt.Sprintf("svc-%02d", idx)
+			err := updatePIDStore(t.Context(), root, func(s *pidStore) error {
+				s.Processes[alias] = ProcessRecord{
+					Alias: alias,
+					PID:   10000 + idx,
+				}
+				return nil
+			})
+			if err != nil {
+				errs <- err
+			}
+		}(i)
+	}
+	writerWG.Wait()
+	close(stopReader)
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Fatalf("concurrent updatePIDStore failed: %v", err)
+	}
+	select {
+	case err := <-readerErr:
+		t.Fatalf("concurrent loadPIDStore saw corrupted json: %v", err)
+	default:
+	}
+
+	store, err := loadPIDStore(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(store.Processes) != workers {
+		t.Fatalf("expected %d process records after concurrent updates, got %d: %+v", workers, len(store.Processes), store.Processes)
+	}
+	for i := range workers {
+		alias := fmt.Sprintf("svc-%02d", i)
+		if rec, ok := store.Processes[alias]; !ok || rec.PID != 10000+i {
+			t.Fatalf("missing or wrong record for %s: %+v", alias, rec)
+		}
 	}
 }

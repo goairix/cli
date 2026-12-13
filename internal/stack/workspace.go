@@ -42,7 +42,8 @@ func RunServiceGen(ctx context.Context, serviceDir string, lang locale.Language,
 	if err != nil {
 		return err
 	}
-	env := scaffold.ApplyGoProxyEnv(ctx, buildSDKEnv(goRoot))
+	goWork := resolveServiceGoWork(dir)
+	env := scaffold.ApplyGoProxyEnv(ctx, buildSDKEnvWithGoWork(goRoot, goWork))
 	ran := false
 
 	// Run buf proto generation BEFORE wire so newly added/updated protobuf types exist when wire parses Go code.
@@ -53,9 +54,14 @@ func RunServiceGen(ctx context.Context, serviceDir string, lang locale.Language,
 			if err != nil {
 				return locale.Errorf("buf not found in PATH or GOBIN/GOPATH/bin; run `make init` or install github.com/bufbuild/buf/cmd/buf", "未找到 buf 工具，请先运行 `make init` 或安装 github.com/bufbuild/buf/cmd/buf")
 			}
+			bufEnv := prependToolDirsToPATH(env,
+				filepath.Dir(bufBin),
+				toolDirOrEmpty(goRoot, "protoc-gen-go"),
+				toolDirOrEmpty(goRoot, "protoc-gen-go-grpc"),
+			)
 			writeProgress(out, lang, "[gen] Running buf lint/format/generate in %s/api…\n", "[gen] 正在 %s/api 中执行 buf 生成…\n", p.Name)
 			for _, sub := range [][]string{{"lint"}, {"format", "-w"}, {"generate"}} {
-				if err := runCommandStreaming(ctx, apiDir, env, out, bufBin, sub...); err != nil {
+				if err := runCommandStreaming(ctx, apiDir, bufEnv, out, bufBin, sub...); err != nil {
 					return fmt.Errorf("buf %s (%s): %w", strings.Join(sub, " "), p.Name, err)
 				}
 			}
@@ -224,7 +230,7 @@ func TryRunWire(ctx context.Context, serviceDir string, out io.Writer) (bool, er
 	if err != nil {
 		return false, nil
 	}
-	env := scaffold.ApplyGoProxyEnv(ctx, buildSDKEnv(goRoot))
+	env := scaffold.ApplyGoProxyEnv(ctx, buildSDKEnvWithGoWork(goRoot, resolveServiceGoWork(dir)))
 	if err := runWire(ctx, dir, goRoot, env, out); err != nil {
 		return true, err
 	}
@@ -293,7 +299,99 @@ func findDevTool(goRoot, name string) (string, error) {
 			return candidate, nil
 		}
 	}
+	if cached := findCachedGoairixTool(goRoot, name); cached != "" {
+		return cached, nil
+	}
 	return "", errors.New("tool not found: " + name)
+}
+
+func toolDirOrEmpty(goRoot, name string) string {
+	if p, err := findDevTool(goRoot, name); err == nil {
+		return filepath.Dir(p)
+	}
+	return ""
+}
+
+func prependToolDirsToPATH(env []string, extraDirs ...string) []string {
+	var valid []string
+	for _, d := range extraDirs {
+		if d != "" && !slices.Contains(valid, d) {
+			valid = append(valid, d)
+		}
+	}
+	if len(valid) == 0 {
+		return env
+	}
+	prefix := strings.Join(valid, string(os.PathListSeparator))
+	out := make([]string, 0, len(env)+1)
+	found := false
+	for _, entry := range env {
+		k, v, ok := strings.Cut(entry, "=")
+		if ok && strings.EqualFold(k, "PATH") {
+			out = append(out, k+"="+prefix+string(os.PathListSeparator)+v)
+			found = true
+			continue
+		}
+		out = append(out, entry)
+	}
+	if !found {
+		out = append(out, "PATH="+prefix)
+	}
+	return out
+}
+
+// findCachedGoairixTool searches the tool cache populated by `goairix new` / `goairix add`
+// (<GOAIRIX_TOOL_CACHE|~/.cache/goairix/tools>/<goversion>/<os>-<arch>/<hash>/<tool>/<tool>[.exe]).
+func findCachedGoairixTool(goRoot, name string) string {
+	cacheRoot := strings.TrimSpace(os.Getenv("GOAIRIX_TOOL_CACHE"))
+	if cacheRoot == "" {
+		if xdg := strings.TrimSpace(os.Getenv("XDG_CACHE_HOME")); xdg != "" {
+			cacheRoot = filepath.Join(xdg, "goairix", "tools")
+		} else if home, err := os.UserHomeDir(); err == nil {
+			cacheRoot = filepath.Join(home, ".cache", "goairix", "tools")
+		}
+	}
+	if cacheRoot == "" {
+		return ""
+	}
+	exe := ""
+	if runtime.GOOS == "windows" {
+		exe = ".exe"
+	}
+	platform := runtime.GOOS + "-" + runtime.GOARCH
+	var goversion string
+	if goRoot != "" {
+		goBin := filepath.Join(goRoot, "bin", "go"+exe)
+		if out, err := exec.Command(goBin, "env", "GOVERSION").Output(); err == nil {
+			goversion = strings.TrimSpace(string(out))
+		}
+	}
+	var patterns []string
+	if goversion != "" {
+		patterns = append(patterns, filepath.Join(cacheRoot, goversion, platform, "*", name, name+exe))
+	}
+	patterns = append(patterns, filepath.Join(cacheRoot, "*", platform, "*", name, name+exe))
+
+	var bestPath string
+	var bestTime int64
+	for _, pat := range patterns {
+		matches, _ := filepath.Glob(pat)
+		for _, m := range matches {
+			info, err := os.Stat(m)
+			if err != nil || info.IsDir() {
+				continue
+			}
+			mt := info.ModTime().UnixNano()
+			if bestPath == "" || mt > bestTime {
+				bestPath = m
+				bestTime = mt
+			}
+		}
+		if bestPath != "" {
+			return bestPath
+		}
+	}
+	return ""
 }
 
 func runCommandStreaming(ctx context.Context, dir string, env []string, out io.Writer, bin string, args ...string) error {

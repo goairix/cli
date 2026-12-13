@@ -214,7 +214,11 @@ func ReleaseProtoContract(ctx context.Context, serviceDir, bumpOrVersion string,
 	if tagOut, err := tagCmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("git tag %s: %w\n%s", nextTag, err, strings.TrimSpace(string(tagOut)))
 	}
-	_, _ = fmt.Fprintf(out, lang.Text("Created proto contract tag %s for %s.\n", "已为 %s 创建 Proto 契约标签 %s。\n"), rep.APIModule, nextTag)
+	if lang == locale.Chinese {
+		_, _ = fmt.Fprintf(out, "已为 %s 创建 Proto 契约标签 %s。\n", rep.APIModule, nextTag)
+	} else {
+		_, _ = fmt.Fprintf(out, "Created proto contract tag %s for %s.\n", nextTag, rep.APIModule)
+	}
 	_, _ = fmt.Fprintf(out, lang.Text(
 		"Next steps:\n  1. Push the tag: git push origin %s\n  2. Update callers in workspace: goairix stack proto sync\n",
 		"后续步骤：\n  1. 推送契约标签：git push origin %s\n  2. 在工作区同步调用方版本：goairix stack proto sync\n",
@@ -326,7 +330,7 @@ func findBufBinary() string {
 			return cand
 		}
 	}
-	return ""
+	return findCachedGoairixTool("", "buf")
 }
 
 func nonEmptyOr(s, fallback string) string {

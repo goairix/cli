@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"golang.org/x/mod/modfile"
+	"golang.org/x/mod/module"
 	"golang.org/x/mod/semver"
 
 	"github.com/goairix/cli/internal/locale"
@@ -120,18 +121,26 @@ func RunWorkspaceDepsSync(ctx context.Context, root string, opts DepsSyncOptions
 		return nil, err
 	}
 
-	// Discover the highest semver version for each github.com/goairix/* module across ALL checked-out workspace services.
+	// Discover the highest semver version for each github.com/goairix/* module across ALL checked-out workspace services,
+	// excluding each service's own intra-repo api submodule (which stays pinned at v0.0.0 via replace => ./api).
 	highest := map[string]string{}
+	peerAPIModules := map[string]bool{}
 	for _, s := range plan.Services {
 		if s.PendingClone {
 			continue
+		}
+		if raw, err := os.ReadFile(filepath.Join(s.Path, "api", "go.mod")); err == nil {
+			if apiMF, err := modfile.Parse(filepath.Join(s.Path, "api", "go.mod"), raw, nil); err == nil && apiMF.Module != nil {
+				peerAPIModules[apiMF.Module.Mod.Path] = true
+			}
 		}
 		f, err := parseServiceGoMod(s.Path)
 		if err != nil {
 			continue
 		}
+		ownAPI := ownAPIModule(f)
 		for _, req := range f.Require {
-			if !strings.HasPrefix(req.Mod.Path, "github.com/goairix/") {
+			if !strings.HasPrefix(req.Mod.Path, "github.com/goairix/") || req.Mod.Path == ownAPI {
 				continue
 			}
 			cur := highest[req.Mod.Path]
@@ -152,8 +161,12 @@ func RunWorkspaceDepsSync(ctx context.Context, root string, opts DepsSyncOptions
 		if err != nil {
 			return nil, fmt.Errorf("services.%s: %w", s.Alias, err)
 		}
+		ownAPI := ownAPIModule(f)
 		changed := false
 		for _, req := range f.Require {
+			if req.Mod.Path == ownAPI {
+				continue
+			}
 			targetVer, ok := highest[req.Mod.Path]
 			if !ok || req.Mod.Version == targetVer {
 				continue
@@ -200,6 +213,16 @@ func RunWorkspaceDepsSync(ctx context.Context, root string, opts DepsSyncOptions
 
 	if !opts.DryRun && !opts.NoTidy {
 		for _, s := range touched {
+			f, err := parseServiceGoMod(s.Path)
+			if err == nil {
+				if placeholder := findExternalAPIPlaceholder(f); placeholder != "" {
+					_, _ = fmt.Fprintf(out, lang.Text(
+						"Note: skipped `go mod tidy` in %s (contains unreleased contract placeholder %s resolved via workspace go.work).\n",
+						"提示：已跳过 %s 的 `go mod tidy`（包含通过工作区 go.work 解析的未发布契约占位依赖 %s）。\n",
+					), s.Alias, placeholder)
+					continue
+				}
+			}
 			goRoot, err := ResolveServiceGo(ctx, s.Path)
 			if err != nil {
 				return updates, fmt.Errorf("services.%s: %w", s.Alias, err)
@@ -217,12 +240,50 @@ func RunWorkspaceDepsSync(ctx context.Context, root string, opts DepsSyncOptions
 			cmd.Env = mergeProcessEnv(os.Environ(), env)
 			_, _ = fmt.Fprintf(out, lang.Text("Running `go mod tidy` in %s…\n", "正在 %s 中执行 `go mod tidy`…\n"), s.Alias)
 			if outBytes, err := cmd.CombinedOutput(); err != nil {
+				if f != nil && hasWorkspacePeerAPIDep(f, peerAPIModules) && ResolveStackGoWork(root) != "off" {
+					_, _ = fmt.Fprintf(out, lang.Text(
+						"Note: skipped `go mod tidy` in %s (workspace peer contract tag may not be pushed to remote yet; local builds use go.work).\n",
+						"提示：已跳过 %s 的 `go mod tidy`（工作区对端契约标签可能尚未推送到远端；本地编译由 go.work 解析）。\n",
+					), s.Alias)
+					continue
+				}
 				return updates, fmt.Errorf("services.%s: go mod tidy: %w\n%s", s.Alias, err, string(outBytes))
 			}
 		}
 	}
 
 	return updates, nil
+}
+
+func ownAPIModule(f *modfile.File) string {
+	if f == nil || f.Module == nil {
+		return ""
+	}
+	root, _, _ := module.SplitPathVersion(strings.TrimSuffix(f.Module.Mod.Path, "/"))
+	if root == "" {
+		root = strings.TrimSuffix(f.Module.Mod.Path, "/")
+	}
+	return root + "/api"
+}
+
+func findExternalAPIPlaceholder(f *modfile.File) string {
+	ownAPI := ownAPIModule(f)
+	for _, req := range f.Require {
+		if req.Mod.Version == "v0.0.0" && strings.HasSuffix(req.Mod.Path, "/api") && req.Mod.Path != ownAPI {
+			return req.Mod.Path + "@" + req.Mod.Version
+		}
+	}
+	return ""
+}
+
+func hasWorkspacePeerAPIDep(f *modfile.File, peerAPIModules map[string]bool) bool {
+	ownAPI := ownAPIModule(f)
+	for _, req := range f.Require {
+		if req.Mod.Path != ownAPI && peerAPIModules[req.Mod.Path] {
+			return true
+		}
+	}
+	return false
 }
 
 func selectServices(m Manifest, all []ServicePlan, targets []string) ([]ServicePlan, error) {

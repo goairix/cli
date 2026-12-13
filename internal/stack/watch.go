@@ -295,7 +295,7 @@ func RunSingleDev(ctx context.Context, serviceDir string, opts DevOptions, lang 
 			return err
 		}
 		stopCurrent()
-		if err := os.Rename(stage, binPath); err != nil {
+		if err := replaceBinary(stage, binPath); err != nil {
 			_ = os.Remove(stage)
 			return err
 		}

@@ -348,9 +348,12 @@ func (a *dashApp) refreshSize() {
 	}
 	if w, h, err := term.GetSize(a.termFD); err == nil && w > 20 && h > 10 {
 		a.mu.Lock()
+		changed := a.width != w || a.height != h
 		a.width, a.height = w, h
 		a.mu.Unlock()
-		a.markDirty()
+		if changed {
+			a.markDirty()
+		}
 	}
 }
 

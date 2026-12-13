@@ -3,12 +3,16 @@
 package stack
 
 import (
-	"os"
+	"errors"
 	"os/exec"
 	"strconv"
 	"syscall"
 	"time"
+
+	"golang.org/x/sys/windows"
 )
+
+const win32StillActive = 259
 
 func configureDetached(cmd *exec.Cmd) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: syscall.CREATE_NEW_PROCESS_GROUP}
@@ -18,38 +22,35 @@ func processAlive(pid int) bool {
 	if pid <= 0 {
 		return false
 	}
-	p, err := os.FindProcess(pid)
+	h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(pid))
 	if err != nil {
+		// ERROR_ACCESS_DENIED means the PID exists under a different privilege boundary.
+		return errors.Is(err, windows.ERROR_ACCESS_DENIED)
+	}
+	defer func() { _ = windows.CloseHandle(h) }()
+	var code uint32
+	if err := windows.GetExitCodeProcess(h, &code); err != nil {
 		return false
 	}
-	cmd := exec.Command("tasklist", "/FI", "PID eq "+strconv.Itoa(pid), "/NH")
-	out, err := cmd.Output()
-	if err != nil {
-		return p != nil
-	}
-	return len(out) > 0 && containsPID(string(out), strconv.Itoa(pid))
-}
-
-func containsPID(out, pid string) bool {
-	for i := 0; i+len(pid) <= len(out); i++ {
-		if out[i:i+len(pid)] == pid {
-			return true
-		}
-	}
-	return false
+	return code == win32StillActive
 }
 
 func stopProcessGroup(pid int, timeout time.Duration) {
 	if pid <= 0 {
 		return
 	}
-	_ = exec.Command("taskkill", "/PID", strconv.Itoa(pid), "/T").Run()
+	// Detached Go console services have no GUI window to receive WM_CLOSE, so taskkill
+	// without /F is ignored. Terminate the process tree and wait until the kernel releases
+	// the process and its .exe image handle.
+	_ = exec.Command("taskkill", "/PID", strconv.Itoa(pid), "/T", "/F").Run()
+	if timeout <= 0 {
+		timeout = 5 * time.Second
+	}
 	deadline := time.Now().Add(timeout)
 	for time.Now().Before(deadline) {
 		if !processAlive(pid) {
 			return
 		}
-		time.Sleep(100 * time.Millisecond)
+		time.Sleep(50 * time.Millisecond)
 	}
-	_ = exec.Command("taskkill", "/PID", strconv.Itoa(pid), "/T", "/F").Run()
 }

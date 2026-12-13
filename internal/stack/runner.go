@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/goairix/cli/internal/locale"
@@ -40,7 +41,15 @@ type pidStore struct {
 	Processes map[string]ProcessRecord `json:"processes"`
 }
 
+var pidStoreMu sync.RWMutex
+
 func loadPIDStore(root string) (*pidStore, error) {
+	pidStoreMu.RLock()
+	defer pidStoreMu.RUnlock()
+	return loadPIDStoreUnlocked(root)
+}
+
+func loadPIDStoreUnlocked(root string) (*pidStore, error) {
 	store := &pidStore{Processes: map[string]ProcessRecord{}}
 	b, err := os.ReadFile(filepath.Join(root, ".goairix", pidsFile))
 	if errors.Is(err, os.ErrNotExist) {
@@ -67,7 +76,95 @@ func (s *pidStore) save(root string) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(filepath.Join(dir, pidsFile), append(b, '\n'), 0600)
+	tmp, err := os.CreateTemp(dir, ".pids-*.tmp")
+	if err != nil {
+		return err
+	}
+	tmpPath := tmp.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+	if _, err := tmp.Write(append(b, '\n')); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Chmod(0600); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	target := filepath.Join(dir, pidsFile)
+	if err := renamePIDFile(tmpPath, target); err != nil {
+		return err
+	}
+	cleanup = false
+	return nil
+}
+
+func renamePIDFile(src, dst string) error {
+	attempts := 1
+	if runtime.GOOS == "windows" {
+		// Retry briefly on NTFS in case a cross-process reader holds a transient handle on dst.
+		attempts = 5
+	}
+	var err error
+	for i := range attempts {
+		if err = os.Rename(src, dst); err == nil {
+			return nil
+		}
+		if i+1 < attempts {
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	return err
+}
+
+// replaceBinary moves a newly compiled executable into place. On Windows, NTFS/Defender
+// may briefly hold the old .exe image section right after process exit, so retry cleanly.
+func replaceBinary(src, dst string) error {
+	attempts := 1
+	if runtime.GOOS == "windows" {
+		attempts = 20
+	}
+	var err error
+	for i := range attempts {
+		if err = os.Rename(src, dst); err == nil {
+			return nil
+		}
+		if i+1 < attempts {
+			time.Sleep(100 * time.Millisecond)
+		}
+	}
+	return err
+}
+
+// updatePIDStore serializes read-modify-write updates to .goairix/pids.json across both
+// goroutines in the same process and concurrent CLI invocations, then commits via atomic rename.
+func updatePIDStore(ctx context.Context, root string, fn func(*pidStore) error) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	dir := filepath.Join(root, ".goairix")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return err
+	}
+	pidStoreMu.Lock()
+	defer pidStoreMu.Unlock()
+	return scaffold.WithDirectoryLock(ctx, dir, func(*os.Root) error {
+		store, err := loadPIDStoreUnlocked(root)
+		if err != nil {
+			return err
+		}
+		if err := fn(store); err != nil {
+			return err
+		}
+		return store.save(root)
+	})
 }
 
 // UpOptions configures which workspace services stack up should launch.
@@ -184,6 +281,10 @@ func Up(ctx context.Context, root string, opts UpOptions, lang locale.Language, 
 				if rec, ok := store.Processes[s.Alias]; ok && processAlive(rec.PID) {
 					stopProcessGroup(rec.PID, 5*time.Second)
 					delete(store.Processes, s.Alias)
+					_ = updatePIDStore(ctx, root, func(cur *pidStore) error {
+						delete(cur.Processes, s.Alias)
+						return nil
+					})
 				}
 			}
 			continue
@@ -195,48 +296,60 @@ func Up(ctx context.Context, root string, opts UpOptions, lang locale.Language, 
 		writeProgress(out, lang, "Building and starting %s…\n", "正在编译并启动服务 %s…\n", s.Alias)
 		rec, err := buildAndStartService(ctx, root, goRoot, m, s, cfgPath, ports, store.Processes[s.Alias])
 		if err != nil {
-			_ = store.save(root)
 			return err
 		}
 		store.Processes[s.Alias] = rec
+		if err := updatePIDStore(ctx, root, func(cur *pidStore) error {
+			cur.Processes[s.Alias] = rec
+			return nil
+		}); err != nil {
+			return err
+		}
 	}
 
 	if m.GatewayEnabled() && plan.Gateway != nil {
 		gwCfgPath, gwFullYAML, err := writeGatewayRuntimeConfig(root, plan, ports)
 		if err != nil {
-			_ = store.save(root)
 			return err
 		}
 		if m.EffectiveGatewayConfigMode() == "etcd" {
 			etcdAddr := fmt.Sprintf("127.0.0.1:%d", ports.Etcd)
 			if err := syncEtcdConfig(ctx, etcdAddr, m.GatewayConfigKey(), gwFullYAML); err != nil {
-				_ = store.save(root)
 				return err
 			}
 		}
 		if shouldStart("gateway") {
 			goRoot, err := ensureSDK()
 			if err != nil {
-				_ = store.save(root)
 				return err
 			}
 			writeProgress(out, lang, "Building and starting gateway (%s)…\n", "正在编译并启动托管网关（%s）…\n", m.Gateway.EffectiveListen())
 			rec, err := buildAndStartGateway(ctx, root, goRoot, m, *plan.Gateway, gwCfgPath, ports, store.Processes["gateway"])
 			if err != nil {
-				_ = store.save(root)
 				return err
 			}
 			store.Processes["gateway"] = rec
+			if err := updatePIDStore(ctx, root, func(cur *pidStore) error {
+				cur.Processes["gateway"] = rec
+				return nil
+			}); err != nil {
+				return err
+			}
 		} else if slices.Contains(opts.Exclude, "gateway") {
 			if rec, ok := store.Processes["gateway"]; ok && processAlive(rec.PID) {
 				stopProcessGroup(rec.PID, 5*time.Second)
 				delete(store.Processes, "gateway")
+				_ = updatePIDStore(ctx, root, func(cur *pidStore) error {
+					delete(cur.Processes, "gateway")
+					return nil
+				})
 			}
 		}
 	}
 
-	if err := store.save(root); err != nil {
-		return err
+	latestStore, err := loadPIDStore(root)
+	if err == nil {
+		store = latestStore
 	}
 	writeStartupSummary(root, m, plan, ports, store, lang, out)
 	return nil
@@ -296,8 +409,10 @@ func Restart(ctx context.Context, root, alias string, lang locale.Language, out 
 		if err != nil {
 			return err
 		}
-		store.Processes["gateway"] = rec
-		if err := store.save(root); err != nil {
+		if err := updatePIDStore(ctx, root, func(cur *pidStore) error {
+			cur.Processes["gateway"] = rec
+			return nil
+		}); err != nil {
 			return err
 		}
 		writeProgress(out, lang, "Restarted gateway (PID %d).\n", "已重启托管网关（PID %d）。\n", rec.PID)
@@ -326,8 +441,10 @@ func Restart(ctx context.Context, root, alias string, lang locale.Language, out 
 	if err != nil {
 		return err
 	}
-	store.Processes[alias] = rec
-	if err := store.save(root); err != nil {
+	if err := updatePIDStore(ctx, root, func(cur *pidStore) error {
+		cur.Processes[alias] = rec
+		return nil
+	}); err != nil {
 		return err
 	}
 	writeProgress(out, lang, "Restarted %s (PID %d).\n", "已重启服务 %s（PID %d）。\n", alias, rec.PID)
@@ -336,7 +453,6 @@ func Restart(ctx context.Context, root, alias string, lang locale.Language, out 
 
 // StopService stops a single running service or the managed gateway without affecting other workspace processes.
 func StopService(ctx context.Context, root, alias string, lang locale.Language, out io.Writer) error {
-	_ = ctx
 	root, err := checkStackDirectory(root)
 	if err != nil {
 		return err
@@ -347,15 +463,19 @@ func StopService(ctx context.Context, root, alias string, lang locale.Language, 
 	}
 	rec, ok := store.Processes[alias]
 	if !ok || !processAlive(rec.PID) {
-		delete(store.Processes, alias)
-		_ = store.save(root)
+		_ = updatePIDStore(ctx, root, func(cur *pidStore) error {
+			delete(cur.Processes, alias)
+			return nil
+		})
 		writeProgress(out, lang, "%s is already stopped.\n", "%s 已经处于停止状态。\n", alias)
 		return nil
 	}
 	writeProgress(out, lang, "Stopping %s (PID %d)…\n", "正在停止 %s（PID %d）…\n", alias, rec.PID)
 	stopProcessGroup(rec.PID, 10*time.Second)
-	delete(store.Processes, alias)
-	if err := store.save(root); err != nil {
+	if err := updatePIDStore(ctx, root, func(cur *pidStore) error {
+		delete(cur.Processes, alias)
+		return nil
+	}); err != nil {
 		return err
 	}
 	writeProgress(out, lang, "Stopped %s.\n", "已停止 %s。\n", alias)
@@ -389,9 +509,13 @@ func Down(ctx context.Context, root string, clean bool, lang locale.Language, ou
 			writeProgress(out, lang, "Stopping %s (PID %d)…\n", "正在停止 %s（PID %d）…\n", alias, rec.PID)
 			stopProcessGroup(rec.PID, 10*time.Second)
 		}
-		delete(store.Processes, alias)
 	}
-	_ = store.save(root)
+	_ = updatePIDStore(ctx, root, func(cur *pidStore) error {
+		for _, alias := range order {
+			delete(cur.Processes, alias)
+		}
+		return nil
+	})
 
 	if _, err := os.Stat(composeFilePath(root)); err == nil {
 		writeProgress(out, lang, "Stopping local infra containers…\n", "正在停止本地基础设施容器…\n")
@@ -624,10 +748,6 @@ func buildGoBinaryWithWork(ctx context.Context, goRoot, goWork, workDir, pkg, ou
 	return nil
 }
 
-func buildSDKEnv(goRoot string) []string {
-	return buildSDKEnvWithGoWork(goRoot, "off")
-}
-
 func buildSDKEnvWithGoWork(goRoot, goWork string) []string {
 	if goWork == "" {
 		goWork = "off"
@@ -663,7 +783,7 @@ func buildAndStartService(ctx context.Context, root, goRoot string, m Manifest, 
 	if prev.PID > 0 && processAlive(prev.PID) {
 		stopProcessGroup(prev.PID, 10*time.Second)
 	}
-	if err := os.Rename(stagePath, binPath); err != nil {
+	if err := replaceBinary(stagePath, binPath); err != nil {
 		_ = os.Remove(stagePath)
 		return ProcessRecord{}, err
 	}
@@ -720,7 +840,7 @@ func buildAndStartGateway(ctx context.Context, root, goRoot string, m Manifest, 
 	if prev.PID > 0 && processAlive(prev.PID) {
 		stopProcessGroup(prev.PID, 10*time.Second)
 	}
-	if err := os.Rename(stagePath, binPath); err != nil {
+	if err := replaceBinary(stagePath, binPath); err != nil {
 		_ = os.Remove(stagePath)
 		return ProcessRecord{}, err
 	}

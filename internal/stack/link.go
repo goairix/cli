@@ -265,10 +265,17 @@ func LinkPeerAPI(ctx context.Context, root, caller, peer string, opts LinkOption
 	), caller, peer, peerAPIMod, reqVer, filepath.Base(workPath), caller)
 
 	if latestTag == "" {
-		_, _ = fmt.Fprintf(out, lang.Text(
-			"Note: %s has no released `api/v*` tag yet, so `v0.0.0` is used locally via go.work.\nBefore pushing %s to CI/production, run `goairix proto release` in %s and then `goairix stack proto sync`.\n",
-			"提示：%s 尚未发布 `api/v*` 契约标签，本地开发通过 go.work 使用 `v0.0.0` 占位；\n合入主干或 CI 构建前，请先在 %s 执行 `goairix proto release` 打标，再在工作区运行 `goairix stack proto sync` 升级版本。\n",
-		), peer, caller, peer)
+		if lang == locale.Chinese {
+			_, _ = fmt.Fprintf(out,
+				"提示：%s 尚未发布 `api/v*` 契约标签，本地开发通过 go.work 使用 `v0.0.0` 占位；\n合入主干或 CI 构建前，请先在 %s 执行 `goairix proto release` 打标，再在工作区运行 `goairix stack proto sync` 升级版本。\n",
+				peer, peer,
+			)
+		} else {
+			_, _ = fmt.Fprintf(out,
+				"Note: %s has no released `api/v*` tag yet, so `v0.0.0` is used locally via go.work.\nBefore pushing %s to CI/production, run `goairix proto release` in %s and then `goairix stack proto sync`.\n",
+				peer, caller, peer,
+			)
+		}
 	}
 
 	if m.EtcdEnabled() && !opts.Static {

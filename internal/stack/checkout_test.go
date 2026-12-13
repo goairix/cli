@@ -20,6 +20,10 @@ func fixtureGit(t *testing.T, dir string, args ...string) string {
 	return strings.TrimSpace(string(out))
 }
 
+func fileRepoURL(dir string) string {
+	return "file:///" + strings.TrimPrefix(filepath.ToSlash(dir), "/")
+}
+
 func TestCheckoutMissingServiceBranch(t *testing.T) {
 	base := t.TempDir()
 	remote, root := filepath.Join(base, "upstream"), filepath.Join(base, "dao")
@@ -33,7 +37,7 @@ func TestCheckoutMissingServiceBranch(t *testing.T) {
 	fixtureGit(t, remote, "-c", "user.name=Fixture", "-c", "user.email=fixture@local", "commit", "-qm", "dev")
 	rev := fixtureGit(t, remote, "rev-parse", "HEAD")
 	fixtureGit(t, remote, "switch", "-q", "main")
-	source := "file://" + filepath.ToSlash(remote)
+	source := fileRepoURL(remote)
 	writeTestFile(t, filepath.Join(root, ManifestFile), "schemaVersion: 2\nname: dao\nservices:\n  passport:\n    path: ./projects/passport/\n    repo: "+source+"\n    branch: feature/dev\n")
 	m, err := Load(root)
 	if err != nil {
@@ -79,7 +83,7 @@ func TestMissingCheckoutBoundariesAndRetry(t *testing.T) {
 	fixtureGit(t, remote, "init", "-q", "-b", "dev")
 	fixtureGit(t, remote, "-c", "user.name=Test", "-c", "user.email=test@local", "commit", "--allow-empty", "-qm", "unrelated repository")
 	fixtureGit(t, remote, "tag", "tag-only")
-	base := Service{Path: "passport", Repo: "file://" + filepath.ToSlash(remote), Branch: "dev"}
+	base := Service{Path: "passport", Repo: fileRepoURL(remote), Branch: "dev"}
 	for _, bad := range []string{"../outside", ".git/project", ".agents/skills/passport", "local/passport", ".goairix/passport"} {
 		s := base
 		s.Path = bad
