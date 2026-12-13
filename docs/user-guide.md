@@ -6,13 +6,15 @@
 
 ## 安装与命令速查
 
-生成服务需要 macOS、Linux 或 Windows x64、Git，以及能下载 Go 模块和生成工具的网络或缓存。服务模板要求 Go 1.26.11 或更高版本。纯本机静态联调多个微服务**无需 Docker**；仅在启用本地单节点 `etcd`（或可选 `etcd-manager` UI）时需要运行中的 Docker 与 `docker compose`。
+生成服务需要 macOS、Linux 或 Windows x64、Git，以及能下载 Go 模块和生成工具的网络或缓存。服务模板要求 Go 1.26.11 或更高版本。纯本机静态联调多个微服务**无需 Docker**；仅在启用本地单节点 `etcd` 或可选本地开发中间件（`postgres` / `mysql` / `redis` / `rabbitmq` / `minio`）时需要运行中的 Docker 与 `docker compose`。
 
 ```sh
 go install github.com/goairix/cli/cmd/goairix@latest
 goairix version
 goairix help
 ```
+
+也可直接从 [GitHub Releases](https://github.com/goairix/cli/releases) 下载对应平台的预编译二进制（`goairix-<os>-<arch>` / `goairix-windows-amd64.exe`），并通过 `SHA256SUMS` 与 `gh attestation verify goairix-<os>-<arch> --repo goairix/cli` 校验完整性与构建溯源。
 
 安装位置由 `go env GOBIN` 决定。该值为空时，将 `$(go env GOPATH)/bin` 加入 `PATH`。`goairix version` 同时显示 CLI 版本、内置模板版本、SHA-256 和对应的 app 提交。
 
@@ -22,6 +24,7 @@ goairix help
 | 任意目录 | `goairix version [--json]` | 查看 CLI 和模板版本（可选 JSON 输出） |
 | 任意已有目录 | `goairix skill install [--dir <path>] [--update]` | 安装或覆盖升级项目级 AI 技能，默认写入当前目录 |
 | 任意目录 | `goairix doctor [--json]` | 诊断本机开发工具链（Go/Git/wire/golangci-lint/buf/Docker） |
+| 任意目录 | `goairix context [--json]` | 输出当前工作区或服务的聚合只读上下文快照（适合 AI Agent 一次获取全局状态） |
 | 服务的父目录 | `goairix new <name> --go-module <path> [--components <list>] [--dry-run]` | 创建一个独立服务 |
 | 服务根目录 | `goairix add <component...> [--dry-run]` | 追加一个或多个组件 |
 | 服务根目录 | `goairix upgrade [--dry-run]` | 基于三方合并将服务框架层安全升级到最新模板（保护业务改动） |
@@ -41,6 +44,7 @@ goairix help
 | stack 根目录 | `goairix stack restart <alias\|gateway>` | 秒级重新编译并重启单个服务或托管网关 |
 | stack 根目录 | `goairix stack status [--json]` | 查看工作区服务运行状态、本地端口、路由与 Git 状态 |
 | stack 根目录 | `goairix stack routes [--json]` | 查看网关 HTTP 路由映射、服务直连端口与 gRPC 调用拓扑 |
+| stack 根目录 | `goairix stack context [--json]` | 输出工作区完整只读上下文快照（状态、路由、组件、Proto 契约、规范体检与告警） |
 | stack 根目录 | `goairix stack logs [target] [-f\|--follow] [--tail <n>]` | 查看单个服务、网关、本地中间件或聚合日志 |
 | stack 根目录 | `goairix stack link [<caller> <peer>] [--static] [--unlink]` | 一键关联/解除跨服务 `api` 契约（通过工作区 `go.work` 解析，不污染服务 `go.mod`） |
 | stack 根目录 | `goairix stack proto status [--json]` / `sync [peer...] [--dry-run]` | 查看全工作区 Proto 契约版本状态，并批量对齐调用方 `go.mod` 到最新 `api/v*` 标签 |
