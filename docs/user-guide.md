@@ -25,22 +25,31 @@ goairix help
 | 服务的父目录 | `goairix new <name> --go-module <path> [--components <list>] [--dry-run]` | 创建一个独立服务 |
 | 服务根目录 | `goairix add <component...> [--dry-run]` | 追加一个或多个组件 |
 | 服务根目录 | `goairix upgrade [--dry-run]` | 基于三方合并将服务框架层安全升级到最新模板（保护业务改动） |
-| 服务根目录 | `goairix module add <name> [--dry-run] [--no-wire]` | 创建 DDD 业务模块并自动注册到 `internal/di/module.go` |
+| 服务根目录 | `goairix module add <name> [--with-repo] [--dry-run] [--no-wire]` | 创建 DDD 业务模块（含仓储层）并自动注册到 `internal/di/module.go` |
+| 服务根目录 | `goairix proto new <name> [--dry-run] [--no-gen]` | 创建符合 Buf 规范的 gRPC Proto 契约并自动生成代码 |
 | 服务根目录 | `goairix dev [--config <path>] [--no-watch]` | 本机热重载运行当前服务 |
-| 服务根目录 | `goairix gen` | 统一执行 Wire 与（若启用 `grpc-server`）Buf Proto 生成 |
-| 服务根目录 | `goairix check [--json]` | 检查 DDD 分层依赖红线、模板版本、AI 技能与 Hooks 状态 |
-| stack 的父目录 | `goairix stack init <name> [--go-module-prefix <prefix>]` | 创建本地多微服务开发工作区清单（`schemaVersion: 2`） |
-| stack 根目录 | `goairix stack service add <path> [--as <alias>] [--repo ... --branch ...] [--dry-run]` | 登记已有服务 |
-| stack 根目录 | `goairix stack service new <name> [--go-module <path>] [--components <list>] [--dir <path>] [--dry-run]` | 生成服务并登记 |
-| stack 根目录 | `goairix stack service remove <alias>` | 从清单移除服务登记（保留源码目录） |
-| stack 根目录 | `goairix stack sync` | 拉齐工作区中缺失的服务/网关 Git 仓库 |
-| stack 根目录 | `goairix stack up [alias...] [--exclude <list>] [--watch]` | 本机原生启动工作区服务与网关（`--watch` 开启热重载） |
+| 服务根目录 | `goairix gen` | 统一执行 Buf Proto（若启用 `grpc-server`）与 Wire 代码生成 |
+| 服务根目录 | `goairix check [--staged] [--json]` | 检查 DDD 分层依赖红线（`--staged` 已接入 `pre-commit`）、模板与规范状态 |
+| stack 的父目录 | `goairix stack init <name> [--go-module-prefix <prefix>] [--go-proxy <url>] [--infra <list>]` | 创建本地多微服务开发工作区清单（`schemaVersion: 2`）与工作区 `AGENTS.md`/`GEMINI.md`/`CLAUDE.md` |
+| stack 根目录 | `goairix stack service add <path> [--as <alias>] [--repo ... --branch ...] [--dry-run]` | 登记已有服务并同步工作区拓扑 |
+| stack 根目录 | `goairix stack service new <name> [--go-module <path>] [--components <list>] [--dir <path>] [--dry-run]` | 生成服务、完成首次提交、登记并同步工作区拓扑 |
+| stack 根目录 | `goairix stack service remove <alias>` | 从清单移除服务登记（保留源码目录）并同步工作区拓扑 |
+| stack 根目录 | `goairix stack sync` | 拉齐缺失的服务/网关 Git 仓库，并刷新工作区 `AGENTS.md` 拓扑 |
+| stack 根目录 | `goairix stack up [alias...] [--exclude <list>] [--watch]` | 本机原生启动工作区服务、中间件与网关（`--watch` 开启热重载控制台） |
+| stack 根目录 | `goairix stack dash [alias...] [--tail <n>]` | 打开全屏交互式分栏控制台（实时日志折行/分页器、路由、配置、中间件与启停） |
 | stack 根目录 | `goairix stack restart <alias\|gateway>` | 秒级重新编译并重启单个服务或托管网关 |
 | stack 根目录 | `goairix stack status [--json]` | 查看工作区服务运行状态、本地端口、路由与 Git 状态 |
-| stack 根目录 | `goairix stack logs [target] [-f\|--follow] [--tail <n>]` | 查看单个服务、网关、etcd 或聚合日志 |
+| stack 根目录 | `goairix stack routes [--json]` | 查看网关 HTTP 路由映射、服务直连端口与 gRPC 调用拓扑 |
+| stack 根目录 | `goairix stack logs [target] [-f\|--follow] [--tail <n>]` | 查看单个服务、网关、本地中间件或聚合日志 |
+| stack 根目录 | `goairix stack link [<caller> <peer>] [--static] [--unlink]` | 一键关联/解除跨服务本地 `api` 契约（etcd 下默认零配置发现） |
+| stack 根目录 | `goairix stack ide <vscode\|goland\|all> [--open]` | 生成 VS Code / GoLand 断点调试配置（`--open` 自动打开工作区） |
+| stack 根目录 | `goairix stack open [gateway\|etcd\|rabbitmq\|minio]` | 打开网关或中间件 Web 控制台并打印登录凭据 |
+| stack 根目录 | `goairix stack shell <postgres\|mysql\|redis> [alias]` | 直接进入本地中间件交互终端（自动选库） |
 | stack 根目录 | `goairix stack env <alias\|gateway> [--format shell\|env\|json]` | 输出供本机独立运行或 IDE 断点调试使用的参数和环境变量 |
 | stack 根目录 | `goairix stack test\|lint\|gen [alias...]` | 批量对工作区全部或指定服务运行测试、Lint 或代码生成 |
 | stack 根目录 | `goairix stack check [--json]` | 全工作区巡检 DDD 分层合规性、模板版本与 `goairix/*` 依赖漂移 |
+| stack 根目录 | `goairix stack upgrade [alias...] [--dry-run]` | 批量将工作区内服务安全升级到最新对齐 `app` 的模板 |
+| stack 根目录 | `goairix stack deps sync [alias...] [--dry-run]` | 统一对齐工作区内全部服务的 `github.com/goairix/*` 依赖版本 |
 | stack 根目录 | `goairix stack down [--clean]` | 停止本地进程与底座（`--clean` 同时清理本地数据与缓存） |
 
 交互模式按回车接受方括号中的默认值，可用退格键修改输入，按 Ctrl+C 退出向导。自动化脚本使用完整参数。表中 `[ ]` 表示可选参数，执行时省略方括号。
@@ -90,14 +99,16 @@ goairix completion powershell | Out-String | Invoke-Expression
 
 输入完整命令后留一个空格再按 **Tab**，可补全子命令、组件名、`stack up / restart / logs / env / service remove` 中的服务别名以及 `--exclude` / `--format` 选项值。
 
-### 让 AI agent 使用 CLI
+### 让 AI agent 使用 CLI 与理解工作区
 
-`goairix new`、`goairix stack init` 和 `goairix stack service new` 都会把技能安装到新项目根目录的 `.agents/skills/goairix-cli/SKILL.md`。[查看技能内容](../skills/goairix-cli/SKILL.md)
+- **CLI 技能**：`goairix new`、`goairix stack init` 和 `goairix stack service new` 都会把技能安装到项目根目录的 `.agents/skills/goairix-cli/SKILL.md`。[查看技能内容](../skills/goairix-cli/SKILL.md)
+- **工作区级指南与拓扑**：`goairix stack init` 会在工作区根目录生成独立的 `AGENTS.md`（面向整个工作区，与单个服务内部的 `AGENTS.md` 区分开）以及分别引用 `@./AGENTS.md` 的 `GEMINI.md` 和 `CLAUDE.md`。其中 `<!-- goairix:topology:start -->` 至 `<!-- goairix:topology:end -->` 标记块由 CLI 在 `stack service new/add/remove`、`stack link`、`stack sync` 时自动更新服务列表、中间件与调用拓扑，标记块外的团队自定义说明不会被覆盖。
 
-在已有目录中可以单独安装：
+在已有目录中可以单独安装或升级 CLI 技能：
 
 ```sh
 goairix skill install
+goairix skill install --update
 goairix skill install --dir ./catalog
 ```
 
@@ -117,6 +128,8 @@ GOWORK=off go run .
 ```
 
 在另一个终端请求 `curl -sS 'http://127.0.0.1:8080/v1/hello?name=Goairix'`。
+
+> 新建服务时会自动执行 `git init -b main`、安装 Git hooks；若本机已配置 Git 身份（`user.name` / `user.email`），会自动完成干净的首次提交（`chore(init): initialize <name> service`，本地 `.goairix.local.mk` 已被忽略），避免新建完出现大量未跟踪文件。
 
 | 生成项目中的路径 | 开发时在哪里改 |
 | --- | --- |
@@ -160,7 +173,18 @@ goairix module add user --dry-run
 goairix module add user
 ```
 
-生成内容覆盖领域层、应用层、对应协议适配器及 `internal/di/modules/user.go`，并自动通过 AST 将 `modules.UserModuleSet` 注册到 `internal/di/module.go`（默认自动尝试执行 `wire`，可用 `--no-wire` 跳过）。
+生成内容覆盖领域层、应用层、对应协议适配器及 `internal/di/modules/user.go`，并自动通过 AST 将 `modules.UserModuleSet` 注册到 `internal/di/module.go`（默认自动尝试执行 `wire`，可用 `--no-wire` 跳过）。启用 `database` 组件时会自动生成领域仓储接口、持久化实体与 SQL 仓储实现并注入应用服务；未启用 `database` 时可传 `--with-repo` 生成内存仓储桩。
+
+### 新增 gRPC Proto 契约
+
+在启用了 `grpc-server` 的服务根目录运行：
+
+```sh
+goairix proto new account --dry-run
+goairix proto new account
+```
+
+命令会在 `api/proto/account/v1/` 生成符合 Buf 规范的 `.proto` 文件（文件名带项目唯一前缀以避免跨服务 Proto 描述符冲突），并自动执行 `goairix gen` 生成 Go 绑定代码。
 
 ## 日常开发与规范治理
 
@@ -234,7 +258,8 @@ infra:
 gateway:
   enabled: true
   listen: "127.0.0.1:8080"
-  discovery: static      # static | registry
+  discovery: registry    # registry | static（开启 etcd 时推荐 registry）
+  configMode: etcd       # etcd | local（开启 etcd 时默认 etcd）
 
 services:
   order:
@@ -242,16 +267,63 @@ services:
     repo: git@github.com:your-team/order.git
     branch: dev
     route: /api/order    # 简写路由（默认 stripPrefix: true）
+    configMode: etcd
     envFile: local/order.env
     overrideFile: local/order.override.yaml
-    grpcClients:
-      user:
-        target: user     # 自动解析为同工作区 user 服务的本地 gRPC 地址
+    # 开启 etcd 注册中心后无需手写 grpcClients，业务代码直接 clients.Dial("user.<Service>") 即可零配置发现；
+    # 仅在未开 etcd 的纯静态模式或需要显式覆盖目标地址时配置：
+    # grpcClients:
+    #   user:
+    #     target: user
   user:
     path: ./user
     repo: git@github.com:your-team/user.git
     branch: dev
+    route: /api/user
+    configMode: etcd
 ```
+
+### 跨服务 gRPC 联调（零配置服务发现）
+
+在工作区根目录运行 `goairix stack link` 一键配置跨服务本地 `api` 模块 `replace`：
+
+```sh
+# 关联 order -> user 的本地 api 契约（开启 etcd 时零配置发现，无需写 grpcClients）
+goairix stack link order user
+
+# 纯静态模式（或强制固定直连）可加 --static 写入 grpcClients
+goairix stack link order user --static
+
+# 查看当前工作区所有本地 api 链接 / 移除链接
+goairix stack link
+goairix stack link order user --unlink
+```
+
+开启本地 `etcd` 后，工作区会自动向带 `registry` 或 `grpc-client` 组件的服务注入 `etcd.grpc` 配置。`order` 业务代码直接调用 `clients.Dial("user.UserService")`（底层由 `rpc.ClientPool` 懒发现并复用连接池），无需在 `goairix.stack.yaml` 填 `grpcClients`，也无需修改 `cmd/app/app.go`。
+
+### 全屏交互式控制台（`stack dash`）与实用工具
+
+```sh
+# 打开全屏分栏控制台（随时可 q 退出，不影响后台运行的服务）
+goairix stack dash
+
+# 查看网关路由、服务直连端口与 gRPC 调用拓扑
+goairix stack routes
+
+# 打开 Web 控制台（自动打印账号密码）
+goairix stack open etcd
+goairix stack open rabbitmq
+
+# 直连本地数据库 / Redis 交互终端（支持按服务名自动选库）
+goairix stack shell postgres order
+goairix stack shell redis
+
+# 批量升级工作区服务模板 / 对齐 goairix/* 依赖版本
+goairix stack upgrade --dry-run
+goairix stack deps sync --dry-run
+```
+
+`stack dash` 常用快捷键：`↑↓/jk` 或 `0-9` 切换服务/中间件，`Tab` 切换右侧视图（日志 / 路由 / 配置与环境 / 中间件），`/` 搜索日志，`E` 仅看 ERROR/WARN，`w` 开关自动折行，`<`/`>` 水平滚动，`g`/`G` 跳顶/回底，`v` 用系统分页器（`less`）查看全量原始日志文件，`r`/`u`/`x` 重启/启动/停止选中服务，`o` 打开 Web 控制台，`?` 查看帮助，`q` 退出。
 
 ### 登记、新建、移除与同步服务
 
@@ -299,13 +371,13 @@ goairix stack down --clean
 想在 GoLand / VS Code 中对工作区内的 `order` 服务直接打断点调试，同时让 `gateway` 和 `user` 照常运行：
 
 ```sh
-# 1. 启动除 order 之外的全部服务与网关（order 的端口和网关路由仍会自动就绪）
-goairix stack up --exclude order
+# 1. 一键生成 IDE 调试配置（.run/ 与 .vscode/launch.json 已自动加入工作区 .gitignore）
+#    加 --open 可直接用 GoLand / VS Code 打开整个工作区
+goairix stack ide goland --open
+# 或：goairix stack ide vscode --open
 
-# 2. 查看 order 接入当前工作区所需的 -config 参数和环境变量
-goairix stack env order
-# 或输出为 JSON / env 格式：
-goairix stack env order --format json
+# 2. 启动除 order 之外的全部服务与网关（order 的端口和网关路由仍会自动就绪）
+goairix stack up --exclude order
 ```
 
-在 IDE 的 Run/Debug Configuration 中填入输出的 `-config` 参数和环境变量后直接启动 Debug，`goairix stack status` 会将其识别为 `external/IDE`（外部/IDE 运行中），发往网关的请求会直接命中 IDE 断点。
+随后在 IDE 右上角直接选择生成的 `goairix-order` 配置点击 Debug 即可。如果需要在其他工具中手动配置，可运行 `goairix stack env order [--format json|env|shell]` 获取完整的 `-config` 参数和环境变量。IDE 启动后，`goairix stack status` 会将其识别为 `external/IDE`（外部/IDE 运行中），发往网关的请求会直接命中 IDE 断点。

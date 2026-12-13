@@ -19,12 +19,12 @@
 | 诊断本机开发工具链（Go / Git / wire / lint / buf / Docker） | `goairix doctor [--json]` |
 | 初始化并管理本地多微服务开发工作区（清单、多仓库同步、本机联调） | `goairix stack` |
 | 启动工作区（结束后展示摘要面板；`--watch` 开启热重载 + 彩色聚合日志快捷键控制台） | `goairix stack up` |
-| 进入独立交互式开发控制台（彩色聚合日志、过滤、快捷重启/查状态/查路由） | `goairix stack dash` |
+| 进入交互式全屏分栏控制台（实时日志折行/水平滚动/`v` 分页器、路由、配置、中间件、快捷启停） | `goairix stack dash` |
 | 秒级重新编译并重启单个服务或托管网关 | `goairix stack restart <alias\|gateway>` |
-| 一键生成 VS Code / GoLand 断点调试配置或输出调试环境变量 | `goairix stack ide <vscode\|goland\|all>` / `goairix stack env` |
+| 一键生成 VS Code / GoLand 断点调试配置（`--open` 自动打开）或输出调试环境变量 | `goairix stack ide <vscode\|goland\|all> [--open]` / `goairix stack env` |
 | 打开网关/中间件控制台（打印账号密码）或直连 `psql`/`mysql`/`redis-cli` | `goairix stack open` / `goairix stack shell` |
 | 查看工作区完整 HTTP 路由映射、直连端口与 gRPC 调用拓扑 | `goairix stack routes [--json]` |
-| 跨服务本地 `api` 契约一键链接/解绑（自动写 `replace` 与 `grpcClients`） | `goairix stack link [<caller> <peer>] [--unlink]` |
+| 跨服务本地 `api` 契约一键链接/解绑（开启 etcd 时零配置发现；静态直连可加 `--static`） | `goairix stack link [<caller> <peer>] [--static] [--unlink]` |
 | 跨服务批量测试、Lint、代码生成、巡检、模板三方升级与 `goairix/*` 依赖版本对齐 | `goairix stack test\|lint\|gen\|check\|upgrade\|deps sync` |
 | 查看工作区各服务运行状态、本地端口、路由与 Git 分支状态 | `goairix stack status [--json]` |
 | 查看单服务、网关、本地中间件或聚合日志 | `goairix stack logs [target]` |
@@ -45,6 +45,8 @@
 - **本机原生运行**：托管网关和各业务服务均直接在本机编译运行，统一使用 `127.0.0.1` 自动分配的稳定端口，秒级重载且天然支持 GoLand / VS Code 断点调试。
 - **纯静态联调零 Docker 依赖，按需启用单节点开发中间件**：在 `goairix.stack.yaml` 的 `infra` 下可按需开启单节点本地容器（`etcd`、`postgres`、`mysql`、`redis`、`rabbitmq`、`minio`，均默认关闭，支持自定义镜像与 `external: true` 连接已有外部实例）；PostgreSQL / MySQL 就绪后自动按服务名建库并注入连接配置；`etcd-manager` UI 默认关闭（`infra.etcd.ui: true` 开启）。
 - **本地文件即真相**：修改服务本地配置或 `overrideFile` 后执行 `goairix stack restart <alias>` 即可生效（启用 etcd 配置模式时自动同步，托管网关在启用 etcd 时默认自动同步到配置中心）；工作区顶层支持统一配置 `goProxy`（`stack init --go-proxy`）。
+- **零配置 gRPC 服务发现**：开启本地 `etcd` 后，通过 `goairix stack link <caller> <peer>` 链接本地 `api` 契约，业务代码直接 `clients.Dial("<peer>.<Service>")` 即可基于 `rpc.ClientPool` 自动发现并缓存连接，无需手配 `grpcClients`（静态模式可传 `--static`）。
+- **AI Agent 友好的工作区上下文**：`stack init` 自动生成工作区级 `AGENTS.md`（内置自动维护的服务拓扑块，不覆盖用户自定义说明）及 `GEMINI.md` / `CLAUDE.md`（`@./AGENTS.md`），并在 `stack service new/add/remove`、`stack link`、`stack sync` 时自动更新拓扑；新建服务自动完成干净的首次 Git 提交。
 
 [本地多微服务工作区指南](docs/user-guide.md#本地多微服务工作区)
 
