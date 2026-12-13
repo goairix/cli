@@ -81,7 +81,7 @@ jobs:
 
       - name: Download Windows artifact
         if: ${{ env.NOTES_ONLY != '1' }}
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: windows-amd64
           path: dist
