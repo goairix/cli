@@ -32,7 +32,7 @@ const stackHelpZH = `用法：goairix stack <命令>
   status [--json]        查看工作区各服务的运行、端口与 Git 状态
   routes [--json]        查看网关 HTTP 路由表、直连端口与 gRPC 调用拓扑
   dash [别名...]         进入交互式开发控制台（彩色聚合日志 + 快捷键重启/过滤）
-  ide <vscode|goland|all> 一键生成 VS Code / GoLand 断点调试配置
+  ide <vscode|goland|all> [--open] 一键生成 IDE 断点调试配置（加 --open 自动打开工作区）
   open [目标]            打印账号并在浏览器打开中间件/网关控制台（gateway/etcd/rabbitmq/minio）
   shell <中间件> [别名]  一键进入本地或外部 postgres/mysql/redis 交互终端
   env <别名|gateway>     输出本机独立运行或 IDE 断点调试所需的参数和环境变量
@@ -325,10 +325,24 @@ func stackCommand(ctx context.Context, lang locale.Language, root string, args [
 		}
 		return nil
 	case "ide":
-		if len(args) != 2 || strings.HasPrefix(args[1], "-") {
+		var target string
+		openIDE := false
+		for _, a := range args[1:] {
+			switch {
+			case a == "--open":
+				openIDE = true
+			case strings.HasPrefix(a, "-"):
+				return errors.New(commandUsage(lang, "stack ide"))
+			case target == "":
+				target = a
+			default:
+				return errors.New(commandUsage(lang, "stack ide"))
+			}
+		}
+		if target == "" {
 			return errors.New(commandUsage(lang, "stack ide"))
 		}
-		res, err := stack.GenerateIDEConfigs(root, args[1])
+		res, err := stack.GenerateIDEConfigs(root, target)
 		if err != nil {
 			return err
 		}
@@ -340,7 +354,23 @@ func stackCommand(ctx context.Context, lang locale.Language, root string, args [
 				return err
 			}
 		}
-		_, err = fmt.Fprintln(out, lang.Text("Tip: run `goairix stack up --exclude <alias>` and start debugging that service in your IDE.", "提示：运行 `goairix stack up --exclude <服务别名>`，即可在 IDE 中直接对该服务打断点调试。"))
+		if openIDE {
+			if err := stack.OpenIDE(ctx, root, target); err != nil {
+				return err
+			}
+			if _, err := fmt.Fprintf(out, lang.Text("Launched IDE for workspace %s.\n", "已自动拉起 IDE 打开工作区：%s\n"), root); err != nil {
+				return err
+			}
+			_, err = fmt.Fprintln(out, lang.Text(
+				"Next: run `goairix stack up --exclude <alias>` (or stop the service with `x` in `stack dash`), then click Debug on `goairix: <alias>` in your IDE.",
+				"下一步：运行 `goairix stack up --exclude <服务别名>`（或在 `stack dash` 中按 x 停掉该服务），再在 IDE 右上角选择 `goairix: <服务别名>` 点击 Debug。",
+			))
+			return err
+		}
+		_, err = fmt.Fprintln(out, lang.Text(
+			"Next:\n  1. Open this workspace root directory in your IDE (or re-run with `--open`)\n  2. Run `goairix stack up --exclude <alias>` (or stop the service with `x` in `stack dash`), then click Debug on `goairix: <alias>`",
+			"使用步骤：\n  1. 在 IDE 中打开当前工作区根目录（或执行 `goairix stack ide "+target+" --open` 自动打开）\n  2. 运行 `goairix stack up --exclude <服务别名>`（或在 `stack dash` 中按 x 停掉该服务），在 IDE 右上角选择 `goairix: <服务别名>` 点击 Debug",
+		))
 		return err
 	case "open":
 		var target string

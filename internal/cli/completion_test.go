@@ -41,6 +41,7 @@ services:
 		{"proto new invoice --n", "--no-gen"},
 		{"module add user --w", "--with-repo"},
 		{"stack ide ", "all goland vscode"},
+		{"stack ide goland --o", "--open"},
 		{"stack open ", "etcd gateway"},
 		{"stack open --n", "--no-browser"},
 		{"stack shell ", "mysql postgres redis"},

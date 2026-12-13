@@ -121,6 +121,15 @@ func TestGenerateIDEConfigsVSCodeAndGoLand(t *testing.T) {
 	if !strings.Contains(string(gwXML), `$PROJECT_DIR$/gateway/cmd/gateway`) {
 		t.Fatalf("gateway XML missing cmd/gateway directory:\n%s", string(gwXML))
 	}
+	gi, err := os.ReadFile(filepath.Join(root, ".gitignore"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{".run/", ".vscode/launch.json"} {
+		if !strings.Contains(string(gi), want) {
+			t.Errorf(".gitignore missing %q:\n%s", want, string(gi))
+		}
+	}
 }
 
 func writeMinimalService(t *testing.T, dir, name, mod string, components []string) {

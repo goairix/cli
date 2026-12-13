@@ -230,8 +230,11 @@ var commandSpecs = map[string]commandSpec{
 		},
 	},
 	"stack ide": {
-		usage:        locale.Message{En: "goairix stack ide <vscode|goland|all>", Zh: "goairix stack ide <vscode|goland|all>"},
+		usage:        locale.Message{En: "goairix stack ide <vscode|goland|all> [--open]", Zh: "goairix stack ide <vscode|goland|all> [--open]"},
 		trailingHelp: true,
+		options: []optionSpec{
+			{name: "--open"},
+		},
 	},
 	"stack open": {
 		usage:        locale.Message{En: "goairix stack open [gateway|etcd|rabbitmq|minio] [--no-browser]", Zh: "goairix stack open [gateway|etcd|rabbitmq|minio] [--no-browser]"},

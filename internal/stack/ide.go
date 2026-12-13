@@ -2,12 +2,15 @@ package stack
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"encoding/xml"
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 
@@ -161,6 +164,9 @@ func GenerateIDEConfigs(root, target string) (IDEResult, error) {
 		if err := os.WriteFile(launchPath, append(out, '\n'), 0644); err != nil {
 			return IDEResult{}, err
 		}
+		if err := ensureWorkspaceGitignore(root, ".vscode/launch.json"); err != nil {
+			return IDEResult{}, err
+		}
 		res.Files = append(res.Files, filepath.ToSlash(filepath.Join(".vscode", "launch.json")))
 	}
 
@@ -191,10 +197,92 @@ func GenerateIDEConfigs(root, target string) (IDEResult, error) {
 				}
 			}
 		}
+		if err := ensureWorkspaceGitignore(root, ".run/"); err != nil {
+			return IDEResult{}, err
+		}
 	}
 
 	slices.Sort(res.Files)
 	return res, nil
+}
+
+// OpenIDE launches GoLand and/or VS Code on the workspace root directory.
+func OpenIDE(ctx context.Context, root, target string) error {
+	root, err := checkStackDirectory(root)
+	if err != nil {
+		return err
+	}
+	target = strings.ToLower(strings.TrimSpace(target))
+	switch target {
+	case "goland":
+		return launchGoLand(ctx, root)
+	case "vscode":
+		return launchVSCode(ctx, root)
+	case "all":
+		errGL := launchGoLand(ctx, root)
+		errVS := launchVSCode(ctx, root)
+		if errGL != nil && errVS != nil {
+			return errors.Join(errGL, errVS)
+		}
+		return nil
+	default:
+		return locale.Errorf("unsupported IDE target %q (choose vscode, goland, or all)", "不支持的 IDE 目标 %q（可选：vscode、goland 或 all）", target)
+	}
+}
+
+func launchGoLand(ctx context.Context, root string) error {
+	if bin, err := exec.LookPath("goland"); err == nil {
+		return exec.CommandContext(ctx, bin, root).Start()
+	}
+	if runtime.GOOS == "darwin" {
+		return exec.CommandContext(ctx, "open", "-a", "GoLand", root).Start()
+	}
+	if bin, err := exec.LookPath("goland.sh"); err == nil {
+		return exec.CommandContext(ctx, bin, root).Start()
+	}
+	return locale.Errorf("GoLand command not found in PATH; open %s manually in GoLand", "PATH 中未找到 GoLand 命令，请在 GoLand 中手动打开目录 %s", root)
+}
+
+func launchVSCode(ctx context.Context, root string) error {
+	if bin, err := exec.LookPath("code"); err == nil {
+		return exec.CommandContext(ctx, bin, root).Start()
+	}
+	if runtime.GOOS == "darwin" {
+		return exec.CommandContext(ctx, "open", "-a", "Visual Studio Code", root).Start()
+	}
+	return locale.Errorf("VS Code `code` command not found in PATH; open %s manually in VS Code", "PATH 中未找到 VS Code `code` 命令，请在 VS Code 中手动打开目录 %s", root)
+}
+
+func ensureWorkspaceGitignore(root string, patterns ...string) error {
+	p := filepath.Join(root, ".gitignore")
+	raw, err := os.ReadFile(p)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	existing := map[string]bool{}
+	for line := range strings.SplitSeq(string(raw), "\n") {
+		existing[strings.TrimSpace(line)] = true
+	}
+	var toAdd []string
+	for _, pat := range patterns {
+		if existing[pat] || existing["/"+pat] {
+			continue
+		}
+		toAdd = append(toAdd, pat)
+	}
+	if len(toAdd) == 0 {
+		return nil
+	}
+	var buf bytes.Buffer
+	buf.Write(raw)
+	if len(raw) > 0 && raw[len(raw)-1] != '\n' {
+		buf.WriteByte('\n')
+	}
+	for _, pat := range toAdd {
+		buf.WriteString(pat)
+		buf.WriteByte('\n')
+	}
+	return os.WriteFile(p, buf.Bytes(), 0644)
 }
 
 type golandComponent struct {
