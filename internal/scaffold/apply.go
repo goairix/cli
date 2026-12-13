@@ -278,7 +278,14 @@ func applyChanges(ctx context.Context, root string, c ChangeSet, validate func(c
 				}
 			}
 		}
+		stripGoWorkReplaces, err := stageWorkspaceGoWorkReplaces(canonical, candidate)
+		if err != nil {
+			return err
+		}
 		if err := validate(ctx, candidate); err != nil {
+			return err
+		}
+		if err := stripGoWorkReplaces(); err != nil {
 			return err
 		}
 		if len(c.modulePaths) > 0 {

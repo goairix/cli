@@ -191,7 +191,7 @@ func TestInfraMiddlewareComposeAndConfigSynthesis(t *testing.T) {
 		t.Fatal(err)
 	}
 	composeStr := string(composeRaw)
-	for _, want := range []string{"  etcd:\n", "  postgres:\n", "  redis:\n", "  minio:\n", "127.0.0.1:15432:5432", "127.0.0.1:16379:6379", "127.0.0.1:19000:9000"} {
+	for _, want := range []string{"  etcd:\n", "  postgres:\n", "  redis:\n", "  minio:\n", `user: "0:0"`, "127.0.0.1:15432:5432", "127.0.0.1:16379:6379", "127.0.0.1:19000:9000"} {
 		if !strings.Contains(composeStr, want) {
 			t.Errorf("compose.yaml missing %q:\n%s", want, composeStr)
 		}

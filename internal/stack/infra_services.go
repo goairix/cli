@@ -98,6 +98,7 @@ func addLocalMiddlewareComposeServices(doc *composeDoc, m Manifest, ports Alloca
 		vol := proj + "-minio-data"
 		doc.Services["minio"] = map[string]any{
 			"image":   mi.EffectiveImage(),
+			"user":    "0:0", // Ensure named volume /data is writable across both minio/minio and non-root alpine/minio images.
 			"command": []string{"server", "/data", "--console-address", ":9001"},
 			"environment": map[string]string{
 				"MINIO_ROOT_USER":     mi.EffectiveAccessKey(),
