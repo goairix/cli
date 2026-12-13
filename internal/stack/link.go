@@ -25,6 +25,7 @@ type LocalLink struct {
 // LinkOptions configures `goairix stack link`.
 type LinkOptions struct {
 	Unlink     bool
+	Static     bool // explicitly write static grpcClients binding even when etcd discovery is enabled
 	NoManifest bool
 	NoTidy     bool
 }
@@ -186,7 +187,12 @@ func LinkPeerAPI(ctx context.Context, root, caller, peer string, opts LinkOption
 	}
 	_, _ = fmt.Fprintf(out, lang.Text("Linked %s -> %s (%s => %s)\n", "已链接 %s -> %s（%s => %s）\n"), caller, peer, peerAPIMod, relAPI)
 
-	if !opts.NoManifest {
+	if m.EtcdEnabled() && !opts.Static {
+		_, _ = fmt.Fprintf(out, lang.Text(
+			"Tip: local etcd registry is enabled — call `clients.Dial(\"%s.<Service>\")` directly with zero config (pass `--static` to pin a fixed grpcClients target).\n",
+			"提示：当前工作区已开启本地 etcd 注册中心，业务代码可直接 `clients.Dial(\"%s.<Service>\")` 零配置发现，无需写 grpcClients（如需固定直连可加 `--static`）。\n",
+		), peerPlan.Name)
+	} else if !opts.NoManifest {
 		svc := m.Services[caller]
 		alreadyBound := false
 		for _, gt := range svc.GRPCClients {

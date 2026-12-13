@@ -144,6 +144,44 @@ func InspectRoutes(root string) (RoutesReport, error) {
 		}
 	}
 
+	// Also surface cross-service local api links (zero-config etcd discovery) that don't have explicit grpcClients entries.
+	if links, err := ListLocalLinks(root); err == nil && len(links) > 0 {
+		apiModToAlias := map[string]string{}
+		for _, s := range plan.Services {
+			if s.Module != "" {
+				apiModToAlias[strings.TrimSuffix(s.Module, "/")+"/api"] = s.Alias
+			}
+		}
+		for _, l := range links {
+			peerAlias, ok := apiModToAlias[l.Module]
+			if !ok || peerAlias == l.Caller {
+				continue
+			}
+			exists := false
+			for _, e := range report.GRPCEdges {
+				if e.From == l.Caller && e.To == peerAlias {
+					exists = true
+					break
+				}
+			}
+			if exists {
+				continue
+			}
+			ep := "discovery (etcd)"
+			if !m.EtcdEnabled() {
+				if tp := ports.Services[peerAlias]; tp.GRPC > 0 {
+					ep = fmt.Sprintf("127.0.0.1:%d", tp.GRPC)
+				}
+			}
+			report.GRPCEdges = append(report.GRPCEdges, GRPCEdgeInfo{
+				From:     l.Caller,
+				Key:      "api",
+				To:       peerAlias,
+				Endpoint: ep,
+			})
+		}
+	}
+
 	return report, nil
 }
 

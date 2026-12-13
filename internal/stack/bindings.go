@@ -328,7 +328,7 @@ func SynthesizeServiceConfig(root string, p WorkspacePlan, s ServicePlan, ports 
 			_ = put(doc, "gateway.enabled", false)
 		}
 	}
-	if s.HasComponent("registry") {
+	if s.HasComponent("registry") || s.HasComponent("grpc-client") {
 		if m.EtcdEnabled() {
 			_ = put(doc, "etcd.grpc.addr", etcdAddr)
 			_ = put(doc, "etcd.grpc.key_prefix", m.GRPCRegistryPrefix())

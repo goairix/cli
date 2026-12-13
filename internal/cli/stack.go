@@ -473,6 +473,8 @@ func stackCommand(ctx context.Context, lang locale.Language, root string, args [
 			switch {
 			case a == "--unlink":
 				opts.Unlink = true
+			case a == "--static":
+				opts.Static = true
 			case a == "--no-manifest":
 				opts.NoManifest = true
 			case a == "--no-tidy":

@@ -488,9 +488,9 @@ func addProto(ctx context.Context, lang locale.Language, root string, args []str
 		}
 	}
 	_, err = fmt.Fprintf(out, lang.Text(
-		"Tip: to call %s from another service in goairix.stack.yaml, add:\n  grpcClients:\n    %s: { target: %s }\n",
-		"提示：如需在工作区其他服务调用 %s，可在 goairix.stack.yaml 对应服务下添加：\n  grpcClients:\n    %s: { target: %s }\n",
-	), plan.ProtoService, args[1], plan.ServiceName)
+		"Tip: with etcd registry enabled, other services can call `clients.Dial(\"%s.%s\")` directly (zero config).\nFor static mode without etcd, bind `grpcClients.%s: { target: %s }` in goairix.stack.yaml.\n",
+		"提示：开启本地 etcd 注册中心后，其他服务可直接通过 `clients.Dial(\"%s.%s\")` 零配置发现调用，无需手配 grpcClients；\n纯静态模式（未开 etcd）可在 goairix.stack.yaml 添加 `grpcClients.%s: { target: %s }`。\n",
+	), plan.ServiceName, plan.ProtoService, args[1], plan.ServiceName)
 	return err
 }
 

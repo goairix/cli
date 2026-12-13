@@ -57,6 +57,7 @@ services:
 		{"stack deps sync --n", "--no-tidy"},
 		{"stack link ", "order user"},
 		{"stack link order ", "user"},
+		{"stack link order user --s", "--static"},
 		{"stack link order user --u", "--unlink"},
 		{"skill ", "install"},
 		{"completion ", "bash powershell zsh"},

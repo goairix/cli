@@ -74,7 +74,7 @@ func (p *stackPrompts) attachBindings(a stack.ServiceAttachment, tty bool) (stac
 			s.Route = nil
 		}
 	}
-	if a.HasGRPCClient {
+	if a.HasGRPCClient && !a.Manifest.EtcdEnabled() {
 		p.grpcTargets(a.Manifest, &s)
 	}
 	s.EnvFile = p.askValidated(p.lang.Text("Environment file relative to workspace (optional)", "环境变量文件（相对于工作区目录，可选）"), s.EnvFile, func(v string) (string, error) {
@@ -109,6 +109,12 @@ func (p *stackPrompts) showBindings(title string, a stack.ServiceAttachment, s s
 	} else {
 		fmt.Fprintf(&out, p.lang.Text("  Gateway route: %s -> %s (strip prefix: %t)\n", "  网关路由：%s -> %s（移除前缀：%t）\n"),
 			s.Route.Prefix, a.Name, s.Route.StripPrefix)
+	}
+	if a.HasGRPCClient && a.Manifest.EtcdEnabled() && len(s.GRPCClients) == 0 {
+		fmt.Fprintln(&out, p.lang.Text(
+			"  gRPC clients: auto-discovery via local etcd (zero-config)",
+			"  gRPC 客户端：通过本地 etcd 自动服务发现（零配置）",
+		))
 	}
 	_, err := fmt.Fprint(p.output, out.String())
 	return err

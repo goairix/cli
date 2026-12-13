@@ -7,10 +7,12 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -39,8 +41,9 @@ const (
 )
 
 const (
-	maxLogLinesPerTarget = 2000
+	maxLogLinesPerTarget = 5000
 	dashSidebarWidth     = 28
+	horizScrollStep      = 16
 )
 
 const (
@@ -120,7 +123,13 @@ type dashApp struct {
 	searchDraft string
 	searchQuery string
 	errorsOnly  bool
-	scrollOff   int // lines scrolled up from bottom (0 = follow)
+	wrapLines    bool
+	horizOff     int // horizontal column offset when wrapLines == false
+	scrollOff    int // visual lines scrolled up from bottom (0 = follow)
+	maxScroll    atomic.Int64
+	renderPaused atomic.Bool
+	drawMu       sync.Mutex
+	pagerPath    string
 	toast       string
 	toastAt     time.Time
 	toastIsErr  bool
@@ -154,6 +163,7 @@ func newDashApp(root string, m Manifest, plan WorkspacePlan, ports AllocatedPort
 		width:      120,
 		height:     34,
 		workspace:  m.Name,
+		wrapLines:  true,
 		logs:       map[string][]dashLogEntry{},
 		colorByKey: map[string]string{},
 		manifest:   m,
@@ -665,10 +675,55 @@ func (a *dashApp) handleEvent(ctx context.Context, ev keyEvent) bool {
 		a.scrollOff = 0
 	case ev.kind == "pgup" || (ev.kind == "char" && ev.r == '['):
 		a.scrollOff += 10
+		if m := int(a.maxScroll.Load()); m > 0 && a.scrollOff > m {
+			a.scrollOff = m
+		}
 	case ev.kind == "pgdn" || (ev.kind == "char" && ev.r == ']'):
 		a.scrollOff = max(0, a.scrollOff-10)
+	case ev.kind == "home" || (ev.kind == "char" && ev.r == 'g'):
+		if m := int(a.maxScroll.Load()); m > 0 {
+			a.scrollOff = m
+		} else {
+			a.scrollOff = maxLogLinesPerTarget
+		}
 	case ev.kind == "end" || (ev.kind == "char" && ev.r == 'G'):
 		a.scrollOff = 0
+	case ev.kind == "char" && (ev.r == 'w' || ev.r == 'W'):
+		a.wrapLines = !a.wrapLines
+		a.horizOff = 0
+		a.scrollOff = 0
+		if a.wrapLines {
+			a.toast = a.lang.Text("Log line wrapping: ON", "日志自动折行：开启")
+		} else {
+			a.toast = a.lang.Text("Log line wrapping: OFF (use < / > to scroll horizontally)", "日志自动折行：关闭（按 < / > 左右滚动）")
+		}
+		a.toastAt = time.Now()
+		a.toastIsErr = false
+	case ev.kind == "char" && (ev.r == '<' || ev.r == ','):
+		if !a.wrapLines {
+			a.horizOff = max(0, a.horizOff-horizScrollStep)
+		}
+	case ev.kind == "char" && (ev.r == '>' || ev.r == '.'):
+		if !a.wrapLines {
+			a.horizOff += horizScrollStep
+		}
+	case ev.kind == "char" && (ev.r == 'v' || ev.r == 'V'):
+		if curItem.kind != itemService && curItem.kind != itemGateway {
+			a.toast = a.lang.Text("Select a service or gateway first, then press 'v' to open its full log file", "请先选中具体服务或网关，再按 v 用系统分页器查看完整日志文件")
+			a.toastAt = time.Now()
+			a.toastIsErr = true
+			break
+		}
+		logPath := filepath.Join(a.root, ".goairix", "logs", curItem.alias+".log")
+		if _, err := os.Stat(logPath); err != nil {
+			a.toast = fmt.Sprintf(a.lang.Text("Log file not found: %s", "未找到日志文件：%s"), logPath)
+			a.toastAt = time.Now()
+			a.toastIsErr = true
+			break
+		}
+		a.pagerPath = logPath
+		a.mu.Unlock()
+		return true
 	case ev.kind == "char" && ev.r == '/':
 		a.activeTab = tabLogs
 		a.searchMode = true
@@ -937,8 +992,8 @@ func (a *dashApp) renderFrame() string {
 
 	// Footer hotkey bar
 	footer := a.lang.Text(
-		" ↑↓/jk Select  Tab View  r Restart  u Start  x Stop  / Search  E ErrOnly  o OpenUI  c Clear  ? Help  q Quit",
-		" ↑↓/jk 切换  Tab 视图  r 重启  u 启动  x 停止  / 搜索  E 仅看错误  o 打开页面  c 清屏  ? 帮助  q 退出",
+		" ↑↓/jk Select  Tab View  w Wrap  </> Horiz  v FullLog  / Search  E ErrOnly  r Restart  u/x Start/Stop  ? Help  q Quit",
+		" ↑↓/jk 切换  Tab 视图  w 折行  </> 水平滚  v 完整日志  / 搜索  E 错误  r 重启  u/x 启停  ? 帮助  q 退出",
 	)
 	buf.WriteString(ansiBgGray + ansiWhite + padDisplay(truncateDisplay(footer, w), w) + ansiReset + "\x1b[K")
 
@@ -1087,12 +1142,20 @@ func (a *dashApp) renderLogsTabLocked(width, height int) []string {
 		filtered = append(filtered, e)
 	}
 
-	// Sub-header bar showing filter/follow status.
+	// Sub-header bar showing filter/follow/wrap status.
 	modeBadge := ansiGreen + "[FOLLOW]" + ansiReset
 	if a.scrollOff > 0 {
 		modeBadge = fmt.Sprintf(ansiYellow+"[PAUSED -%d]"+ansiReset, a.scrollOff)
 	}
-	badges := fmt.Sprintf(" %s (%d/%d) %s", cur.label, len(filtered), len(entries), modeBadge)
+	wrapBadge := ansiCyan + "[WRAP]" + ansiReset
+	if !a.wrapLines {
+		if a.horizOff > 0 {
+			wrapBadge = fmt.Sprintf(ansiDim+"[NOWRAP +%d]"+ansiReset, a.horizOff)
+		} else {
+			wrapBadge = ansiDim + "[NOWRAP]" + ansiReset
+		}
+	}
+	badges := fmt.Sprintf(" %s (%d/%d) %s %s", cur.label, len(filtered), len(entries), modeBadge, wrapBadge)
 	if a.errorsOnly {
 		badges += " " + ansiRed + "[ERR/WARN]" + ansiReset
 	}
@@ -1103,6 +1166,7 @@ func (a *dashApp) renderLogsTabLocked(width, height int) []string {
 
 	avail := max(1, height-1)
 	if len(filtered) == 0 {
+		a.maxScroll.Store(0)
 		msg := a.lang.Text(" (no log lines yet — waiting for output…)", " （暂无日志输出，等待中…）")
 		if cur.kind == itemInfra {
 			msg = a.lang.Text(" (press 'r' to refresh container logs)", " （按 r 刷新中间件容器日志）")
@@ -1111,25 +1175,45 @@ func (a *dashApp) renderLogsTabLocked(width, height int) []string {
 		return lines
 	}
 
-	end := len(filtered) - a.scrollOff
-	if end < 1 {
-		end = min(len(filtered), avail)
-	}
-	start := max(0, end-avail)
-
-	for _, e := range filtered[start:end] {
+	// Build rendered visual rows (soft-wrapped or horizontally sliced).
+	visual := make([]string, 0, len(filtered))
+	for _, e := range filtered {
 		prefixPlain := ""
 		prefixColored := ""
 		if cur.kind == itemAll {
 			prefixPlain = "[" + e.alias + "] "
 			prefixColored = e.color + prefixPlain + ansiReset
 		}
+		clean := sanitizeLogLine(e.text)
 		bodyMax := max(4, width-displayWidth(prefixPlain)-1)
-		body := truncateDisplay(sanitizeLogLine(e.text), bodyMax)
-		bodyStyled := styleLogLine(body, a.searchQuery)
-		row := " " + prefixColored + bodyStyled
-		lines = append(lines, padANSI(row, width))
+		if a.wrapLines {
+			contIndent := "  "
+			if cur.kind == itemAll {
+				contIndent = strings.Repeat(" ", min(displayWidth(prefixPlain), max(2, width/4)))
+			}
+			contMax := max(4, width-displayWidth(contIndent)-1)
+			chunks := wrapDisplayWithCont(clean, bodyMax, contMax)
+			for i, ch := range chunks {
+				styled := styleLogChunk(ch, clean, a.searchQuery)
+				if i == 0 {
+					visual = append(visual, padANSI(" "+prefixColored+styled, width))
+				} else {
+					visual = append(visual, padANSI(" "+contIndent+styled, width))
+				}
+			}
+		} else {
+			sliced := sliceDisplayFrom(clean, a.horizOff, bodyMax)
+			styled := styleLogChunk(sliced, clean, a.searchQuery)
+			visual = append(visual, padANSI(" "+prefixColored+styled, width))
+		}
 	}
+
+	maxOff := max(0, len(visual)-avail)
+	a.maxScroll.Store(int64(maxOff))
+	scrollOff := min(a.scrollOff, maxOff)
+	end := len(visual) - scrollOff
+	start := max(0, end-avail)
+	lines = append(lines, visual[start:end]...)
 	return lines
 }
 
@@ -1238,7 +1322,9 @@ func (a *dashApp) renderHelpOverlayLocked(buf *strings.Builder, w, h int) {
 		a.lang.Text("  l / t / e / i      Jump to Logs / Routes / Env / Infra", "  l / t / e / i      直达 日志 / 路由 / 配置 / 中间件"),
 		a.lang.Text("  /                  Search logs (Enter apply, Esc clear)", "  /                  搜索日志（Enter 生效，Esc 清空）"),
 		a.lang.Text("  E                  Toggle ERROR/WARN lines only", "  E                  切换仅看 ERROR/WARN 日志"),
-		a.lang.Text("  PgUp/PgDn or [/]   Scroll logs (G = follow bottom)", "  PgUp/PgDn 或 [/]   翻页滚动日志（G 回到最新）"),
+		a.lang.Text("  PgUp/PgDn or [/]   Scroll logs (g top, G follow bottom)", "  PgUp/PgDn 或 [/]   翻页滚动日志（g 跳顶，G 回到最新）"),
+		a.lang.Text("  w / < >            Toggle line wrap / horizontal scroll", "  w / < >            开关日志自动折行 / 左右水平滚动"),
+		a.lang.Text("  v                  Open full raw log file in pager (less)", "  v                  用系统分页器（less）打开完整日志文件"),
 		a.lang.Text("  r / R              Restart selected / Restart ALL", "  r / R              重启选中服务 / 重启全部服务"),
 		a.lang.Text("  u / x              Start / Stop selected service (for IDE)", "  u / x              单独启动 / 停止选中服务（便于 IDE 调试）"),
 		a.lang.Text("  o                  Open Web UI in browser", "  o                  在浏览器打开对应 Web 控制台"),
@@ -1290,22 +1376,22 @@ func sanitizeLogLine(s string) string {
 	return strings.ReplaceAll(strings.ReplaceAll(s, "\r", ""), "\t", "  ")
 }
 
-func styleLogLine(line, query string) string {
+func styleLogChunk(chunk, fullLine, query string) string {
 	if query != "" {
-		lower := strings.ToLower(line)
+		lower := strings.ToLower(chunk)
 		qLower := strings.ToLower(query)
-		if idx := strings.Index(lower, qLower); idx >= 0 && idx+len(query) <= len(line) {
-			return line[:idx] + ansiHlMatch + line[idx:idx+len(query)] + ansiReset + line[idx+len(query):]
+		if idx := strings.Index(lower, qLower); idx >= 0 && idx+len(query) <= len(chunk) {
+			return chunk[:idx] + ansiHlMatch + chunk[idx:idx+len(query)] + ansiReset + chunk[idx+len(query):]
 		}
 	}
-	u := strings.ToUpper(line)
+	u := strings.ToUpper(fullLine)
 	switch {
 	case strings.Contains(u, "ERROR") || strings.Contains(u, "FATAL") || strings.Contains(u, "PANIC"):
-		return ansiRed + line + ansiReset
+		return ansiRed + chunk + ansiReset
 	case strings.Contains(u, "WARN"):
-		return ansiYellow + line + ansiReset
+		return ansiYellow + chunk + ansiReset
 	default:
-		return line
+		return chunk
 	}
 }
 
@@ -1352,6 +1438,76 @@ func truncateDisplay(s string, maxW int) string {
 		}
 		out.WriteRune(r)
 		w += rw
+	}
+	return out.String()
+}
+
+// wrapDisplayWithCont splits s into display-width-bounded lines without losing
+// characters. The first line fits within firstW columns and continuation lines
+// fit within contW columns (CJK double-width runes are respected).
+func wrapDisplayWithCont(s string, firstW, contW int) []string {
+	if firstW <= 0 {
+		firstW = 1
+	}
+	if contW <= 0 {
+		contW = 1
+	}
+	if s == "" {
+		return []string{""}
+	}
+	var chunks []string
+	var cur strings.Builder
+	w := 0
+	limit := firstW
+	for _, r := range s {
+		rw := runeDisplayWidth(r)
+		if w > 0 && w+rw > limit {
+			chunks = append(chunks, cur.String())
+			cur.Reset()
+			w = 0
+			limit = contW
+		}
+		cur.WriteRune(r)
+		w += rw
+	}
+	chunks = append(chunks, cur.String())
+	return chunks
+}
+
+// sliceDisplayFrom returns the visible substring starting at display column
+// colOff and spanning at most maxW display columns.
+func sliceDisplayFrom(s string, colOff, maxW int) string {
+	if maxW <= 0 {
+		return ""
+	}
+	if colOff < 0 {
+		colOff = 0
+	}
+	var out strings.Builder
+	col := 0
+	written := 0
+	for _, r := range s {
+		rw := runeDisplayWidth(r)
+		if col+rw <= colOff {
+			col += rw
+			continue
+		}
+		if col < colOff && col+rw > colOff {
+			// A wide rune straddles the left viewport boundary: pad 1 col.
+			out.WriteByte(' ')
+			written++
+			col += rw
+			if written >= maxW {
+				break
+			}
+			continue
+		}
+		if written+rw > maxW {
+			break
+		}
+		out.WriteRune(r)
+		written += rw
+		col += rw
 	}
 	return out.String()
 }
@@ -1422,18 +1578,30 @@ func (a *dashApp) runLoop(ctx context.Context, in io.Reader, tailLines int, extr
 	dashCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
-	restore := func() {}
-	if a.hasTTY {
-		if oldState, err := term.MakeRaw(a.termFD); err == nil {
-			// Enter alternate screen and hide cursor.
+	var oldState *term.State
+	enterAltScreen := func() {
+		a.drawMu.Lock()
+		defer a.drawMu.Unlock()
+		if !a.hasTTY {
+			return
+		}
+		if st, err := term.MakeRaw(a.termFD); err == nil {
+			oldState = st
 			_, _ = io.WriteString(a.out, "\x1b[?1049h\x1b[?25l")
-			restore = func() {
-				_, _ = io.WriteString(a.out, "\x1b[?25h\x1b[?1049l")
-				_ = term.Restore(a.termFD, oldState)
-			}
 		}
 	}
-	defer restore()
+	exitAltScreen := func() {
+		a.drawMu.Lock()
+		defer a.drawMu.Unlock()
+		if !a.hasTTY || oldState == nil {
+			return
+		}
+		_, _ = io.WriteString(a.out, "\x1b[?25h\x1b[?1049l")
+		_ = term.Restore(a.termFD, oldState)
+		oldState = nil
+	}
+	enterAltScreen()
+	defer exitAltScreen()
 
 	a.refreshSize()
 	a.refreshStatus()
@@ -1477,9 +1645,15 @@ func (a *dashApp) runLoop(ctx context.Context, in io.Reader, tailLines int, extr
 	go func() {
 		defer close(renderDone)
 		draw := func() {
-			if a.hasTTY {
-				_, _ = io.WriteString(a.out, a.renderFrame())
+			if !a.hasTTY || a.renderPaused.Load() {
+				return
 			}
+			frame := a.renderFrame()
+			a.drawMu.Lock()
+			if !a.renderPaused.Load() {
+				_, _ = io.WriteString(a.out, frame)
+			}
+			a.drawMu.Unlock()
 		}
 		draw()
 		for {
@@ -1496,7 +1670,61 @@ func (a *dashApp) runLoop(ctx context.Context, in io.Reader, tailLines int, extr
 		<-renderDone
 	}()
 
-	return a.readKeyLoop(dashCtx, cancel, in)
+	for {
+		keyCtx, cancelKey := context.WithCancel(dashCtx)
+		_ = a.readKeyLoop(keyCtx, cancelKey, in)
+		cancelKey()
+
+		a.mu.Lock()
+		pager := a.pagerPath
+		a.pagerPath = ""
+		a.mu.Unlock()
+		if pager == "" {
+			cancel()
+			return nil
+		}
+
+		// Temporarily suspend TUI to open the full raw log file in $PAGER / less.
+		a.renderPaused.Store(true)
+		exitAltScreen()
+		pagerErr := runLogPager(ctx, pager)
+		enterAltScreen()
+		a.renderPaused.Store(false)
+		a.refreshSize()
+		if pagerErr != nil {
+			a.setToast(fmt.Sprintf(a.lang.Text("Pager exited with error: %v", "分页器退出异常：%v"), pagerErr), true)
+		}
+		a.markDirty()
+	}
+}
+
+func runLogPager(ctx context.Context, logPath string) error {
+	var bin string
+	var args []string
+	if envPager := strings.Fields(os.Getenv("PAGER")); len(envPager) > 0 {
+		bin = envPager[0]
+		args = append(args, envPager[1:]...)
+		if filepath.Base(bin) == "less" {
+			hasR := slices.Contains(args, "-R")
+			if !hasR {
+				args = append(args, "-R")
+			}
+		}
+		args = append(args, logPath)
+	} else if path, err := exec.LookPath("less"); err == nil {
+		bin = path
+		args = []string{"-R", "+G", logPath}
+	} else if path, err := exec.LookPath("more"); err == nil {
+		bin = path
+		args = []string{logPath}
+	} else {
+		return fmt.Errorf("no pager (less/more) found in PATH; set $PAGER or inspect %s directly", logPath)
+	}
+	cmd := exec.CommandContext(ctx, bin, args...)
+	cmd.Stdin = os.Stdin
+	cmd.Stdout = os.Stdout
+	cmd.Stderr = os.Stderr
+	return cmd.Run()
 }
 
 func (a *dashApp) readKeyLoop(ctx context.Context, cancel context.CancelFunc, in io.Reader) error {

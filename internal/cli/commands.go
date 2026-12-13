@@ -280,10 +280,11 @@ var commandSpecs = map[string]commandSpec{
 		},
 	},
 	"stack link": {
-		usage:        locale.Message{En: "goairix stack link [<caller> <peer>] [--unlink] [--no-manifest] [--no-tidy]", Zh: "goairix stack link [<调用方> <目标服务>] [--unlink] [--no-manifest] [--no-tidy]"},
+		usage:        locale.Message{En: "goairix stack link [<caller> <peer>] [--unlink] [--static] [--no-manifest] [--no-tidy]", Zh: "goairix stack link [<调用方> <目标服务>] [--unlink] [--static] [--no-manifest] [--no-tidy]"},
 		trailingHelp: true,
 		options: []optionSpec{
 			{name: "--unlink"},
+			{name: "--static"},
 			{name: "--no-manifest"},
 			{name: "--no-tidy"},
 		},
