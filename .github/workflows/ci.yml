@@ -45,3 +45,15 @@ jobs:
       - uses: golangci/golangci-lint-action@v7
         with:
           version: v2.11.3
+  stack-integration:
+    runs-on: ubuntu-latest
+    env:
+      GOWORK: 'off'
+      GOTOOLCHAIN: local
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Run stack workspace integration tests
+        run: go test -count=1 -timeout=20m ./tests/stack/...

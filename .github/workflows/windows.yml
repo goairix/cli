@@ -27,8 +27,8 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-      - name: Test Windows filesystem, recovery and SDK
-        run: go test -count=1 -timeout=15m -run 'TestWindows|TestRuntimeEnvFilesExcludedFromBuildContexts|TestWizard|TestStackLanguagePreservesBindings|TestAddProcessRecovery|TestSelectedGoSDK|TestLocalGoSelection|TestStackSDKDownloadAndOfflineReuse|TestStackServiceNew(DefaultDirectory|Recovery)' ./internal/cli ./internal/scaffold ./internal/stack
+      - name: Run unit tests on Windows (scaffold, stack v2, cli, check, cmd)
+        run: go test -count=1 -timeout=20m ./internal/... ./cmd/...
       - name: Build and exercise the release executable from PowerShell
         shell: pwsh
         run: |
