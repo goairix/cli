@@ -29,14 +29,16 @@
 
 ## 3. `--json` 输出契约
 
-以下 9 个命令提供稳定机器可读 JSON 输出，且均由 `internal/cli/json_contract_test.go` 进行契约回归保护：
+以下 11 个命令提供稳定机器可读 JSON 输出，且均由 `internal/cli/json_contract_test.go` 进行契约回归保护：
 
 | 命令 | 顶层核心字段 |
 | --- | --- |
 | `goairix version --json` | `cli_version`, `go_version`, `vcs_revision`, `vcs_modified`, `template.{version,sha256,app_commit}` |
 | `goairix doctor --json` | `ok`, `tools[].{name,required,ok,path,version,hint}` |
+| `goairix context --json` | `mode`, `root`, `workspace_root`, `cli`, `workspace`, `service`, `warnings` |
 | `goairix check --json` | `name`, `path`, `module`, `template_version`, `latest_template`, `template_up_to_date`, `skill_status`, `hooks_configured`, `golangci_present`, `goairix_deps`, `ddd_violations`, `local_replace_violations`, `placeholder_deps` |
 | `goairix proto status --json` | `alias`, `service_dir`, `api_module`, `latest_tag`, `latest_version`, `unreleased_commits`, `dirty` |
+| `goairix stack context --json` | `mode`, `root`, `workspace_root`, `cli`, `workspace.{status,routes,check,proto,components,agent_docs}`, `warnings` |
 | `goairix stack status --json` | `name`, `root`, `infra`, `gateway`, `services[]` |
 | `goairix stack routes --json` | `workspace`, `gateway_enabled`, `gateway_listen`, `gateway_discovery`, `gateway_config_mode`, `http_routes[]`, `endpoints[]`, `grpc_edges[]` |
 | `goairix stack check --json` | `workspace`, `services[]`, `dep_drifts[]` |
