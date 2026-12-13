@@ -47,6 +47,8 @@ func TestProtoReleaseAndWorkspaceSync(t *testing.T) {
 		}
 	}
 	runGit(passportDir, "init", "-b", "main")
+	runGit(passportDir, "config", "user.name", "Tester")
+	runGit(passportDir, "config", "user.email", "tester@example.org")
 	runGit(passportDir, "add", "-A")
 	runGit(passportDir, "commit", "-q", "-m", "chore(init): initialize passport service")
 
