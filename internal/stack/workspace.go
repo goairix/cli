@@ -45,14 +45,7 @@ func RunServiceGen(ctx context.Context, serviceDir string, lang locale.Language,
 	env := scaffold.ApplyGoProxyEnv(ctx, buildSDKEnv(goRoot))
 	ran := false
 
-	if _, err := os.Stat(filepath.Join(dir, "internal", "di", "wire.go")); err == nil {
-		writeProgress(out, lang, "[gen] Running wire in %s…\n", "[gen] 正在 %s 中执行 wire…\n", p.Name)
-		if err := runWire(ctx, dir, goRoot, env, out); err != nil {
-			return fmt.Errorf("wire (%s): %w", p.Name, err)
-		}
-		ran = true
-	}
-
+	// Run buf proto generation BEFORE wire so newly added/updated protobuf types exist when wire parses Go code.
 	if p.Has("grpc-server") {
 		apiDir := filepath.Join(dir, "api")
 		if _, err := os.Stat(filepath.Join(apiDir, "buf.gen.yaml")); err == nil {
@@ -68,6 +61,14 @@ func RunServiceGen(ctx context.Context, serviceDir string, lang locale.Language,
 			}
 			ran = true
 		}
+	}
+
+	if _, err := os.Stat(filepath.Join(dir, "internal", "di", "wire.go")); err == nil {
+		writeProgress(out, lang, "[gen] Running wire in %s…\n", "[gen] 正在 %s 中执行 wire…\n", p.Name)
+		if err := runWire(ctx, dir, goRoot, env, out); err != nil {
+			return fmt.Errorf("wire (%s): %w", p.Name, err)
+		}
+		ran = true
 	}
 	if !ran {
 		writeProgress(out, lang, "[gen] Nothing to generate in %s.\n", "[gen] %s 中没有需要生成的目标。\n", p.Name)

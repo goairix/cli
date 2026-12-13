@@ -355,13 +355,19 @@ func SynthesizeServiceConfig(root string, p WorkspacePlan, s ServicePlan, ports 
 				if !ok || peerPorts.GRPC == 0 {
 					return nil, nil, locale.Errorf("grpcClients.%s target %q has no gRPC port", "grpcClients.%s 目标服务 %q 未启用 gRPC 端口", clientKey, t.Target)
 				}
-				entry["endpoint"] = fmt.Sprintf("127.0.0.1:%d", peerPorts.GRPC)
+				entry["mode"] = "fixed"
+				entry["address"] = fmt.Sprintf("127.0.0.1:%d", peerPorts.GRPC)
 				delete(entry, "service_name")
+				delete(entry, "endpoint")
 			case t.Address != "":
-				entry["endpoint"] = t.Address
+				entry["mode"] = "fixed"
+				entry["address"] = t.Address
 				delete(entry, "service_name")
+				delete(entry, "endpoint")
 			case t.ServiceName != "":
+				entry["mode"] = "discovery"
 				entry["service_name"] = t.ServiceName
+				delete(entry, "address")
 				delete(entry, "endpoint")
 			}
 			targets[clientKey] = entry

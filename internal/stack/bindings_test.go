@@ -106,8 +106,11 @@ func TestResolvePortsAndSynthesizeServiceConfig(t *testing.T) {
 	if got := at(doc, "hello.max_name_runes"); got != 128 {
 		t.Fatalf("overrideFile not applied: hello.max_name_runes = %v", got)
 	}
-	if got := at(doc, "grpc_client.targets.user.endpoint"); got != "127.0.0.1:13123" {
-		t.Fatalf("grpc target endpoint = %v, want 127.0.0.1:13123", got)
+	if got := at(doc, "grpc_client.targets.user.mode"); got != "fixed" {
+		t.Fatalf("grpc target mode = %v, want fixed", got)
+	}
+	if got := at(doc, "grpc_client.targets.user.address"); got != "127.0.0.1:13123" {
+		t.Fatalf("grpc target address = %v, want 127.0.0.1:13123", got)
 	}
 	if got := at(doc, "config_center.type"); got != "etcd" {
 		t.Fatalf("config_center.type = %v, want etcd", got)
@@ -228,5 +231,58 @@ func TestInfraMiddlewareComposeAndConfigSynthesis(t *testing.T) {
 	// Default storage driver is local, so storage.minio should remain untouched.
 	if at(doc, "storage.driver") != "local" || at(doc, "storage.minio.endpoint") != "" {
 		t.Fatalf("local storage driver unexpectedly modified: %#v", at(doc, "storage"))
+	}
+}
+
+func TestSynthesizeGRPCClientTargets(t *testing.T) {
+	root := t.TempDir()
+	writeMinimalService(t, filepath.Join(root, "passport"), "passport", "example.com/agent/passport", []string{"http", "grpc-server"})
+	writeMinimalService(t, filepath.Join(root, "chat"), "chat", "example.com/agent/chat", []string{"http", "grpc-client"})
+	m := Manifest{
+		SchemaVersion: CurrentSchemaVersion,
+		Name:          "agent",
+		Infra:         &Infra{Etcd: &EtcdInfra{Enabled: true}},
+		Services: map[string]Service{
+			"passport": {Path: "passport"},
+			"chat": {
+				Path: "chat",
+				GRPCClients: map[string]GRPCTarget{
+					"peer":     {Target: "passport"},
+					"static":   {Address: "127.0.0.1:19999"},
+					"discover": {ServiceName: "passport.AccountService"},
+				},
+			},
+		},
+	}
+	plan, err := BuildPlan(root, m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ports, err := ResolvePorts(root, m, plan.Services, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var chatPlan ServicePlan
+	for _, s := range plan.Services {
+		if s.Alias == "chat" {
+			chatPlan = s
+		}
+	}
+	fullYAML, _, err := SynthesizeServiceConfig(root, plan, chatPlan, ports)
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc, err := decodeDocument(fullYAML)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if at(doc, "grpc_client.targets.peer.mode") != "fixed" || at(doc, "grpc_client.targets.peer.address") == "" {
+		t.Fatalf("unexpected peer target: %#v", at(doc, "grpc_client.targets.peer"))
+	}
+	if at(doc, "grpc_client.targets.static.mode") != "fixed" || at(doc, "grpc_client.targets.static.address") != "127.0.0.1:19999" {
+		t.Fatalf("unexpected static target: %#v", at(doc, "grpc_client.targets.static"))
+	}
+	if at(doc, "grpc_client.targets.discover.mode") != "discovery" || at(doc, "grpc_client.targets.discover.service_name") != "passport.AccountService" {
+		t.Fatalf("unexpected discover target: %#v", at(doc, "grpc_client.targets.discover"))
 	}
 }
