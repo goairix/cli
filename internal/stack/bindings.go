@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -31,8 +32,9 @@ type ServicePlan struct {
 	Name          string // app.name from configs/config.yaml
 	Module        string
 	Components    []string
-	Config        []byte // raw configs/config.yaml
-	HTTPEnabled   bool
+	Config            []byte // raw configs/config.yaml
+	WorkspaceDatabase string // optional shared default DB from infra.postgres.database / infra.mysql.database
+	HTTPEnabled       bool
 	GRPCEnabled   bool
 	WSEnabled     bool
 	HealthEnabled bool
@@ -61,10 +63,15 @@ func (s ServicePlan) EffectiveDatabaseDriver() string {
 }
 
 // EffectiveDatabaseName returns the resolved database name for this service:
-// explicit services.<alias>.database, then non-empty database.database in config.yaml,
-// otherwise the alias with hyphens replaced by underscores.
+// 1. explicit services.<alias>.database
+// 2. optional workspace-level shared default (infra.postgres.database / infra.mysql.database)
+// 3. non-empty database.database in configs/config.yaml
+// 4. fallback: alias with hyphens replaced by underscores.
 func (s ServicePlan) EffectiveDatabaseName() string {
 	if db := strings.TrimSpace(s.Binding.Database); db != "" {
+		return db
+	}
+	if db := strings.TrimSpace(s.WorkspaceDatabase); db != "" {
 		return db
 	}
 	if doc, err := decodeDocument(s.Config); err == nil {
@@ -73,6 +80,79 @@ func (s ServicePlan) EffectiveDatabaseName() string {
 		}
 	}
 	return strings.ReplaceAll(s.Alias, "-", "_")
+}
+
+// EffectiveMigrationEnabled reports whether database startup migrations are enabled
+// for this service after applying any workspace overrideFile.
+func (s ServicePlan) EffectiveMigrationEnabled(root string) bool {
+	if !s.HasComponent("database") {
+		return false
+	}
+	doc, err := decodeDocument(s.Config)
+	if err != nil {
+		return true
+	}
+	if s.Binding.OverrideFile != "" && root != "" {
+		if raw, err := os.ReadFile(filepath.Join(root, s.Binding.OverrideFile)); err == nil {
+			if over, err := decodeDocument(raw); err == nil {
+				_ = overlayConfig(doc, over)
+			}
+		}
+	}
+	if !boolSetting(at(doc, "database.enabled"), true) {
+		return false
+	}
+	return boolSetting(at(doc, "database.migration.enabled"), true)
+}
+
+// SharedDatabaseMigrationWarning describes multiple workspace services whose startup
+// migrations target the same database, risking concurrent gormigrate table contention.
+type SharedDatabaseMigrationWarning struct {
+	Driver   string   `json:"driver"`
+	Database string   `json:"database"`
+	Services []string `json:"services"`
+}
+
+// Message renders a concise human-readable warning in the requested language.
+func (w SharedDatabaseMigrationWarning) Message(lang locale.Language) string {
+	list := strings.Join(w.Services, ", ")
+	return fmt.Sprintf(lang.Text(
+		"services [%s] share %s database %q with startup migrations enabled; concurrent gormigrate writes to the default `migrations` table can collide — disable `database.migration.enabled` on secondary services or use distinct gormigrate TableName values",
+		"服务 [%s] 共用 %s 数据库 %q 且均开启了启动迁移；并发写入默认 `migrations` 表可能发生主键冲突或互相跳过迁移——建议仅保留一个服务开启 `database.migration.enabled: true`，或各自配置独立的 gormigrate TableName",
+	), list, w.Driver, w.Database)
+}
+
+// SharedDatabaseMigrationWarnings detects multiple services targeting the same SQL database
+// with startup migrations enabled.
+func SharedDatabaseMigrationWarnings(root string, services []ServicePlan) []SharedDatabaseMigrationWarning {
+	type key struct{ driver, db string }
+	groups := map[key][]string{}
+	for _, s := range services {
+		if s.PendingClone || !s.EffectiveMigrationEnabled(root) {
+			continue
+		}
+		k := key{driver: s.EffectiveDatabaseDriver(), db: s.EffectiveDatabaseName()}
+		groups[k] = append(groups[k], s.Alias)
+	}
+	var out []SharedDatabaseMigrationWarning
+	for k, aliases := range groups {
+		if len(aliases) < 2 {
+			continue
+		}
+		slices.Sort(aliases)
+		out = append(out, SharedDatabaseMigrationWarning{
+			Driver:   k.driver,
+			Database: k.db,
+			Services: aliases,
+		})
+	}
+	slices.SortFunc(out, func(a, b SharedDatabaseMigrationWarning) int {
+		if c := strings.Compare(a.Driver, b.Driver); c != 0 {
+			return c
+		}
+		return strings.Compare(a.Database, b.Database)
+	})
+	return out
 }
 
 // serviceModule derives the default Go module path from goModulePrefix and service name.
@@ -183,6 +263,7 @@ func prepareBindings(root string, p scaffold.Project, cfg []byte, s *ServicePlan
 	s.Name = name
 	s.Config = cfg
 	s.Components = p.Components
+	s.WorkspaceDatabase = m.SharedDatabaseName(s.EffectiveDatabaseDriver())
 	s.HTTPEnabled = p.Has("http") && boolSetting(at(doc, "server.http.enabled"), true)
 	s.GRPCEnabled = p.Has("grpc-server") && boolSetting(at(doc, "server.grpc.enabled"), true)
 	s.WSEnabled = p.Has("websocket") && boolSetting(at(doc, "server.websocket.enabled"), true)

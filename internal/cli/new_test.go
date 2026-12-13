@@ -40,3 +40,19 @@ func TestGRPCPreviewListsGeneratedProtocol(t *testing.T) {
 		}
 	}
 }
+
+func TestNewDatabaseFlagValidation(t *testing.T) {
+	var out bytes.Buffer
+	// Valid --database with database component passes dry-run.
+	if err := Run(t.Context(), t.TempDir(), []string{"new", "bookmark-api", "--go-module", "example.com/bookmark-api", "--components", "http,database", "--database", "shared_db", "--dry-run"}, strings.NewReader(""), &out, false); err != nil {
+		t.Fatalf("expected valid --database dry-run, got: %v", err)
+	}
+	// Missing database component fails loudly.
+	if err := Run(t.Context(), t.TempDir(), []string{"new", "bookmark-api", "--go-module", "example.com/bookmark-api", "--components", "http", "--database", "shared_db", "--dry-run"}, strings.NewReader(""), &out, false); err == nil {
+		t.Fatal("expected --database without database component to fail")
+	}
+	// Invalid database name fails loudly.
+	if err := Run(t.Context(), t.TempDir(), []string{"new", "bookmark-api", "--go-module", "example.com/bookmark-api", "--components", "http,database", "--database", "bad db;drop", "--dry-run"}, strings.NewReader(""), &out, false); err == nil {
+		t.Fatal("expected invalid --database name to fail")
+	}
+}

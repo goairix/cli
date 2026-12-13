@@ -263,6 +263,11 @@ func Up(ctx context.Context, root string, opts UpOptions, lang locale.Language, 
 		return sdk, sdkErr
 	}
 
+	// Warn early if multiple services enable startup migrations against the same shared database.
+	for _, w := range SharedDatabaseMigrationWarnings(root, plan.Services) {
+		_, _ = fmt.Fprintf(out, lang.Text("Warning: %s\n", "警告：%s\n"), w.Message(lang))
+	}
+
 	// Synthesize configs for ALL services first (including excluded ones for IDE debugging),
 	// then build and start the selected services.
 	for _, s := range plan.Services {

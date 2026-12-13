@@ -68,20 +68,46 @@ func stackCommand(ctx context.Context, lang locale.Language, root string, args [
 		f.StringVar(&m.GoModulePrefix, "go-module-prefix", "", lang.Text("default Go module prefix for new services", "新服务的默认 Go 模块前缀"))
 		f.StringVar(&m.GoProxy, "go-proxy", "", lang.Text("workspace GOPROXY (e.g. https://goproxy.cn,direct)", "工作区 GOPROXY（如 https://goproxy.cn,direct）"))
 		infraFlag := f.String("infra", "", lang.Text("comma-separated local middlewares to enable (etcd,postgres,mysql,redis,rabbitmq,minio)", "要启用的本地中间件列表，逗号分隔（etcd,postgres,mysql,redis,rabbitmq,minio）"))
+		databaseFlag := f.String("database", "", lang.Text("optional workspace-wide shared SQL database name (default: isolated DB per service)", "可选：全工作区共享的默认数据库名（留空则按服务名自动建独立库）"))
 		if err := parseFlags(f, args[2:], lang, out); err != nil {
 			return err
 		}
 		if f.NArg() != 0 {
 			return errors.New(commandUsage(lang, "stack init"))
 		}
+		sharedDB := strings.TrimSpace(*databaseFlag)
+		if sharedDB != "" {
+			if err := stack.ValidateDatabaseName(sharedDB); err != nil {
+				return err
+			}
+		}
 		if *infraFlag != "" {
 			if err := applyInfraSelection(&m, *infraFlag, true); err != nil {
 				return err
 			}
 		}
+		if sharedDB != "" {
+			if m.PostgresEnabled() {
+				m.Infra.Postgres.Database = sharedDB
+			}
+			if m.MySQLEnabled() {
+				m.Infra.MySQL.Database = sharedDB
+			}
+		}
 		if tty {
 			if err := prompts.initStack(&m, *infraFlag != ""); err != nil {
 				return err
+			}
+		}
+		if sharedDB != "" {
+			if !m.PostgresEnabled() && !m.MySQLEnabled() {
+				return locale.Errorf("--database requires postgres or mysql to be enabled in --infra", "指定 --database 需要同时在 --infra 中启用 postgres 或 mysql")
+			}
+			if m.PostgresEnabled() && m.Infra.Postgres.Database == "" {
+				m.Infra.Postgres.Database = sharedDB
+			}
+			if m.MySQLEnabled() && m.Infra.MySQL.Database == "" {
+				m.Infra.MySQL.Database = sharedDB
 			}
 		}
 		if err := stack.Init(root, m); err != nil {
@@ -107,12 +133,22 @@ func stackCommand(ctx context.Context, lang locale.Language, root string, args [
 		dry := f.Bool("dry-run", false, lang.Text("validate without writing", "预览修改"))
 		repo := f.String("repo", "", lang.Text("repository to clone if missing", "本地缺失时克隆的仓库地址"))
 		branch := f.String("branch", "", lang.Text("branch to clone", "克隆的分支"))
+		database := f.String("database", "", lang.Text("database name override for this service (default: workspace shared DB or service name)", "当前服务的数据库名（留空使用工作区共享库或按服务名隔离）"))
 		choose := func(a stack.ServiceAttachment) (stack.Service, error) {
 			if *repo != "" || *branch != "" {
 				a.Binding.Repo, a.Binding.Branch = *repo, *branch
 				if err := a.Binding.ValidateSource(); err != nil {
 					return a.Binding, err
 				}
+			}
+			if db := strings.TrimSpace(*database); db != "" {
+				if !a.HasComponent("database") {
+					return a.Binding, locale.Errorf("--database requires the database component", "指定 --database 需要该服务启用 database 组件")
+				}
+				if err := stack.ValidateDatabaseName(db); err != nil {
+					return a.Binding, err
+				}
+				a.Binding.Database = db
 			}
 			return prompts.attachBindings(a, tty)
 		}
@@ -888,6 +924,17 @@ func (p *stackPrompts) customizeMiddlewares(m *stack.Manifest) {
 		}
 		pg.Username = p.askNoSpace(p.lang.Text("PostgreSQL username (empty = postgres)", "PostgreSQL 用户名（留空默认 postgres）"), "")
 		pg.Password = p.ask(p.lang.Text("PostgreSQL password (empty = postgres)", "PostgreSQL 密码（留空默认 postgres）"), "")
+		if pg.Database == "" {
+			pg.Database = p.askValidated(p.lang.Text("PostgreSQL shared database name (empty = isolated DB per service)", "PostgreSQL 共享数据库名（留空则按服务名自动建独立库）"), "", func(v string) (string, error) {
+				if v == "" {
+					return "", nil
+				}
+				if err := stack.ValidateDatabaseName(v); err != nil {
+					return "", err
+				}
+				return v, nil
+			})
+		}
 	}
 	if m.MySQLEnabled() {
 		my := m.Infra.MySQL
@@ -901,6 +948,17 @@ func (p *stackPrompts) customizeMiddlewares(m *stack.Manifest) {
 		}
 		my.Username = p.askNoSpace(p.lang.Text("MySQL username (empty = root)", "MySQL 用户名（留空默认 root）"), "")
 		my.Password = p.ask(p.lang.Text("MySQL password (empty = mysql)", "MySQL 密码（留空默认 mysql）"), "")
+		if my.Database == "" {
+			my.Database = p.askValidated(p.lang.Text("MySQL shared database name (empty = isolated DB per service)", "MySQL 共享数据库名（留空则按服务名自动建独立库）"), "", func(v string) (string, error) {
+				if v == "" {
+					return "", nil
+				}
+				if err := stack.ValidateDatabaseName(v); err != nil {
+					return "", err
+				}
+				return v, nil
+			})
+		}
 	}
 	if m.RedisEnabled() {
 		rd := m.Infra.Redis

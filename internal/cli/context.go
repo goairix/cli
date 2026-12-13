@@ -190,6 +190,9 @@ func collectWorkspaceContext(ctx context.Context, root string) (WorkspaceContext
 	for _, drift := range checkRep.DepDrifts {
 		warnings = append(warnings, fmt.Sprintf("dependency drift on %s across workspace services (run `goairix stack deps sync --dry-run`)", drift.Module))
 	}
+	for _, w := range checkRep.SharedDatabaseWarnings {
+		warnings = append(warnings, w.Message(locale.English))
+	}
 	for _, c := range protoRep.Consumers {
 		if c.Status == "outdated" {
 			warnings = append(warnings, fmt.Sprintf("service %q uses %s@%s behind %s (run `goairix stack proto sync`)", c.Caller, c.Module, c.CurrentVersion, c.LatestVersion))

@@ -286,3 +286,90 @@ func TestSynthesizeGRPCClientTargets(t *testing.T) {
 		t.Fatalf("unexpected discover target: %#v", at(doc, "grpc_client.targets.discover"))
 	}
 }
+
+func TestSharedDatabaseResolutionAndMigrationWarnings(t *testing.T) {
+	root := t.TempDir()
+	pack, err := scaffold.EmbeddedPack()
+	if err != nil {
+		t.Fatal(err)
+	}
+	mkSvc := func(name string) {
+		t.Helper()
+		p, err := scaffold.NewProject(pack, name, "example.com/mall/"+name, []string{"http", "database"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		files, err := pack.Render(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		dir := filepath.Join(root, name)
+		for _, f := range []string{".goairix.yaml", "go.mod", "configs/config.yaml", "main.go"} {
+			writeTestFile(t, filepath.Join(dir, f), string(files[f].Data))
+		}
+	}
+	mkSvc("order")
+	mkSvc("product")
+	mkSvc("audit")
+	writeTestFile(t, filepath.Join(root, "local", "product.override.yaml"), "database:\n  migration:\n    enabled: false\n")
+
+	m := Manifest{
+		SchemaVersion: CurrentSchemaVersion,
+		Name:          "mall",
+		Infra: &Infra{
+			Postgres: &PostgresInfra{Enabled: true, Database: "mall_shared"},
+		},
+		Services: map[string]Service{
+			"order":   {Path: "order"},
+			"product": {Path: "product"},
+			"audit":   {Path: "audit", Database: "audit_isolated"},
+		},
+	}
+	if err := m.Validate(); err != nil {
+		t.Fatalf("manifest validate failed: %v", err)
+	}
+
+	plan, err := BuildPlan(root, m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	byAlias := map[string]ServicePlan{}
+	for _, s := range plan.Services {
+		byAlias[s.Alias] = s
+	}
+	// Priority: service override > workspace shared DB > service config.yaml default > alias.
+	if got := byAlias["order"].EffectiveDatabaseName(); got != "mall_shared" {
+		t.Fatalf("order DB = %q, want mall_shared", got)
+	}
+	if got := byAlias["product"].EffectiveDatabaseName(); got != "mall_shared" {
+		t.Fatalf("product DB = %q, want mall_shared", got)
+	}
+	if got := byAlias["audit"].EffectiveDatabaseName(); got != "audit_isolated" {
+		t.Fatalf("audit DB = %q, want audit_isolated", got)
+	}
+	if dbs := collectServiceDatabases(plan.Services, "postgres"); !slices.Equal(dbs, []string{"audit_isolated", "mall_shared"}) {
+		t.Fatalf("collectServiceDatabases = %v, want [audit_isolated mall_shared]", dbs)
+	}
+
+	// Both order and product share mall_shared with migrations enabled -> 1 warning.
+	warnings := SharedDatabaseMigrationWarnings(root, plan.Services)
+	if len(warnings) != 1 || warnings[0].Database != "mall_shared" || !slices.Equal(warnings[0].Services, []string{"order", "product"}) {
+		t.Fatalf("unexpected shared DB migration warnings: %+v", warnings)
+	}
+
+	// Disabling migrations on product via overrideFile resolves the contention warning.
+	m.Services["product"] = Service{Path: "product", OverrideFile: "local/product.override.yaml"}
+	plan2, err := BuildPlan(root, m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if warnings2 := SharedDatabaseMigrationWarnings(root, plan2.Services); len(warnings2) != 0 {
+		t.Fatalf("expected 0 warnings after disabling product migrations, got: %+v", warnings2)
+	}
+
+	// Invalid infra.postgres.database must be rejected by Validate().
+	m.Infra.Postgres.Database = "bad db;drop"
+	if err := m.Validate(); err == nil {
+		t.Fatal("expected invalid infra.postgres.database to fail Validate")
+	}
+}

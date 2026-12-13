@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/goairix/cli/internal/scaffold"
 	"github.com/goairix/cli/internal/stack"
 )
 
@@ -537,13 +538,13 @@ func TestInteractivePromptsRetryInvalidInputs(t *testing.T) {
 		parent := t.TempDir()
 		var out bytes.Buffer
 		// gateway: no -> etcd: no -> middlewares: postgres,redis,rabbitmq -> customize: yes
-		// postgres: local (no), custom image, invalid port 99999 -> 15432, user dev, pass devpw
+		// postgres: local (no), custom image, invalid port 99999 -> 15432, user dev, pass devpw, shared DB shared_app
 		// redis: external (yes), host 10.0.0.8, port 6379, pass rpw
 		// rabbitmq: local (no), default image, port 15672, uiPort 25672, user rmq, pass mqpw, vhost /dev
 		// prefix: "", goproxy: ""
 		answers := strings.Join([]string{
 			"no", "no", "postgres,redis,rabbitmq", "yes",
-			"no", "mirror.example.com/postgres:17", "99999", "15432", "dev", "devpw",
+			"no", "mirror.example.com/postgres:17", "99999", "15432", "dev", "devpw", "shared_app",
 			"yes", "10.0.0.8", "6379", "rpw",
 			"no", "", "15672", "25672", "rmq", "mqpw", "/dev",
 			"", "",
@@ -555,7 +556,7 @@ func TestInteractivePromptsRetryInvalidInputs(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if m.Infra == nil || m.Infra.Postgres == nil || m.Infra.Postgres.External || m.Infra.Postgres.Image != "mirror.example.com/postgres:17" || m.Infra.Postgres.Port != 15432 || m.Infra.Postgres.Username != "dev" || m.Infra.Postgres.Password != "devpw" {
+		if m.Infra == nil || m.Infra.Postgres == nil || m.Infra.Postgres.External || m.Infra.Postgres.Image != "mirror.example.com/postgres:17" || m.Infra.Postgres.Port != 15432 || m.Infra.Postgres.Username != "dev" || m.Infra.Postgres.Password != "devpw" || m.Infra.Postgres.Database != "shared_app" {
 			t.Fatalf("unexpected postgres: %+v", m.Infra.Postgres)
 		}
 		if m.Infra.Redis == nil || !m.Infra.Redis.External || m.Infra.Redis.Host != "10.0.0.8" || m.Infra.Redis.Port != 6379 || m.Infra.Redis.Password != "rpw" {
@@ -569,7 +570,7 @@ func TestInteractivePromptsRetryInvalidInputs(t *testing.T) {
 	t.Run("stack-init-infra-flag", func(t *testing.T) {
 		parent := t.TempDir()
 		var out bytes.Buffer
-		if err := Run(t.Context(), parent, []string{"stack", "init", "agent", "--infra", "etcd,postgres,redis,rabbitmq"}, nil, &out, false); err != nil {
+		if err := Run(t.Context(), parent, []string{"stack", "init", "agent", "--infra", "etcd,postgres,redis,rabbitmq", "--database", "agent_shared"}, nil, &out, false); err != nil {
 			t.Fatal(err)
 		}
 		m, err := stack.Load(filepath.Join(parent, "agent"))
@@ -578,6 +579,67 @@ func TestInteractivePromptsRetryInvalidInputs(t *testing.T) {
 		}
 		if !m.EtcdEnabled() || !m.PostgresLocal() || !m.RedisLocal() || !m.RabbitMQLocal() || m.MySQLEnabled() || m.MinIOEnabled() {
 			t.Fatalf("unexpected infra from --infra flag: %+v", m.Infra)
+		}
+		if m.Infra.Postgres.Database != "agent_shared" {
+			t.Fatalf("expected shared postgres database agent_shared, got %+v", m.Infra.Postgres)
+		}
+		// Reject --database when no SQL infra is enabled.
+		if err := Run(t.Context(), parent, []string{"stack", "init", "nosql", "--infra", "redis", "--database", "oops"}, nil, &out, false); err == nil {
+			t.Fatal("expected --database without postgres/mysql to fail")
+		}
+	})
+
+	t.Run("stack-service-add-database-flag", func(t *testing.T) {
+		parent := t.TempDir()
+		var out bytes.Buffer
+		if err := Run(t.Context(), parent, []string{"stack", "init", "mall", "--infra", "postgres"}, nil, &out, false); err != nil {
+			t.Fatal(err)
+		}
+		ws := filepath.Join(parent, "mall")
+		pack, err := scaffold.EmbeddedPack()
+		if err != nil {
+			t.Fatal(err)
+		}
+		mkSvc := func(name string, comps []string) {
+			t.Helper()
+			p, err := scaffold.NewProject(pack, name, "example.com/mall/"+name, comps)
+			if err != nil {
+				t.Fatal(err)
+			}
+			files, err := pack.Render(p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			dir := filepath.Join(ws, name)
+			for _, f := range []string{".goairix.yaml", "go.mod", "configs/config.yaml", "main.go"} {
+				if err := os.MkdirAll(filepath.Dir(filepath.Join(dir, f)), 0755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(dir, f), files[f].Data, 0644); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		mkSvc("order", []string{"http", "database"})
+		mkSvc("ping", []string{"http"})
+
+		out.Reset()
+		if err := Run(t.Context(), ws, []string{"stack", "service", "add", "order", "--database", "mall_shared"}, nil, &out, false); err != nil {
+			t.Fatalf("service add --database failed: %v\n%s", err, out.String())
+		}
+		if !strings.Contains(out.String(), "Database: postgres / mall_shared (service override)") {
+			t.Fatalf("expected database summary in bindings output:\n%s", out.String())
+		}
+		m, err := stack.Load(ws)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if m.Services["order"].Database != "mall_shared" {
+			t.Fatalf("expected services.order.database = mall_shared, got %+v", m.Services["order"])
+		}
+		// Reject --database on service without database component.
+		if err := Run(t.Context(), ws, []string{"stack", "service", "add", "ping", "--database", "mall_shared"}, nil, &out, false); err == nil {
+			t.Fatal("expected --database to fail on service without database component")
 		}
 	})
 }

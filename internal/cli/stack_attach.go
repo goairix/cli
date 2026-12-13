@@ -74,6 +74,31 @@ func (p *stackPrompts) attachBindings(a stack.ServiceAttachment, tty bool) (stac
 			s.Route = nil
 		}
 	}
+	if a.HasComponent("database") {
+		curDB := strings.TrimSpace(s.Database)
+		sharedDB := a.Manifest.SharedDatabaseName(a.EffectiveDatabaseDriver())
+		var label string
+		if sharedDB != "" {
+			label = fmt.Sprintf(p.lang.Text(
+				"Database name (empty = workspace shared DB %q)",
+				"数据库名（留空复用工作区共享库 %q）",
+			), sharedDB)
+		} else {
+			label = fmt.Sprintf(p.lang.Text(
+				"Database name (empty = per-service DB %q)",
+				"数据库名（留空使用独立库 %q）",
+			), a.EffectiveDatabaseName())
+		}
+		s.Database = p.askValidated(label, curDB, func(v string) (string, error) {
+			if v == "" {
+				return "", nil
+			}
+			if err := stack.ValidateDatabaseName(v); err != nil {
+				return "", err
+			}
+			return v, nil
+		})
+	}
 	if a.HasGRPCClient && !a.Manifest.EtcdEnabled() {
 		p.grpcTargets(a.Manifest, &s)
 	}
@@ -109,6 +134,20 @@ func (p *stackPrompts) showBindings(title string, a stack.ServiceAttachment, s s
 	} else {
 		fmt.Fprintf(&out, p.lang.Text("  Gateway route: %s -> %s (strip prefix: %t)\n", "  网关路由：%s -> %s（移除前缀：%t）\n"),
 			s.Route.Prefix, a.Name, s.Route.StripPrefix)
+	}
+	if a.HasComponent("database") {
+		plan := a.ServicePlan
+		plan.Binding = s
+		driver := plan.EffectiveDatabaseDriver()
+		dbName := plan.EffectiveDatabaseName()
+		source := p.lang.Text("per-service", "按服务独立")
+		switch {
+		case strings.TrimSpace(s.Database) != "":
+			source = p.lang.Text("service override", "服务指定")
+		case strings.TrimSpace(plan.WorkspaceDatabase) != "":
+			source = p.lang.Text("workspace shared", "工作区共享")
+		}
+		fmt.Fprintf(&out, p.lang.Text("  Database: %s / %s (%s)\n", "  数据库：%s / %s（%s）\n"), driver, dbName, source)
 	}
 	if a.HasGRPCClient && a.Manifest.EtcdEnabled() && len(s.GRPCClients) == 0 {
 		fmt.Fprintln(&out, p.lang.Text(

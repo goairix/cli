@@ -34,10 +34,11 @@ var commandSpecs = map[string]commandSpec{
 		usage: locale.Message{En: "goairix completion powershell", Zh: "goairix completion powershell"},
 	},
 	"new": {
-		usage:           locale.Message{En: "goairix new <name> --go-module <path> [--components <list>] [--dry-run] (default components: base; full selects all)", Zh: "goairix new <名称> [--go-module <模块路径>] [--components <组件列表>] [--dry-run]（默认组件：base，full 表示全量组件）"},
+		usage:           locale.Message{En: "goairix new <name> --go-module <path> [--components <list>] [--database <name>] [--dry-run] (default components: base; full selects all)", Zh: "goairix new <名称> [--go-module <模块路径>] [--components <组件列表>] [--database <数据库名>] [--dry-run]（默认组件：base，full 表示全量组件）"},
 		optionsAfterPos: true,
 		options: []optionSpec{
 			{name: "-components", takesVal: true},
+			{name: "-database", takesVal: true},
 			{name: "-go-module", takesVal: true},
 			{name: "-dry-run"},
 		},
@@ -148,33 +149,36 @@ var commandSpecs = map[string]commandSpec{
 		},
 	},
 	"stack init": {
-		usage:           locale.Message{En: "goairix stack init <name> [--go-module-prefix <prefix>] [--go-proxy <goproxy>] [--infra <list>]", Zh: "goairix stack init <名称> [--go-module-prefix <前缀>] [--go-proxy <GOPROXY>] [--infra <中间件列表>]"},
+		usage:           locale.Message{En: "goairix stack init <name> [--go-module-prefix <prefix>] [--go-proxy <goproxy>] [--infra <list>] [--database <name>]", Zh: "goairix stack init <名称> [--go-module-prefix <前缀>] [--go-proxy <GOPROXY>] [--infra <中间件列表>] [--database <共享库名>]"},
 		optionsAfterPos: true,
 		options: []optionSpec{
 			{name: "-go-module-prefix", takesVal: true},
 			{name: "-go-proxy", takesVal: true},
 			{name: "-infra", takesVal: true},
+			{name: "-database", takesVal: true},
 		},
 	},
 	"stack service": {
 		usage: locale.Message{En: "goairix stack service add <path> [--as alias] | new <name> [...] | remove <alias>", Zh: "goairix stack service add <路径> | new <名称> | remove <别名>，使用 --help 查看选项"},
 	},
 	"stack service add": {
-		usage:           locale.Message{En: "goairix stack service add <path> [--as alias] [--repo <url> --branch <branch>] [--dry-run]", Zh: "goairix stack service add <路径> [--as <别名>] [--repo <仓库地址> --branch <分支>] [--dry-run]"},
+		usage:           locale.Message{En: "goairix stack service add <path> [--as alias] [--database <name>] [--repo <url> --branch <branch>] [--dry-run]", Zh: "goairix stack service add <路径> [--as <别名>] [--database <数据库名>] [--repo <仓库地址> --branch <分支>] [--dry-run]"},
 		optionsAfterPos: true,
 		options: []optionSpec{
 			{name: "-as", takesVal: true},
+			{name: "-database", takesVal: true},
 			{name: "-repo", takesVal: true},
 			{name: "-branch", takesVal: true},
 			{name: "-dry-run"},
 		},
 	},
 	"stack service new": {
-		usage:           locale.Message{En: "goairix stack service new <name> [--go-module <module>] [--components <list>] [--dir path] [--repo <url> --branch <branch>] [--dry-run] (default components: base; full selects all)", Zh: "goairix stack service new <名称> [--go-module <模块路径>] [--components <组件列表>] [--dir <目录>] [--repo <仓库地址> --branch <分支>] [--dry-run]（默认组件：base，full 表示全量组件）"},
+		usage:           locale.Message{En: "goairix stack service new <name> [--go-module <module>] [--components <list>] [--database <name>] [--dir path] [--repo <url> --branch <branch>] [--dry-run] (default components: base; full selects all)", Zh: "goairix stack service new <名称> [--go-module <模块路径>] [--components <组件列表>] [--database <数据库名>] [--dir <目录>] [--repo <仓库地址> --branch <分支>] [--dry-run]（默认组件：base，full 表示全量组件）"},
 		optionsAfterPos: true,
 		options: []optionSpec{
 			{name: "-go-module", takesVal: true},
 			{name: "-components", takesVal: true},
+			{name: "-database", takesVal: true},
 			{name: "-dir", takesVal: true},
 			{name: "-repo", takesVal: true},
 			{name: "-branch", takesVal: true},

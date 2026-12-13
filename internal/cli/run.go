@@ -247,6 +247,7 @@ func create(ctx context.Context, lang locale.Language, root string, args []strin
 
 	module := flags.String("go-module", "", lang.Text("Go module path", "Go 模块路径"))
 	choices := flags.String("components", "", lang.Text("comma-separated component names (default: base; full selects all)", "组件名称，用逗号分隔（默认 base，full 表示全量组件）"))
+	database := flags.String("database", "", lang.Text("initial database name for configs/config.yaml (requires database component)", "写入 configs/config.yaml 的初始数据库名（需启用 database 组件）"))
 	dry := flags.Bool("dry-run", false, lang.Text("preview project", "预览生成的项目"))
 	if err := parseFlags(flags, args[1:], lang, out); err != nil {
 		return err
@@ -293,6 +294,15 @@ func create(ctx context.Context, lang locale.Language, root string, args []strin
 	project, err := scaffold.NewProject(pack, args[0], *module, newComponents(*choices))
 	if err != nil {
 		return err
+	}
+	if db := strings.TrimSpace(*database); db != "" {
+		if !project.Has("database") {
+			return locale.Errorf("--database requires the database component", "指定 --database 需要同时启用 database 组件")
+		}
+		if err := stack.ValidateDatabaseName(db); err != nil {
+			return err
+		}
+		project.Database = db
 	}
 	if _, err := fmt.Fprintf(out, lang.Text("Project: %s\nModule: %s\nComponents: %s\n", "项目：%s\nGo 模块：%s\n组件：%s\n"), filepath.Join(root, project.Name), project.Module, strings.Join(project.Components, ", ")); err != nil {
 		return err

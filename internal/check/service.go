@@ -53,9 +53,10 @@ type DepDrift struct {
 
 // WorkspaceReport aggregates ServiceReport across all services in a workspace plus dependency drift.
 type WorkspaceReport struct {
-	Workspace string          `json:"workspace"`
-	Services  []ServiceReport `json:"services"`
-	DepDrifts []DepDrift      `json:"dep_drifts,omitempty"`
+	Workspace              string                                 `json:"workspace"`
+	Services               []ServiceReport                        `json:"services"`
+	DepDrifts              []DepDrift                             `json:"dep_drifts,omitempty"`
+	SharedDatabaseWarnings []stack.SharedDatabaseMigrationWarning `json:"shared_database_warnings,omitempty"`
 }
 
 // OK reports whether every service in the workspace passed DDD boundary checks.
@@ -204,6 +205,7 @@ func CheckWorkspace(ctx context.Context, root string) (WorkspaceReport, error) {
 			})
 		}
 	}
+	report.SharedDatabaseWarnings = stack.SharedDatabaseMigrationWarnings(root, plan.Services)
 	return report, nil
 }
 
@@ -364,6 +366,16 @@ func WriteWorkspaceReport(r WorkspaceReport, asJSON bool, lang locale.Language, 
 				parts = append(parts, a+"="+d.Versions[a])
 			}
 			if _, err := fmt.Fprintf(out, "  - %s: %s\n", d.Module, strings.Join(parts, ", ")); err != nil {
+				return err
+			}
+		}
+	}
+	if len(r.SharedDatabaseWarnings) > 0 {
+		if _, err := fmt.Fprintln(out, lang.Text("Shared database migration warnings:", "共享数据库迁移提示：")); err != nil {
+			return err
+		}
+		for _, w := range r.SharedDatabaseWarnings {
+			if _, err := fmt.Fprintf(out, "  ? %s\n", w.Message(lang)); err != nil {
 				return err
 			}
 		}

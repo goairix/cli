@@ -35,10 +35,12 @@ func Create(ctx context.Context, parent string, project Project) error {
 	if err != nil {
 		return err
 	}
+	dbOverride := project.Database
 	project, err = NewProject(pack, project.Name, project.Module, project.Components)
 	if err != nil {
 		return err
 	}
+	project.Database = dbOverride
 	r, err := os.OpenRoot(parent)
 	if err != nil {
 		return err

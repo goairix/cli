@@ -58,6 +58,7 @@ type PostgresInfra struct {
 	Image    string `yaml:"image,omitempty"`
 	Username string `yaml:"username,omitempty"`
 	Password string `yaml:"password,omitempty"`
+	Database string `yaml:"database,omitempty"` // optional workspace-wide shared default database (empty = isolated DB per service)
 }
 
 // MySQLInfra configures a local single-node MySQL container or an external MySQL instance.
@@ -69,6 +70,7 @@ type MySQLInfra struct {
 	Image    string `yaml:"image,omitempty"`
 	Username string `yaml:"username,omitempty"`
 	Password string `yaml:"password,omitempty"`
+	Database string `yaml:"database,omitempty"` // optional workspace-wide shared default database (empty = isolated DB per service)
 }
 
 // RedisInfra configures a local single-node Redis container or an external Redis instance.
@@ -213,6 +215,38 @@ var dbNamePattern = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_-]*$`)
 func validName(s string) bool { return len(s) <= 63 && stackName.MatchString(s) }
 
 func validDatabaseName(s string) bool { return len(s) <= 63 && dbNamePattern.MatchString(s) }
+
+// ValidateDatabaseName checks whether a database name is safe for SQL DDL and stack manifests.
+func ValidateDatabaseName(name string) error {
+	trimmed := strings.TrimSpace(name)
+	if trimmed == "" || !validDatabaseName(trimmed) {
+		return locale.Errorf("invalid database name %q (use letters, digits, underscores, or hyphens, starting with a letter or underscore)", "数据库名 %q 无效（仅支持字母、数字、下划线或短横线，且须以字母或下划线开头）", name)
+	}
+	return nil
+}
+
+// SharedDatabaseName returns the optional workspace-wide shared default database configured
+// on infra.postgres.database or infra.mysql.database for the requested SQL driver.
+func (m Manifest) SharedDatabaseName(driver string) string {
+	switch strings.ToLower(strings.TrimSpace(driver)) {
+	case "postgres":
+		if m.PostgresEnabled() {
+			return strings.TrimSpace(m.Infra.Postgres.Database)
+		}
+	case "mysql":
+		if m.MySQLEnabled() {
+			return strings.TrimSpace(m.Infra.MySQL.Database)
+		}
+	case "":
+		if m.PostgresEnabled() && strings.TrimSpace(m.Infra.Postgres.Database) != "" {
+			return strings.TrimSpace(m.Infra.Postgres.Database)
+		}
+		if m.MySQLEnabled() {
+			return strings.TrimSpace(m.Infra.MySQL.Database)
+		}
+	}
+	return ""
+}
 
 // EtcdEnabled reports whether local single-node etcd is enabled.
 func (m Manifest) EtcdEnabled() bool {
@@ -628,6 +662,9 @@ func (m Manifest) Validate() error {
 				if err := validateUser("infra.postgres.username", p.Username); err != nil {
 					return err
 				}
+				if db := strings.TrimSpace(p.Database); db != "" && !validDatabaseName(db) {
+					return locale.Errorf("infra.postgres.database %q is invalid (use letters, digits, underscores, or hyphens)", "infra.postgres.database %q 无效（仅支持字母、数字、下划线或短横线）", p.Database)
+				}
 			}
 		}
 		if my := m.Infra.MySQL; my != nil {
@@ -637,6 +674,9 @@ func (m Manifest) Validate() error {
 			if my.Enabled {
 				if err := validateUser("infra.mysql.username", my.Username); err != nil {
 					return err
+				}
+				if db := strings.TrimSpace(my.Database); db != "" && !validDatabaseName(db) {
+					return locale.Errorf("infra.mysql.database %q is invalid (use letters, digits, underscores, or hyphens)", "infra.mysql.database %q 无效（仅支持字母、数字、下划线或短横线）", my.Database)
 				}
 			}
 		}

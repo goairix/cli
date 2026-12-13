@@ -32,6 +32,7 @@ type Project struct {
 	Module        string       `yaml:"module"`
 	Components    []string     `yaml:"components"`
 	Template      TemplateLock `yaml:"template"`
+	Database      string       `yaml:"-"` // optional initial database.database override for configs/config.yaml
 }
 
 var validName = regexp.MustCompile(`^[a-z][a-z0-9]*(-[a-z0-9]+)*$`)
@@ -54,8 +55,14 @@ func (p Project) Validate() error {
 // Has reports whether a component contributes to this service.
 func (p Project) Has(component string) bool { return slices.Contains(p.Components, component) }
 
-// DatabaseName returns the default SQL database name derived from the project name.
-func (p Project) DatabaseName() string { return strings.ReplaceAll(p.Name, "-", "_") }
+// DatabaseName returns the default SQL database name derived from the project name,
+// or the explicit initial override when provided.
+func (p Project) DatabaseName() string {
+	if db := strings.TrimSpace(p.Database); db != "" {
+		return db
+	}
+	return strings.ReplaceAll(p.Name, "-", "_")
+}
 
 // APIModule names the independently versioned contract in the repository's api directory.
 func (p Project) APIModule() string {
