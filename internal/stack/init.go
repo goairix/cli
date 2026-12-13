@@ -83,6 +83,9 @@ func Init(parent string, m Manifest) error {
 		if err := replaceFile(stage, ManifestFile, nil, manifest, 0644); err != nil {
 			return err
 		}
+		if err := writeInitialAgentDocs(stage, m); err != nil {
+			return err
+		}
 		if err := scaffold.InstallSkill(stage); err != nil {
 			return err
 		}

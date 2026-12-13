@@ -150,6 +150,7 @@ func LinkPeerAPI(ctx context.Context, root, caller, peer string, opts LinkOption
 		if err := os.WriteFile(callerModPath, formatted, 0644); err != nil {
 			return err
 		}
+		_ = SyncWorkspaceAgentDocs(root)
 		_, _ = fmt.Fprintf(out, lang.Text("Removed local replace %s from %s/go.mod.\n", "已从 %s/go.mod 移除本地 replace：%s。\n"), caller, peerAPIMod)
 		return nil
 	}
@@ -238,5 +239,6 @@ func LinkPeerAPI(ctx context.Context, root, caller, peer string, opts LinkOption
 			return fmt.Errorf("go mod tidy (%s): %w\n%s", caller, err, string(outBytes))
 		}
 	}
+	_ = SyncWorkspaceAgentDocs(root)
 	return nil
 }

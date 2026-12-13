@@ -662,5 +662,9 @@ func (t *creation) finish(preview bool) error {
 	if err := t.point("unmarked"); err != nil {
 		return err
 	}
-	return t.clear()
+	if err := t.clear(); err != nil {
+		return err
+	}
+	_ = SyncWorkspaceAgentDocs(t.root)
+	return nil
 }

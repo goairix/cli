@@ -270,7 +270,11 @@ func AttachService(ctx context.Context, root, path, alias string, choose Binding
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		return registerService(r, b, alias, s)
+		if err := registerService(r, b, alias, s); err != nil {
+			return err
+		}
+		_ = SyncWorkspaceAgentDocs(root)
+		return nil
 	}
 	if err := apply(sr, false); err != nil || dry {
 		return err
@@ -309,6 +313,10 @@ func RemoveService(ctx context.Context, root, alias string) error {
 				}
 			}
 		}
-		return removeServiceFromManifest(r, b, alias)
+		if err := removeServiceFromManifest(r, b, alias); err != nil {
+			return err
+		}
+		_ = SyncWorkspaceAgentDocs(real)
+		return nil
 	})
 }
