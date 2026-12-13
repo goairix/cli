@@ -91,7 +91,7 @@ jobs:
           git -C $app fetch --quiet --depth=1 https://github.com/goairix/app.git $revision
           git -C $app checkout --quiet --detach FETCH_HEAD
           ./tests/integration/windows-hooks.ps1 -Project $app
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: startsWith(github.ref, 'refs/tags/') || inputs.tag != ''
         with:
           name: windows-amd64
