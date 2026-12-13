@@ -53,6 +53,14 @@ func assertSubObjectKeys(t *testing.T, v any, name string, required []string, al
 // without needing network or Docker.
 func setupContractWorkspace(t *testing.T) (wsDir, userDir, orderDir string) {
 	t.Helper()
+	// Ensure scaffold.Create produces a clean initial git commit even on CI runners without global git identity.
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	t.Setenv("GIT_AUTHOR_NAME", "Contract Test")
+	t.Setenv("GIT_AUTHOR_EMAIL", "contract@example.org")
+	t.Setenv("GIT_COMMITTER_NAME", "Contract Test")
+	t.Setenv("GIT_COMMITTER_EMAIL", "contract@example.org")
+
 	wsDir = t.TempDir()
 	pack, err := scaffold.EmbeddedPack()
 	if err != nil {
