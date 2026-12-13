@@ -102,13 +102,14 @@ package wirecheck
 import (
  "github.com/google/wire"
  "`+mod+`/internal/di/modules"
+ "`+mod+`/internal/infrastructure/config"
  event "`+mod+`/internal/application/user/event/handler"
  "`+mod+`/internal/interfaces/http/handler/user"
  "`+mod+`/internal/interfaces/grpc/service"
  ws "`+mod+`/internal/interfaces/websocket/user"
 )
 func HTTP() *user.Handler { wire.Build(modules.UserModuleSet); return nil }
-func GRPC() *service.UserService { wire.Build(modules.UserModuleSet); return nil }
+func GRPC(*config.Config) *service.UserService { wire.Build(modules.UserModuleSet); return nil }
 func Event() *event.Handler { wire.Build(modules.UserModuleSet); return nil }
 func WebSocket() *ws.Handler { wire.Build(modules.UserModuleSet); return nil }
 `))
