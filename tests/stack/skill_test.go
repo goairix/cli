@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -70,6 +71,19 @@ func TestSkillStackExamples(t *testing.T) {
 	t.Run("grpc contract and service tests", func(t *testing.T) {
 		if !slices.Contains(examples, "make test") {
 			t.Fatal("missing make test in skill")
+		}
+		if _, err := exec.LookPath("make"); err != nil && runtime.GOOS == "windows" {
+			// Windows hosts without GNU make still verify both the service and api/ sub-modules directly.
+			for _, sub := range []string{"", "api"} {
+				dir := filepath.Join(root, "catalog", sub)
+				cmd := exec.CommandContext(t.Context(), "go", "test", "./...")
+				cmd.Dir = dir
+				cmd.Env = append(os.Environ(), "GOWORK=off")
+				if b, err := cmd.CombinedOutput(); err != nil {
+					t.Fatalf("go test in %s: %v\n%s", dir, err, b)
+				}
+			}
+			return
 		}
 		cmd := exec.CommandContext(t.Context(), "make", "test")
 		cmd.Dir = filepath.Join(root, "catalog")

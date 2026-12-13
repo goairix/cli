@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -16,6 +17,9 @@ import (
 func TestStackServiceNew(t *testing.T) {
 	base := t.TempDir()
 	binary := filepath.Join(base, "goairix")
+	if runtime.GOOS == "windows" {
+		binary += ".exe"
+	}
 	run := func(dir, cmd string, args ...string) string {
 		t.Helper()
 		c := exec.CommandContext(t.Context(), cmd, args...)
@@ -99,7 +103,7 @@ gateway:
 	}
 	for _, f := range []string{"scripts/hooks/pre-commit", "scripts/hooks/commit-msg"} {
 		info, err := service.Stat(f)
-		if err != nil || info.Mode().Perm()&0111 == 0 {
+		if err != nil || (runtime.GOOS != "windows" && info.Mode().Perm()&0111 == 0) {
 			t.Fatalf("%s: %v %v", f, info, err)
 		}
 	}
