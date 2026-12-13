@@ -1,7 +1,7 @@
 {
   "format": 3,
   "version": "v1.0.0-rc.1",
-  "app_commit": "00786214f214817eb2544bc7449a99f84f9e3e3a",
+  "app_commit": "ec7898a8ec45ca4e4bc6333c4aaa3e715dd7850c",
   "catalog": {
     "components": {
       "config-center": {
@@ -37,7 +37,7 @@
       "grpc-client": {
         "since": "v0.1.0",
         "modules": {
-          "github.com/goairix/rpc": "v0.3.5",
+          "github.com/goairix/rpc": "v0.3.6",
           "google.golang.org/grpc": "v1.84.0",
           "go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc": "v0.70.0",
           "go.opentelemetry.io/otel/metric": "v1.47.0"
@@ -48,7 +48,7 @@
         "modules": {
           "google.golang.org/grpc": "v1.84.0",
           "google.golang.org/protobuf": "v1.36.12",
-          "github.com/goairix/rpc": "v0.3.5",
+          "github.com/goairix/rpc": "v0.3.6",
           "go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc": "v0.70.0",
           "go.opentelemetry.io/otel/metric": "v1.47.0"
         }

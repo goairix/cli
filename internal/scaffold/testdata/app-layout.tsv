@@ -1,4 +1,4 @@
-# app 00786214f214817eb2544bc7449a99f84f9e3e3a
+# app ec7898a8ec45ca4e4bc6333c4aaa3e715dd7850c
 # git blob | selection (or reason for replacement) | comparison | app path
 2a4d5b182f7dd63ad8063df68da382b3349e2770	base	blob	.dockerignore
 53af66386fc92d5df48d28ac29e1ec52998ff3d4	base	path	.env.example
@@ -30,8 +30,8 @@ ae8e0b1e3f1f68257d696db5283cebb4fd709bdc	base	path	cmd/app/app.go
 d3d3affb0f6c8c8b57502889903edffedc4cf13e	health	path	cmd/app/process_test.go
 340c05be5bb2ff9f8652f5b2a230da9c20ee5421	base	path	configs/config.yaml
 71e8804d1184d14feabe6bc442ca89cbfa28a15d	base	blob	dev-run.conf
-8712e0806cf0881462862bd12037b631508a74ca	base	path	go.mod
-06465484f6b19502c5f2a46080a0ef15780a0458	generated	output	go.sum
+58f2b38c12120a67635cf0dfbc0c3d2a6c4c3447	base	path	go.mod
+a15bcf9a7aba7a87863c808566a5ce752421b736	generated	output	go.sum
 180b55953456df0b33c7eaa7d6e60508287983b9	hello-replaces	-	internal/application/file/decorator/provider.go
 706dadee951927a7f27303382545bb58868fda00	hello-replaces	-	internal/application/file/decorator/traced_file_domain_service.go
 0345cdf142cd9022aa1604f2b6967e2547715ea2	hello-replaces	-	internal/application/file/decorator/traced_uploader_domain_service.go
