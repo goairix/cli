@@ -155,7 +155,7 @@ goairix stack dash            # 进入交互式全屏控制台（日志/路由/�
 
 ## 参与贡献
 
-维护本仓库前请先阅读 [AGENTS.md](AGENTS.md)。报告问题时请附上 `goairix version --json`、操作系统、复现命令与错误输出：[提交 Issue](https://github.com/goairix/cli/issues)。
+欢迎提交 Issue 和 Pull Request！贡献代码前请阅读 [贡献指南](CONTRIBUTING.md) 与 [开发规范（AGENTS.md）](AGENTS.md)，并遵循 [行为准则](CODE_OF_CONDUCT.md)。报告问题时请附上 `goairix version --json`、操作系统、复现命令和错误输出：[提交 Issue](https://github.com/goairix/cli/issues/new/choose)。
 
 ## 许可证
 

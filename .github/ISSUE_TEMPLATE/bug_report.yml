@@ -1,0 +1,69 @@
+name: Bug Report / 缺陷反馈
+description: 报告 goairix CLI 的异常行为、报错或跨平台问题
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈！请尽量附上 `goairix version --json` 与最小复现步骤，方便快速定位问题。
+        如果涉及安全漏洞，请勿在此提交，改用 [Security Advisories](https://github.com/goairix/cli/security/advisories/new) 私密报告。
+
+  - type: dropdown
+    id: os
+    attributes:
+      label: 操作系统与架构 / OS & Arch
+      options:
+        - macOS (arm64 / Apple Silicon)
+        - macOS (amd64 / Intel)
+        - Linux (amd64)
+        - Linux (arm64)
+        - Windows 10/11 (amd64)
+        - Other
+    validations:
+      required: true
+
+  - type: textarea
+    id: version
+    attributes:
+      label: goairix version --json 输出
+      description: 请运行 `goairix version --json` 并粘贴输出
+      placeholder: |
+        {
+          "cli_version": "v0.14.2",
+          "go_version": "go1.26.11",
+          ...
+        }
+      render: json
+    validations:
+      required: true
+
+  - type: textarea
+    id: doctor
+    attributes:
+      label: goairix doctor --json 输出（可选）
+      description: 若与 Go / Git / wire / buf / Docker 环境相关，请附上 `goairix doctor --json`
+      render: json
+    validations:
+      required: false
+
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: 复现步骤 / Steps to Reproduce
+      description: 请列出执行的命令序列（如 `goairix stack up`、`goairix add redis` 等）
+      placeholder: |
+        1. 运行 `...`
+        2. 编辑 `...`
+        3. 运行 `...` 后出现报错
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected_actual
+    attributes:
+      label: 预期行为与实际报错 / Expected vs Actual
+      description: 说明预期结果，并粘贴完整的终端输出或相关日志
+      render: shell
+    validations:
+      required: true

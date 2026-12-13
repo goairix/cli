@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 安全漏洞私密报告 / Report a Security Vulnerability
+    url: https://github.com/goairix/cli/security/advisories/new
+    about: 请通过 GitHub Security Advisories 私密提交安全问题，切勿在公开 Issue 中披露。
+  - name: CLI 使用手册 / Documentation
+    url: https://github.com/goairix/cli/blob/main/docs/user-guide.md
+    about: 查看组件选择、DDD 模块、多微服务工作区与 IDE 断点调试文档。
+  - name: 兼容性与版本契约 / Compatibility Contract
+    url: https://github.com/goairix/cli/blob/main/docs/compatibility.md
+    about: 查看 SemVer 1.x 承诺、退出码与 11 个稳定 JSON 输出契约。

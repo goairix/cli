@@ -1,0 +1,35 @@
+name: Feature Request / 功能建议
+description: 提出新命令、组件支持、工作区体验或 AI Agent 协作改进建议
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: 使用场景与痛点 / Problem & Use Case
+      description: 你在什么开发或联调场景下遇到了不便？
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 建议方案 / Proposed Solution
+      description: 描述期望的命令形态、清单配置字段或输出格式（如涉及 `--json` 字段可附上示例）
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: 备选方案或现状绕过方式（可选）
+      description: 目前你是否通过脚本或手工步骤绕过？
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: compat
+    attributes:
+      label: 兼容性影响确认
+      options:
+        - label: 该建议保持向后兼容，不破坏现有命令、清单 Schema 或 `--json` 契约
