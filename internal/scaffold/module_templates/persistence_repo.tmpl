@@ -1,0 +1,28 @@
+package {{.Package}}
+
+import (
+	"{{.RepositoryPath}}"
+{{- if .HasDatabase}}
+	"{{.TransactionsPath}}"
+{{- end}}
+)
+
+type {{.Name}}Repository struct {
+{{- if .HasDatabase}}
+	tx transactions.TransactionManager
+{{- end}}
+}
+
+{{- if .HasDatabase}}
+
+// New{{.Title}}Repository provides the SQL persistence implementation of {{.Title}}Repository.
+func New{{.Title}}Repository(tx transactions.TransactionManager) repository.{{.Title}}Repository {
+	return &{{.Name}}Repository{tx: tx}
+}
+{{- else}}
+
+// New{{.Title}}Repository provides the default in-memory implementation of {{.Title}}Repository.
+func New{{.Title}}Repository() repository.{{.Title}}Repository {
+	return &{{.Name}}Repository{}
+}
+{{- end}}

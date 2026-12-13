@@ -200,12 +200,27 @@ func writeCompletions(root string, words []string, out io.Writer) error {
 			if len(c.positional) == 0 {
 				candidates = serviceChoices(root, c.path)
 			}
-		case "stack up":
+		case "stack up", "stack dash":
 			candidates = slices.DeleteFunc(serviceChoices(root, c.path), func(s string) bool { return slices.Contains(c.positional, s) })
-		case "stack test", "stack lint", "stack gen":
+		case "stack test", "stack lint", "stack gen", "stack upgrade", "stack deps sync":
 			candidates = slices.DeleteFunc(serviceChoices(root, c.path), func(s string) bool { return slices.Contains(c.positional, s) })
 		case "stack restart", "stack logs", "stack env":
 			if len(c.positional) == 0 {
+				candidates = serviceChoices(root, c.path)
+			}
+		case "stack ide":
+			if len(c.positional) == 0 {
+				candidates = []string{"all", "goland", "vscode"}
+			}
+		case "stack open":
+			if len(c.positional) == 0 {
+				candidates = []string{"etcd", "gateway", "minio", "rabbitmq"}
+			}
+		case "stack shell":
+			switch len(c.positional) {
+			case 0:
+				candidates = []string{"mysql", "postgres", "redis"}
+			case 1:
 				candidates = serviceChoices(root, c.path)
 			}
 		}
@@ -254,7 +269,7 @@ func serviceChoices(root, path string) []string {
 	for name := range m.Services {
 		names = append(names, name)
 	}
-	if path != "stack service remove" && path != "stack test" && path != "stack lint" && path != "stack gen" && m.GatewayEnabled() {
+	if path != "stack service remove" && path != "stack test" && path != "stack lint" && path != "stack gen" && path != "stack upgrade" && path != "stack deps sync" && path != "stack shell" && m.GatewayEnabled() {
 		names = append(names, "gateway")
 	}
 	if path == "stack logs" {

@@ -3,11 +3,15 @@
 package check
 
 import (
+	"bytes"
+	"context"
 	"errors"
+	"go/ast"
 	"go/parser"
 	"go/token"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -68,21 +72,7 @@ func CheckDDD(serviceDir, modulePath string) ([]Violation, error) {
 				rel = path
 			}
 			rel = filepath.ToSlash(rel)
-			for _, imp := range file.Imports {
-				impPath, err := strconv.Unquote(imp.Path.Value)
-				if err != nil {
-					continue
-				}
-				if rule := checkLayerImport(layer.name, modulePath, impPath); rule != "" {
-					violations = append(violations, Violation{
-						File:   rel,
-						Line:   fset.Position(imp.Pos()).Line,
-						Layer:  layer.name,
-						Import: impPath,
-						Rule:   rule,
-					})
-				}
-			}
+			violations = append(violations, checkParsedFile(fset, file, layer.name, modulePath, rel)...)
 			return nil
 		})
 		if err != nil {
@@ -90,6 +80,73 @@ func CheckDDD(serviceDir, modulePath string) ([]Violation, error) {
 		}
 	}
 	return violations, nil
+}
+
+// CheckDDDStaged checks only Git-staged non-test Go files under internal/{domain,application,interfaces},
+// reading the staged blob contents so partially staged files match what will be committed.
+func CheckDDDStaged(ctx context.Context, serviceDir, modulePath string) ([]Violation, error) {
+	out, err := exec.CommandContext(ctx, "git", "-C", serviceDir, "diff", "--cached", "--name-only", "--diff-filter=ACMR", "-z").Output()
+	if err != nil {
+		return nil, err
+	}
+	if len(out) == 0 {
+		return nil, nil
+	}
+	fset := token.NewFileSet()
+	var violations []Violation
+	for entry := range bytes.SplitSeq(out, []byte{0}) {
+		rel := filepath.ToSlash(string(entry))
+		if rel == "" || !strings.HasSuffix(rel, ".go") || strings.HasSuffix(rel, "_test.go") {
+			continue
+		}
+		layer := layerForRelPath(rel)
+		if layer == "" {
+			continue
+		}
+		blob, err := exec.CommandContext(ctx, "git", "-C", serviceDir, "show", ":"+rel).Output()
+		if err != nil {
+			continue
+		}
+		file, err := parser.ParseFile(fset, rel, blob, parser.ImportsOnly)
+		if err != nil {
+			continue
+		}
+		violations = append(violations, checkParsedFile(fset, file, layer, modulePath, rel)...)
+	}
+	return violations, nil
+}
+
+func layerForRelPath(rel string) string {
+	switch {
+	case strings.HasPrefix(rel, "internal/domain/"):
+		return "domain"
+	case strings.HasPrefix(rel, "internal/application/"):
+		return "application"
+	case strings.HasPrefix(rel, "internal/interfaces/"):
+		return "interfaces"
+	default:
+		return ""
+	}
+}
+
+func checkParsedFile(fset *token.FileSet, file *ast.File, layer, modulePath, rel string) []Violation {
+	var violations []Violation
+	for _, imp := range file.Imports {
+		impPath, err := strconv.Unquote(imp.Path.Value)
+		if err != nil {
+			continue
+		}
+		if rule := checkLayerImport(layer, modulePath, impPath); rule != "" {
+			violations = append(violations, Violation{
+				File:   rel,
+				Line:   fset.Position(imp.Pos()).Line,
+				Layer:  layer,
+				Import: impPath,
+				Rule:   rule,
+			})
+		}
+	}
+	return violations
 }
 
 func checkLayerImport(layer, modulePath, imp string) string {

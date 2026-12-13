@@ -30,14 +30,21 @@ const stackHelpZH = `用法：goairix stack <命令>
   restart <别名|gateway> 重新编译并重启单个服务或托管网关
   logs [目标]            查看服务、网关或本地 etcd 日志
   status [--json]        查看工作区各服务的运行、端口与 Git 状态
+  routes [--json]        查看网关 HTTP 路由表、直连端口与 gRPC 调用拓扑
+  dash [别名...]         进入交互式开发控制台（彩色聚合日志 + 快捷键重启/过滤）
+  ide <vscode|goland|all> 一键生成 VS Code / GoLand 断点调试配置
+  open [目标]            打印账号并在浏览器打开中间件/网关控制台（gateway/etcd/rabbitmq/minio）
+  shell <中间件> [别名]  一键进入本地或外部 postgres/mysql/redis 交互终端
   env <别名|gateway>     输出本机独立运行或 IDE 断点调试所需的参数和环境变量
   test [别名...]         对工作区全部或指定服务运行测试
   lint [别名...]         对工作区全部或指定服务运行 Lint
   gen [别名...]          对工作区全部或指定服务运行 Wire / Proto 代码生成
   check [--json]         巡检工作区各服务的 DDD 分层、模板版本与 goairix/* 依赖漂移
+  upgrade [--dry-run]    批量对工作区服务执行三方安全模板升级
+  deps sync [--dry-run]  统一对齐工作区各服务的 goairix/* 框架依赖版本
   down [--clean]         停止工作区进程与本地底座（--clean 同时清理本地数据）`
 
-const stackUsage = "goairix stack init <name> | service add|new|remove | sync | up [alias...] [--exclude <list>] [--watch] | restart <alias|gateway> | logs [target] | status [--json] | env <alias|gateway> | test|lint|gen [alias...] | check [--json] | down [--clean]"
+const stackUsage = "goairix stack init <name> | service add|new|remove | sync | up [alias...] [--exclude <list>] [--watch] | restart <alias|gateway> | logs [target] | status [--json] | routes [--json] | dash [alias...] | ide <vscode|goland|all> | open [target] | shell <postgres|mysql|redis> [alias] | env <alias|gateway> | test|lint|gen [alias...] | check [--json] | upgrade [--dry-run] [alias...] | deps sync [--dry-run] [alias...] | down [--clean]"
 
 func stackCommand(ctx context.Context, lang locale.Language, root string, args []string, in io.Reader, out io.Writer, tty bool) error {
 	help := lang.Text(stackUsage, stackHelpZH)
@@ -229,7 +236,7 @@ func stackCommand(ctx context.Context, lang locale.Language, root string, args [
 		}
 		runCtx := stack.WithProgressOutput(ctx, out, lang, tty)
 		if *watch {
-			return stack.UpAndWatch(runCtx, root, opts, lang, out)
+			return stack.UpAndWatchConsole(runCtx, root, opts, lang, in, out, tty)
 		}
 		return stack.Up(runCtx, root, opts, lang, out)
 	case "down":
@@ -317,6 +324,117 @@ func stackCommand(ctx context.Context, lang locale.Language, root string, args [
 			return locale.Errorf("workspace DDD boundary check failed", "工作区 DDD 分层检查未通过")
 		}
 		return nil
+	case "ide":
+		if len(args) != 2 || strings.HasPrefix(args[1], "-") {
+			return errors.New(commandUsage(lang, "stack ide"))
+		}
+		res, err := stack.GenerateIDEConfigs(root, args[1])
+		if err != nil {
+			return err
+		}
+		if _, err := fmt.Fprintf(out, lang.Text("Generated IDE debug configs for %s:\n", "已为 %s 生成 IDE 调试配置：\n"), strings.Join(res.Services, ", ")); err != nil {
+			return err
+		}
+		for _, f := range res.Files {
+			if _, err := fmt.Fprintf(out, "  - %s\n", f); err != nil {
+				return err
+			}
+		}
+		_, err = fmt.Fprintln(out, lang.Text("Tip: run `goairix stack up --exclude <alias>` and start debugging that service in your IDE.", "提示：运行 `goairix stack up --exclude <服务别名>`，即可在 IDE 中直接对该服务打断点调试。"))
+		return err
+	case "open":
+		var target string
+		noBrowser := false
+		for _, a := range args[1:] {
+			switch {
+			case a == "--no-browser":
+				noBrowser = true
+			case strings.HasPrefix(a, "-"):
+				return errors.New(commandUsage(lang, "stack open"))
+			case target == "":
+				target = a
+			default:
+				return errors.New(commandUsage(lang, "stack open"))
+			}
+		}
+		return stack.OpenUI(ctx, root, target, noBrowser, lang, out)
+	case "shell":
+		if len(args) < 2 || len(args) > 3 || strings.HasPrefix(args[1], "-") {
+			return errors.New(commandUsage(lang, "stack shell"))
+		}
+		serviceAlias := ""
+		if len(args) == 3 {
+			if strings.HasPrefix(args[2], "-") {
+				return errors.New(commandUsage(lang, "stack shell"))
+			}
+			serviceAlias = args[2]
+		}
+		return stack.RunMiddlewareShell(ctx, root, args[1], serviceAlias, tty, in, out, out)
+	case "routes":
+		asJSON := len(args) == 2 && args[1] == "--json"
+		if len(args) > 2 || (len(args) == 2 && !asJSON) {
+			return errors.New(commandUsage(lang, "stack routes"))
+		}
+		rep, err := stack.InspectRoutes(root)
+		if err != nil {
+			return err
+		}
+		return stack.WriteRoutes(rep, asJSON, lang, out)
+	case "dash":
+		var targets []string
+		var flagArgs []string
+		for i := 1; i < len(args); i++ {
+			a := args[i]
+			if strings.HasPrefix(a, "-") {
+				flagArgs = append(flagArgs, a)
+				if (a == "-tail" || a == "--tail") && i+1 < len(args) {
+					i++
+					flagArgs = append(flagArgs, args[i])
+				}
+			} else {
+				targets = append(targets, a)
+			}
+		}
+		f := flag.NewFlagSet("stack dash", flag.ContinueOnError)
+		tail := f.Int("tail", 20, lang.Text("initial trailing log lines per service", "每个服务初始显示的末尾日志行数"))
+		if err := parseFlags(f, flagArgs, lang, out); err != nil {
+			return err
+		}
+		targets = append(targets, f.Args()...)
+		return stack.RunDashboard(ctx, root, stack.DashOptions{Targets: targets, Tail: *tail, TTY: tty}, lang, in, out)
+	case "upgrade":
+		var dry bool
+		var targets []string
+		for _, a := range args[1:] {
+			switch {
+			case a == "--dry-run":
+				dry = true
+			case strings.HasPrefix(a, "-"):
+				return errors.New(commandUsage(lang, "stack upgrade"))
+			default:
+				targets = append(targets, a)
+			}
+		}
+		return stack.RunWorkspaceUpgrade(ctx, root, targets, dry, lang, out)
+	case "deps":
+		if len(args) < 2 || args[1] != "sync" {
+			return errors.New(commandUsage(lang, "stack deps"))
+		}
+		var opts stack.DepsSyncOptions
+		for _, a := range args[2:] {
+			switch {
+			case a == "--dry-run":
+				opts.DryRun = true
+			case a == "--no-tidy":
+				opts.NoTidy = true
+			case strings.HasPrefix(a, "-"):
+				return errors.New(commandUsage(lang, "stack deps sync"))
+			default:
+				opts.Targets = append(opts.Targets, a)
+			}
+		}
+		_, err := stack.RunWorkspaceDepsSync(ctx, root, opts, lang, out)
+		return err
 	default:
 		return fmt.Errorf(lang.Text("unknown stack command %q\n%s", "未知的 stack 命令 %q\n%s"), args[0], help)
 	}

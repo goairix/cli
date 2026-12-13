@@ -11,16 +11,20 @@
 | 创建服务，选择 HTTP、gRPC、MQ 等组件 | `goairix new` |
 | 给已生成并修改过的服务安全追加组件 | `goairix add` |
 | 将已有服务的框架层安全升级到最新对齐 `app` 的模板 | `goairix upgrade [--dry-run]` |
-| 添加 DDD 业务模块（自动注册 Wire `ModulesSet`） | `goairix module add` |
+| 添加 DDD 业务模块（自动注册 DI，含仓储层生成 `--with-repo`） | `goairix module add` |
+| 创建符合规范的 gRPC Proto 契约并自动生成代码 | `goairix proto new <name>` |
 | 本机热重载运行当前服务 | `goairix dev` |
 | 统一执行当前服务的 Wire 与 Proto 代码生成 | `goairix gen` |
-| 检查 DDD 分层依赖红线、模板与规范状态 | `goairix check [--json]` |
+| 检查 DDD 分层依赖红线（`--staged` 已接入 `pre-commit` Hook）、模板与规范状态 | `goairix check [--staged] [--json]` |
 | 诊断本机开发工具链（Go / Git / wire / lint / buf / Docker） | `goairix doctor [--json]` |
 | 初始化并管理本地多微服务开发工作区（清单、多仓库同步、本机联调） | `goairix stack` |
-| 启动工作区（支持 `--exclude` 留给 IDE 调试，`--watch` 热重载） | `goairix stack up` |
+| 启动工作区（结束后展示摘要面板；`--watch` 开启热重载 + 彩色聚合日志快捷键控制台） | `goairix stack up` |
+| 进入独立交互式开发控制台（彩色聚合日志、过滤、快捷重启/查状态/查路由） | `goairix stack dash` |
 | 秒级重新编译并重启单个服务或托管网关 | `goairix stack restart <alias\|gateway>` |
-| 输出单服务本机运行或 IDE Debug 所需的 `-config` 与环境变量 | `goairix stack env <alias\|gateway>` |
-| 对工作区全部或指定服务批量跑测试、Lint、代码生成或规范漂移巡检 | `goairix stack test\|lint\|gen\|check` |
+| 一键生成 VS Code / GoLand 断点调试配置或输出调试环境变量 | `goairix stack ide <vscode\|goland\|all>` / `goairix stack env` |
+| 打开网关/中间件控制台（打印账号密码）或直连 `psql`/`mysql`/`redis-cli` | `goairix stack open` / `goairix stack shell` |
+| 查看工作区完整 HTTP 路由映射、直连端口与 gRPC 调用拓扑 | `goairix stack routes [--json]` |
+| 跨服务批量测试、Lint、代码生成、巡检、模板三方升级与 `goairix/*` 依赖版本对齐 | `goairix stack test\|lint\|gen\|check\|upgrade\|deps sync` |
 | 查看工作区各服务运行状态、本地端口、路由与 Git 分支状态 | `goairix stack status [--json]` |
 | 查看单服务、网关、本地中间件或聚合日志 | `goairix stack logs [target]` |
 | 给已有项目安装或升级供 AI agent 使用的 [CLI 技能](skills/goairix-cli/SKILL.md) | `goairix skill install [--update]` |

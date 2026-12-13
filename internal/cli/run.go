@@ -26,10 +26,11 @@ const helpZH = `用法：goairix [--lang=zh] <命令>
   new <名称>         创建服务并选择组件
   add <组件...>      为已有服务追加组件
   upgrade [--dry-run] 将已有服务的框架层与规范文件安全升级到最新模板
-  module add <名称>  添加 DDD 业务模块（自动注册 DI）
+  module add <名称>  添加 DDD 业务模块（自动注册 DI 与仓储层）
+  proto new <名称>   创建符合规范的 gRPC Proto 契约并自动生成代码
   dev                本机热重载运行当前服务
   gen                统一执行当前服务的 Wire 与 Proto 代码生成
-  check [--json]     检查当前服务的 DDD 分层红线、模板与规范状态
+  check [--staged]   检查当前服务的 DDD 分层红线、模板与规范状态（支持 --json）
   doctor [--json]    诊断本机开发环境工具链（Go/Git/wire/lint/buf/Docker）
   stack              管理本地多微服务开发工作区，运行 goairix --lang=zh stack help 查看子命令
   skill install      在指定目录安装或升级（--update）项目级 CLI 使用技能
@@ -38,9 +39,11 @@ const helpZH = `用法：goairix [--lang=zh] <命令>
 
 const skillUsage = "goairix skill install [--dir <path>] [--update]"
 
-const moduleUsage = "goairix module add <name> [--dry-run] [--no-wire]"
+const moduleUsage = "goairix module add <name> [--dry-run] [--no-wire] [--with-repo]"
 
-const usage = "goairix new <name> --go-module <path> [--components <list>] [--dry-run]\ngoairix add <component...> [--dry-run]\ngoairix upgrade [--dry-run]\n" + moduleUsage + "\ngoairix dev [--config <path>] [--no-watch]\ngoairix gen\ngoairix check [--json]\ngoairix doctor [--json]\n" + stackUsage + "\n" + skillUsage + "\n" + completionUsage + "\ngoairix version"
+const protoUsage = "goairix proto new <name> [--dry-run] [--no-gen]"
+
+const usage = "goairix new <name> --go-module <path> [--components <list>] [--dry-run]\ngoairix add <component...> [--dry-run]\ngoairix upgrade [--dry-run]\n" + moduleUsage + "\n" + protoUsage + "\ngoairix dev [--config <path>] [--no-watch]\ngoairix gen\ngoairix check [--staged] [--json]\ngoairix doctor [--json]\n" + stackUsage + "\n" + skillUsage + "\n" + completionUsage + "\ngoairix version"
 
 // Run executes one command in root. Interactive prompts share flag validation.
 func Run(ctx context.Context, root string, args []string, in io.Reader, out io.Writer, tty bool) (result error) {
@@ -108,6 +111,8 @@ func Run(ctx context.Context, root string, args []string, in io.Reader, out io.W
 		return create(ctx, lang, root, args[1:], in, out, tty)
 	case "module":
 		return addModule(ctx, lang, root, args[1:], out)
+	case "proto":
+		return addProto(ctx, lang, root, args[1:], out)
 	case "dev":
 		return runDev(ctx, lang, root, args[1:], out)
 	case "gen":
@@ -116,11 +121,26 @@ func Run(ctx context.Context, root string, args []string, in io.Reader, out io.W
 		}
 		return stack.RunServiceGen(ctx, root, lang, out)
 	case "check":
-		asJSON := len(args) == 2 && args[1] == "--json"
-		if len(args) > 2 || (len(args) == 2 && !asJSON) {
-			return errors.New(commandUsage(lang, "check"))
+		var asJSON, staged bool
+		for _, a := range args[1:] {
+			switch a {
+			case "--json":
+				asJSON = true
+			case "--staged":
+				staged = true
+			default:
+				return errors.New(commandUsage(lang, "check"))
+			}
 		}
-		report, err := check.CheckService(ctx, root)
+		var (
+			report check.ServiceReport
+			err    error
+		)
+		if staged {
+			report, err = check.CheckServiceStaged(ctx, root)
+		} else {
+			report, err = check.CheckService(ctx, root)
+		}
 		if err != nil {
 			return err
 		}
@@ -388,13 +408,15 @@ func addModule(ctx context.Context, lang locale.Language, root string, args []st
 	if len(args) < 2 || args[0] != "add" {
 		return errors.New(commandUsage(lang, "module add"))
 	}
-	var dry, noWire bool
+	var dry, noWire, withRepo bool
 	for _, flagArg := range args[2:] {
 		switch flagArg {
 		case "--dry-run":
 			dry = true
 		case "--no-wire":
 			noWire = true
+		case "--with-repo":
+			withRepo = true
 		default:
 			return errors.New(commandUsage(lang, "module add"))
 		}
@@ -404,7 +426,7 @@ func addModule(ctx context.Context, lang locale.Language, root string, args []st
 			return err
 		}
 	}
-	changes, err := scaffold.PlanModule(ctx, root, args[1])
+	changes, err := scaffold.PlanModuleWithOptions(ctx, root, args[1], scaffold.ModuleOptions{WithRepo: withRepo})
 	if err != nil {
 		return err
 	}
@@ -425,6 +447,51 @@ func addModule(ctx context.Context, lang locale.Language, root string, args []st
 		}
 	}
 	return nil
+}
+
+func addProto(ctx context.Context, lang locale.Language, root string, args []string, out io.Writer) error {
+	if len(args) < 2 || args[0] != "new" {
+		return errors.New(commandUsage(lang, "proto new"))
+	}
+	var dry, noGen bool
+	for _, flagArg := range args[2:] {
+		switch flagArg {
+		case "--dry-run":
+			dry = true
+		case "--no-gen":
+			noGen = true
+		default:
+			return errors.New(commandUsage(lang, "proto new"))
+		}
+	}
+	if !dry {
+		if err := scaffold.RecoverAdd(ctx, root); err != nil {
+			return err
+		}
+	}
+	plan, err := scaffold.PlanProto(ctx, root, args[1])
+	if err != nil {
+		return err
+	}
+	if _, err := fmt.Fprintln(out, plan.Path); err != nil {
+		return err
+	}
+	if dry {
+		return nil
+	}
+	if err := scaffold.ApplyAdd(ctx, root, plan.Changes); err != nil {
+		return err
+	}
+	if !noGen {
+		if err := stack.RunServiceGen(ctx, root, lang, out); err != nil {
+			return err
+		}
+	}
+	_, err = fmt.Fprintf(out, lang.Text(
+		"Tip: to call %s from another service in goairix.stack.yaml, add:\n  grpcClients:\n    %s: { target: %s }\n",
+		"提示：如需在工作区其他服务调用 %s，可在 goairix.stack.yaml 对应服务下添加：\n  grpcClients:\n    %s: { target: %s }\n",
+	), plan.ProtoService, args[1], plan.ServiceName)
+	return err
 }
 
 func installSkill(lang locale.Language, root string, args []string, out io.Writer) error {

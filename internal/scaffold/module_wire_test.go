@@ -1,6 +1,8 @@
 package scaffold
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -48,6 +50,73 @@ var ModulesSet = wire.NewSet(
 		_, changed, err := injectModuleSet(src, "modules", "OrderModuleSet")
 		if err != nil || changed {
 			t.Fatalf("expected graceful skip, got changed=%v err=%v", changed, err)
+		}
+	})
+}
+
+func TestPlanModuleRepositoryGeneration(t *testing.T) {
+	pack, err := EmbeddedPack()
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFixture := func(components []string) string {
+		p, err := NewProject(pack, "shop", "example.com/shop", components)
+		if err != nil {
+			t.Fatal(err)
+		}
+		files, err := pack.Render(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		dir := t.TempDir()
+		for _, name := range []string{"go.mod", ".goairix.yaml"} {
+			if err := os.WriteFile(filepath.Join(dir, name), files[name].Data, 0644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return dir
+	}
+
+	t.Run("auto-generates SQL repository and entity when database component is present", func(t *testing.T) {
+		dir := writeFixture([]string{"http", "database"})
+		cs, err := PlanModule(t.Context(), dir, "order")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, want := range []string{
+			"internal/domain/order/repository/order.go",
+			"internal/infrastructure/persistence/entity/order/order.go",
+			"internal/infrastructure/persistence/repository/order/order.go",
+		} {
+			if _, ok := cs.files[want]; !ok {
+				t.Fatalf("missing expected generated file %s (got %v)", want, cs.Paths())
+			}
+		}
+		repoSrc := string(cs.files["internal/infrastructure/persistence/repository/order/order.go"].After.Data)
+		if !strings.Contains(repoSrc, "transactions.TransactionManager") {
+			t.Fatalf("SQL repo missing TransactionManager:\n%s", repoSrc)
+		}
+		diSrc := string(cs.files["internal/di/modules/order.go"].After.Data)
+		if !strings.Contains(diSrc, "repoImpl.NewOrderRepository") {
+			t.Fatalf("DI module set missing repoImpl.NewOrderRepository:\n%s", diSrc)
+		}
+	})
+
+	t.Run("with-repo generates in-memory stub without database component", func(t *testing.T) {
+		dir := writeFixture([]string{"http"})
+		cs, err := PlanModuleWithOptions(t.Context(), dir, "order", ModuleOptions{WithRepo: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := cs.files["internal/domain/order/repository/order.go"]; !ok {
+			t.Fatalf("missing domain repository interface")
+		}
+		if _, ok := cs.files["internal/infrastructure/persistence/entity/order/order.go"]; ok {
+			t.Fatalf("should not generate SQL entity without database component")
+		}
+		repoSrc := string(cs.files["internal/infrastructure/persistence/repository/order/order.go"].After.Data)
+		if strings.Contains(repoSrc, "TransactionManager") || !strings.Contains(repoSrc, "func NewOrderRepository() repository.OrderRepository") {
+			t.Fatalf("unexpected in-memory repo:\n%s", repoSrc)
 		}
 	})
 }

@@ -57,15 +57,28 @@ var commandSpecs = map[string]commandSpec{
 		},
 	},
 	"module": {
-		usage: locale.Message{En: moduleUsage, Zh: "goairix module add <名称> [--dry-run] [--no-wire]"},
+		usage: locale.Message{En: moduleUsage, Zh: "goairix module add <名称> [--dry-run] [--no-wire] [--with-repo]"},
 	},
 	"module add": {
-		usage:           locale.Message{En: moduleUsage, Zh: "goairix module add <名称> [--dry-run] [--no-wire]"},
+		usage:           locale.Message{En: moduleUsage, Zh: "goairix module add <名称> [--dry-run] [--no-wire] [--with-repo]"},
 		optionsAfterPos: true,
 		trailingHelp:    true,
 		options: []optionSpec{
 			{name: "--dry-run"},
 			{name: "--no-wire"},
+			{name: "--with-repo"},
+		},
+	},
+	"proto": {
+		usage: locale.Message{En: protoUsage, Zh: "goairix proto new <名称> [--dry-run] [--no-gen]"},
+	},
+	"proto new": {
+		usage:           locale.Message{En: protoUsage, Zh: "goairix proto new <名称> [--dry-run] [--no-gen]"},
+		optionsAfterPos: true,
+		trailingHelp:    true,
+		options: []optionSpec{
+			{name: "--dry-run"},
+			{name: "--no-gen"},
 		},
 	},
 	"dev": {
@@ -81,9 +94,10 @@ var commandSpecs = map[string]commandSpec{
 		trailingHelp: true,
 	},
 	"check": {
-		usage:        locale.Message{En: "goairix check [--json]", Zh: "goairix check [--json]"},
+		usage:        locale.Message{En: "goairix check [--staged] [--json]", Zh: "goairix check [--staged] [--json]"},
 		trailingHelp: true,
 		options: []optionSpec{
+			{name: "--staged"},
 			{name: "--json"},
 		},
 	},
@@ -213,6 +227,53 @@ var commandSpecs = map[string]commandSpec{
 		trailingHelp: true,
 		options: []optionSpec{
 			{name: "--json"},
+		},
+	},
+	"stack ide": {
+		usage:        locale.Message{En: "goairix stack ide <vscode|goland|all>", Zh: "goairix stack ide <vscode|goland|all>"},
+		trailingHelp: true,
+	},
+	"stack open": {
+		usage:        locale.Message{En: "goairix stack open [gateway|etcd|rabbitmq|minio] [--no-browser]", Zh: "goairix stack open [gateway|etcd|rabbitmq|minio] [--no-browser]"},
+		trailingHelp: true,
+		options: []optionSpec{
+			{name: "--no-browser"},
+		},
+	},
+	"stack shell": {
+		usage:        locale.Message{En: "goairix stack shell <postgres|mysql|redis> [service-alias]", Zh: "goairix stack shell <postgres|mysql|redis> [服务别名]"},
+		trailingHelp: true,
+	},
+	"stack routes": {
+		usage:        locale.Message{En: "goairix stack routes [--json]", Zh: "goairix stack routes [--json]"},
+		trailingHelp: true,
+		options: []optionSpec{
+			{name: "--json"},
+		},
+	},
+	"stack dash": {
+		usage:        locale.Message{En: "goairix stack dash [alias...] [--tail <n>]", Zh: "goairix stack dash [服务别名...] [--tail <行数>]"},
+		trailingHelp: true,
+		options: []optionSpec{
+			{name: "-tail", takesVal: true},
+		},
+	},
+	"stack upgrade": {
+		usage:        locale.Message{En: "goairix stack upgrade [--dry-run] [alias...]", Zh: "goairix stack upgrade [--dry-run] [服务别名...]"},
+		trailingHelp: true,
+		options: []optionSpec{
+			{name: "--dry-run"},
+		},
+	},
+	"stack deps": {
+		usage: locale.Message{En: "goairix stack deps sync [--dry-run] [--no-tidy] [alias...]", Zh: "goairix stack deps sync [--dry-run] [--no-tidy] [服务别名...]"},
+	},
+	"stack deps sync": {
+		usage:        locale.Message{En: "goairix stack deps sync [--dry-run] [--no-tidy] [alias...]", Zh: "goairix stack deps sync [--dry-run] [--no-tidy] [服务别名...]"},
+		trailingHelp: true,
+		options: []optionSpec{
+			{name: "--dry-run"},
+			{name: "--no-tidy"},
 		},
 	},
 }

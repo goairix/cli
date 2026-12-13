@@ -2,6 +2,7 @@ package check
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 
@@ -107,5 +108,46 @@ func TestCheckWorkspaceDetectsDepDriftAndSkillStatus(t *testing.T) {
 	}
 	if len(report.DepDrifts) != 1 || report.DepDrifts[0].Module != "github.com/goairix/config" {
 		t.Fatalf("expected dependency drift on github.com/goairix/config, got %+v", report.DepDrifts)
+	}
+}
+
+func TestCheckDDDStagedInspectsStagedBlobsOnly(t *testing.T) {
+	dir := t.TempDir()
+	const mod = "example.com/team/order"
+	git := func(args ...string) {
+		t.Helper()
+		cmd := exec.CommandContext(t.Context(), "git", append([]string{"-C", dir}, args...)...)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	git("init", "-q")
+	// Unstaged violation should NOT be reported by CheckDDDStaged.
+	writeFile(t, filepath.Join(dir, "internal/domain/order/service/unstaged.go"), "package service\nimport \"gorm.io/gorm\"\n")
+	// Stage a clean file first.
+	good := filepath.Join(dir, "internal/domain/order/model/order.go")
+	writeFile(t, good, "package model\nimport \"context\"\nvar _ context.Context\n")
+	git("add", "internal/domain/order/model/order.go")
+
+	vs, err := CheckDDDStaged(t.Context(), dir, mod)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(vs) != 0 {
+		t.Fatalf("expected 0 staged violations, got %+v", vs)
+	}
+
+	// Stage a violation, then overwrite the working tree with clean code; staged blob must still fail!
+	bad := filepath.Join(dir, "internal/domain/order/service/bad.go")
+	writeFile(t, bad, "package service\nimport \"github.com/gin-gonic/gin\"\n")
+	git("add", "internal/domain/order/service/bad.go")
+	writeFile(t, bad, "package service\n")
+
+	vs, err = CheckDDDStaged(t.Context(), dir, mod)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(vs) != 1 || vs[0].Import != "github.com/gin-gonic/gin" {
+		t.Fatalf("expected 1 staged gin violation, got %+v", vs)
 	}
 }

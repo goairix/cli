@@ -106,6 +106,35 @@ func CheckService(ctx context.Context, serviceDir string) (ServiceReport, error)
 	}, nil
 }
 
+// CheckServiceStaged runs a fast DDD import boundary check on Git-staged Go files only (for pre-commit hooks).
+func CheckServiceStaged(ctx context.Context, serviceDir string) (ServiceReport, error) {
+	abs, err := filepath.Abs(serviceDir)
+	if err != nil {
+		return ServiceReport{}, err
+	}
+	rootFS, err := os.OpenRoot(abs)
+	if err != nil {
+		return ServiceReport{}, err
+	}
+	p, err := scaffold.ReadProject(rootFS)
+	_ = rootFS.Close()
+	if err != nil {
+		return ServiceReport{}, err
+	}
+	violations, err := CheckDDDStaged(ctx, abs, p.Module)
+	if err != nil {
+		return ServiceReport{}, err
+	}
+	return ServiceReport{
+		Name:             p.Name,
+		Path:             abs,
+		Module:           p.Module,
+		TemplateVersion:  p.Template.Version,
+		TemplateUpToDate: true,
+		DDDViolations:    violations,
+	}, nil
+}
+
 // CheckWorkspace inspects all checked-out services in goairix.stack.yaml and computes cross-service dependency drift.
 func CheckWorkspace(ctx context.Context, root string) (WorkspaceReport, error) {
 	m, err := stack.Load(root)

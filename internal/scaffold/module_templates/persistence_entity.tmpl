@@ -1,0 +1,9 @@
+package {{.Package}}
+
+// {{.Title}} stores persisted records for the {{.Name}} domain model.
+type {{.Title}} struct {
+	ID uint `gorm:"primaryKey"`
+}
+
+// TableName returns the SQL table name for {{.Title}}.
+func ({{.Title}}) TableName() string { return "{{.Name}}" }

@@ -31,4 +31,7 @@ if "$go_changed"; then
  case "$OSTYPE" in msys*|cygwin*) shadow=$(cygpath -am "$shadow") ;; esac
  go vet -vettool="$shadow" ./...
  golangci-lint run ./...
+ if command -v goairix >/dev/null 2>&1; then
+  goairix check --staged
+ fi
 fi
