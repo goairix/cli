@@ -32,9 +32,11 @@ services:
 		t.Fatal(err)
 	}
 	for _, tc := range []struct{ line, want string }{
-		{"", "add check completion dev doctor gen help module new proto skill stack upgrade version"},
+		{"", "add check completion context dev doctor gen help module new proto skill stack upgrade version"},
 		{"s", "skill stack"},
-		{"stack ", "check dash deps down env gen help ide init link lint logs open proto restart routes service shell status sync test up upgrade"},
+		{"stack ", "check context dash deps down env gen help ide init link lint logs open proto restart routes service shell status sync test up upgrade"},
+		{"context --j", "--json"},
+		{"stack context --j", "--json"},
 		{"--lang=zh stack service ", "add new remove"},
 		{"module ", "add"},
 		{"proto ", "new release status"},

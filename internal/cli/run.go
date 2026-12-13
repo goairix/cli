@@ -33,6 +33,7 @@ const helpZH = `用法：goairix [--lang=zh] <命令>
   gen                统一执行当前服务的 Wire 与 Proto 代码生成
   check [--staged]   检查当前服务的 DDD 分层红线、模板与规范状态（支持 --json）
   doctor [--json]    诊断本机开发环境工具链（Go/Git/wire/lint/buf/Docker）
+  context [--json]   输出当前工作区或服务的聚合只读上下文快照（适合 AI Agent 一次获取全局状态）
   stack              管理本地多微服务开发工作区，运行 goairix --lang=zh stack help 查看子命令
   skill install      在指定目录安装或升级（--update）项目级 CLI 使用技能
   completion <shell>  输出 zsh、Bash 或 PowerShell 补全脚本
@@ -46,7 +47,7 @@ const protoUsage = "goairix proto new <name> [--dry-run] [--no-gen]"
 
 const protoAllUsage = "goairix proto new <name> [--dry-run] [--no-gen] | status [--json] | release [patch|minor|major|vX.Y.Z] [--dry-run] [--skip-breaking]"
 
-const usage = "goairix new <name> --go-module <path> [--components <list>] [--dry-run]\ngoairix add <component...> [--dry-run]\ngoairix upgrade [--dry-run]\n" + moduleUsage + "\n" + protoAllUsage + "\ngoairix dev [--config <path>] [--no-watch]\ngoairix gen\ngoairix check [--staged] [--json]\ngoairix doctor [--json]\n" + stackUsage + "\n" + skillUsage + "\n" + completionUsage + "\ngoairix version [--json]"
+const usage = "goairix new <name> --go-module <path> [--components <list>] [--dry-run]\ngoairix add <component...> [--dry-run]\ngoairix upgrade [--dry-run]\n" + moduleUsage + "\n" + protoAllUsage + "\ngoairix dev [--config <path>] [--no-watch]\ngoairix gen\ngoairix check [--staged] [--json]\ngoairix doctor [--json]\ngoairix context [--json]\n" + stackUsage + "\n" + skillUsage + "\n" + completionUsage + "\ngoairix version [--json]"
 
 // Run executes one command in root. Interactive prompts share flag validation.
 func Run(ctx context.Context, root string, args []string, in io.Reader, out io.Writer, tty bool) (result error) {
@@ -208,6 +209,8 @@ func Run(ctx context.Context, root string, args []string, in io.Reader, out io.W
 			return locale.Errorf("required developer tools are missing or outdated", "缺少必需的本地开发工具或版本过低")
 		}
 		return nil
+	case "context":
+		return runContextCommand(ctx, lang, root, args[1:], false, out)
 	case "add":
 		return add(ctx, lang, root, args[1:], out)
 	case "upgrade":

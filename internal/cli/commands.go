@@ -123,6 +123,13 @@ var commandSpecs = map[string]commandSpec{
 			{name: "--json"},
 		},
 	},
+	"context": {
+		usage:        locale.Message{En: "goairix context [--json]", Zh: "goairix context [--json]"},
+		trailingHelp: true,
+		options: []optionSpec{
+			{name: "--json"},
+		},
+	},
 	"skill": {
 		usage: locale.Message{En: skillUsage, Zh: "goairix skill install [--dir <项目目录>] [--update]"},
 	},
@@ -264,6 +271,13 @@ var commandSpecs = map[string]commandSpec{
 	},
 	"stack routes": {
 		usage:        locale.Message{En: "goairix stack routes [--json]", Zh: "goairix stack routes [--json]"},
+		trailingHelp: true,
+		options: []optionSpec{
+			{name: "--json"},
+		},
+	},
+	"stack context": {
+		usage:        locale.Message{En: "goairix stack context [--json]", Zh: "goairix stack context [--json]"},
 		trailingHelp: true,
 		options: []optionSpec{
 			{name: "--json"},

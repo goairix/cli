@@ -1843,7 +1843,14 @@ func RunDashboard(ctx context.Context, root string, opts DashOptions, lang local
 		if err := Status(ctx, root, lang, out); err != nil {
 			return err
 		}
-		return WriteRoutes(app.routesRep, false, lang, out)
+		if err := WriteRoutes(app.routesRep, false, lang, out); err != nil {
+			return err
+		}
+		_, err := fmt.Fprintln(out, lang.Text(
+			"\nTip: non-interactive terminal detected; use `goairix stack context --json` or `goairix stack logs <target> --tail 100` for automated inspection.",
+			"\n提示：当前为非交互终端；自动化脚本或 AI Agent 请改用 `goairix stack context --json` 或 `goairix stack logs <目标> --tail 100`。",
+		))
+		return err
 	}
 	return app.runLoop(ctx, in, opts.Tail, nil)
 }

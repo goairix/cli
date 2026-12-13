@@ -31,6 +31,7 @@ const stackHelpZH = `用法：goairix stack <命令>
   logs [目标]            查看服务、网关或本地中间件日志
   status [--json]        查看工作区各服务的运行、端口与 Git 状态
   routes [--json]        查看网关 HTTP 路由表、直连端口与 gRPC 调用拓扑
+  context [--json]       输出工作区聚合只读上下文快照（状态、路由、契约、组件与告警，适合 AI Agent）
   dash [别名...]         进入交互式开发控制台（彩色聚合日志 + 快捷键重启/过滤）
   ide <vscode|goland|all> [--open] 一键生成 IDE 断点调试配置（加 --open 自动打开工作区）
   open [目标]            打印账号并在浏览器打开中间件/网关控制台（gateway/etcd/rabbitmq/minio）
@@ -46,7 +47,7 @@ const stackHelpZH = `用法：goairix stack <命令>
   proto status|sync      查看全工作区 Proto 契约版本状态并同步调用方 go.mod
   down [--clean]         停止工作区进程与本地底座（--clean 同时清理本地数据）`
 
-const stackUsage = "goairix stack init <name> | service add|new|remove | sync | up [alias...] [--exclude <list>] [--watch] | restart <alias|gateway> | logs [target] | status [--json] | routes [--json] | dash [alias...] | ide <vscode|goland|all> [--open] | open [target] | shell <postgres|mysql|redis> [alias] | env <alias|gateway> | test|lint|gen [alias...] | check [--json] | upgrade [--dry-run] [alias...] | deps sync [--dry-run] [alias...] | link [<caller> <peer>] [--static] [--unlink] | proto status|sync | down [--clean]"
+const stackUsage = "goairix stack init <name> | service add|new|remove | sync | up [alias...] [--exclude <list>] [--watch] | restart <alias|gateway> | logs [target] | status [--json] | routes [--json] | context [--json] | dash [alias...] | ide <vscode|goland|all> [--open] | open [target] | shell <postgres|mysql|redis> [alias] | env <alias|gateway> | test|lint|gen [alias...] | check [--json] | upgrade [--dry-run] [alias...] | deps sync [--dry-run] [alias...] | link [<caller> <peer>] [--static] [--unlink] | proto status|sync | down [--clean]"
 
 func stackCommand(ctx context.Context, lang locale.Language, root string, args []string, in io.Reader, out io.Writer, tty bool) error {
 	help := lang.Text(stackUsage, stackHelpZH)
@@ -448,6 +449,8 @@ func stackCommand(ctx context.Context, lang locale.Language, root string, args [
 			return err
 		}
 		return stack.WriteRoutes(rep, asJSON, lang, out)
+	case "context":
+		return runContextCommand(ctx, lang, root, args[1:], true, out)
 	case "dash":
 		var targets []string
 		var flagArgs []string

@@ -275,6 +275,81 @@ func TestJSONContracts(t *testing.T) {
 			)
 		}
 	})
+
+	t.Run("context workspace", func(t *testing.T) {
+		var out bytes.Buffer
+		if err := Run(t.Context(), wsDir, []string{"context", "--json"}, nil, &out, false); err != nil {
+			t.Fatalf("context --json (workspace): %v\n%s", err, out.String())
+		}
+		top := assertJSONKeys(t, out.Bytes(),
+			[]string{"mode", "root", "workspace_root", "cli", "workspace"},
+			[]string{"warnings"},
+		)
+		if top["mode"] != "workspace" {
+			t.Fatalf("expected mode=workspace, got %v", top["mode"])
+		}
+		assertSubObjectKeys(t, top["cli"], "cli",
+			[]string{"cli_version", "template_version", "app_commit"},
+			nil,
+		)
+		wsObj := assertSubObjectKeys(t, top["workspace"], "workspace",
+			[]string{"status", "routes", "check", "proto", "agent_docs"},
+			[]string{"components"},
+		)
+		assertSubObjectKeys(t, wsObj["agent_docs"], "agent_docs",
+			[]string{"agents_md", "claude_md", "gemini_md", "skill_md"},
+			nil,
+		)
+	})
+
+	t.Run("stack context", func(t *testing.T) {
+		var out bytes.Buffer
+		if err := Run(t.Context(), wsDir, []string{"stack", "context", "--json"}, nil, &out, false); err != nil {
+			t.Fatalf("stack context --json: %v\n%s", err, out.String())
+		}
+		top := assertJSONKeys(t, out.Bytes(),
+			[]string{"mode", "root", "workspace_root", "cli", "workspace"},
+			[]string{"warnings"},
+		)
+		if top["mode"] != "workspace" {
+			t.Fatalf("expected mode=workspace, got %v", top["mode"])
+		}
+	})
+
+	t.Run("context service", func(t *testing.T) {
+		var out bytes.Buffer
+		if err := Run(t.Context(), userDir, []string{"context", "--json"}, nil, &out, false); err != nil {
+			t.Fatalf("context --json (service): %v\n%s", err, out.String())
+		}
+		top := assertJSONKeys(t, out.Bytes(),
+			[]string{"mode", "root", "workspace_root", "cli", "service"},
+			[]string{"warnings"},
+		)
+		if top["mode"] != "service" {
+			t.Fatalf("expected mode=service, got %v", top["mode"])
+		}
+		svcObj := assertSubObjectKeys(t, top["service"], "service",
+			[]string{"report", "components", "agent_docs"},
+			[]string{"proto"},
+		)
+		if svcObj["proto"] == nil {
+			t.Fatalf("expected proto status included for grpc-server service")
+		}
+	})
+
+	t.Run("context empty", func(t *testing.T) {
+		var out bytes.Buffer
+		if err := Run(t.Context(), t.TempDir(), []string{"context", "--json"}, nil, &out, false); err != nil {
+			t.Fatalf("context --json (empty): %v\n%s", err, out.String())
+		}
+		top := assertJSONKeys(t, out.Bytes(),
+			[]string{"mode", "root", "cli", "warnings"},
+			[]string{"workspace_root"},
+		)
+		if top["mode"] != "empty" {
+			t.Fatalf("expected mode=empty, got %v", top["mode"])
+		}
+	})
 }
 
 func TestUnifiedBoolFlagParsing(t *testing.T) {
@@ -287,10 +362,12 @@ func TestUnifiedBoolFlagParsing(t *testing.T) {
 		args []string
 	}{
 		{"version", wsDir, []string{"version"}},
+		{"context", wsDir, []string{"context"}},
 		{"check", userDir, []string{"check"}},
 		{"proto status", userDir, []string{"proto", "status"}},
 		{"stack status", wsDir, []string{"stack", "status"}},
 		{"stack routes", wsDir, []string{"stack", "routes"}},
+		{"stack context", wsDir, []string{"stack", "context"}},
 		{"stack check", wsDir, []string{"stack", "check"}},
 		{"stack proto status", wsDir, []string{"stack", "proto", "status"}},
 	} {
