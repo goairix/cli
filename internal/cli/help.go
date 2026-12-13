@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/goairix/cli/internal/locale"
@@ -81,4 +82,21 @@ func parseFlags(f *flag.FlagSet, args []string, lang locale.Language, out io.Wri
 		return fmt.Errorf("--%s 的值 %q 无效，请输入 true 或 false", name, value)
 	}
 	return fmt.Errorf("选项无效：%w", err)
+}
+
+// matchBoolFlag matches "--name", "--name=true", or "--name=false" (using strconv.ParseBool)
+// so hand-parsed commands behave consistently with flag.FlagSet commands.
+func matchBoolFlag(arg, name string) (matched bool, val bool, err error) {
+	flagName := "--" + name
+	if arg == flagName {
+		return true, true, nil
+	}
+	if raw, ok := strings.CutPrefix(arg, flagName+"="); ok {
+		v, perr := strconv.ParseBool(raw)
+		if perr != nil {
+			return true, false, locale.Errorf("invalid boolean value for %s: %q (use true or false)", "%s 的值 %q 无效，请输入 true 或 false", flagName, raw)
+		}
+		return true, v, nil
+	}
+	return false, false, nil
 }

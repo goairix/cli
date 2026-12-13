@@ -280,9 +280,19 @@ func stackCommand(ctx context.Context, lang locale.Language, root string, args [
 		}
 		return stack.Logs(ctx, root, target, opts, out, out)
 	case "status":
-		asJSON := len(args) == 2 && args[1] == "--json"
-		if len(args) > 2 || (len(args) == 2 && !asJSON) {
+		var asJSON bool
+		if len(args) > 2 {
 			return errors.New(commandUsage(lang, "stack status"))
+		}
+		if len(args) == 2 {
+			ok, v, ferr := matchBoolFlag(args[1], "json")
+			if ferr != nil {
+				return ferr
+			}
+			if !ok {
+				return errors.New(commandUsage(lang, "stack status"))
+			}
+			asJSON = v
 		}
 		if asJSON {
 			return stack.StatusJSON(ctx, root, lang, out)
@@ -313,9 +323,19 @@ func stackCommand(ctx context.Context, lang locale.Language, root string, args [
 		}
 		return stack.WorkspaceRun(ctx, root, args[0], args[1:], lang, out)
 	case "check":
-		asJSON := len(args) == 2 && args[1] == "--json"
-		if len(args) > 2 || (len(args) == 2 && !asJSON) {
+		var asJSON bool
+		if len(args) > 2 {
 			return errors.New(commandUsage(lang, "stack check"))
+		}
+		if len(args) == 2 {
+			ok, v, ferr := matchBoolFlag(args[1], "json")
+			if ferr != nil {
+				return ferr
+			}
+			if !ok {
+				return errors.New(commandUsage(lang, "stack check"))
+			}
+			asJSON = v
 		}
 		report, err := check.CheckWorkspace(ctx, root)
 		if err != nil {
@@ -332,14 +352,16 @@ func stackCommand(ctx context.Context, lang locale.Language, root string, args [
 		var target string
 		openIDE := false
 		for _, a := range args[1:] {
-			switch {
-			case a == "--open":
-				openIDE = true
-			case strings.HasPrefix(a, "-"):
+			if ok, v, ferr := matchBoolFlag(a, "open"); ok {
+				if ferr != nil {
+					return ferr
+				}
+				openIDE = v
+			} else if strings.HasPrefix(a, "-") {
 				return errors.New(commandUsage(lang, "stack ide"))
-			case target == "":
+			} else if target == "" {
 				target = a
-			default:
+			} else {
 				return errors.New(commandUsage(lang, "stack ide"))
 			}
 		}
@@ -380,14 +402,16 @@ func stackCommand(ctx context.Context, lang locale.Language, root string, args [
 		var target string
 		noBrowser := false
 		for _, a := range args[1:] {
-			switch {
-			case a == "--no-browser":
-				noBrowser = true
-			case strings.HasPrefix(a, "-"):
+			if ok, v, ferr := matchBoolFlag(a, "no-browser"); ok {
+				if ferr != nil {
+					return ferr
+				}
+				noBrowser = v
+			} else if strings.HasPrefix(a, "-") {
 				return errors.New(commandUsage(lang, "stack open"))
-			case target == "":
+			} else if target == "" {
 				target = a
-			default:
+			} else {
 				return errors.New(commandUsage(lang, "stack open"))
 			}
 		}
@@ -405,9 +429,19 @@ func stackCommand(ctx context.Context, lang locale.Language, root string, args [
 		}
 		return stack.RunMiddlewareShell(ctx, root, args[1], serviceAlias, tty, in, out, out)
 	case "routes":
-		asJSON := len(args) == 2 && args[1] == "--json"
-		if len(args) > 2 || (len(args) == 2 && !asJSON) {
+		var asJSON bool
+		if len(args) > 2 {
 			return errors.New(commandUsage(lang, "stack routes"))
+		}
+		if len(args) == 2 {
+			ok, v, ferr := matchBoolFlag(args[1], "json")
+			if ferr != nil {
+				return ferr
+			}
+			if !ok {
+				return errors.New(commandUsage(lang, "stack routes"))
+			}
+			asJSON = v
 		}
 		rep, err := stack.InspectRoutes(root)
 		if err != nil {
@@ -440,12 +474,14 @@ func stackCommand(ctx context.Context, lang locale.Language, root string, args [
 		var dry bool
 		var targets []string
 		for _, a := range args[1:] {
-			switch {
-			case a == "--dry-run":
-				dry = true
-			case strings.HasPrefix(a, "-"):
+			if ok, v, ferr := matchBoolFlag(a, "dry-run"); ok {
+				if ferr != nil {
+					return ferr
+				}
+				dry = v
+			} else if strings.HasPrefix(a, "-") {
 				return errors.New(commandUsage(lang, "stack upgrade"))
-			default:
+			} else {
 				targets = append(targets, a)
 			}
 		}
@@ -456,14 +492,19 @@ func stackCommand(ctx context.Context, lang locale.Language, root string, args [
 		}
 		var opts stack.DepsSyncOptions
 		for _, a := range args[2:] {
-			switch {
-			case a == "--dry-run":
-				opts.DryRun = true
-			case a == "--no-tidy":
-				opts.NoTidy = true
-			case strings.HasPrefix(a, "-"):
+			if ok, v, ferr := matchBoolFlag(a, "dry-run"); ok {
+				if ferr != nil {
+					return ferr
+				}
+				opts.DryRun = v
+			} else if ok, v, ferr := matchBoolFlag(a, "no-tidy"); ok {
+				if ferr != nil {
+					return ferr
+				}
+				opts.NoTidy = v
+			} else if strings.HasPrefix(a, "-") {
 				return errors.New(commandUsage(lang, "stack deps sync"))
-			default:
+			} else {
 				opts.Targets = append(opts.Targets, a)
 			}
 		}
@@ -473,18 +514,29 @@ func stackCommand(ctx context.Context, lang locale.Language, root string, args [
 		var opts stack.LinkOptions
 		var pos []string
 		for _, a := range args[1:] {
-			switch {
-			case a == "--unlink":
-				opts.Unlink = true
-			case a == "--static":
-				opts.Static = true
-			case a == "--no-manifest":
-				opts.NoManifest = true
-			case a == "--no-tidy":
-				opts.NoTidy = true
-			case strings.HasPrefix(a, "-"):
+			if ok, v, ferr := matchBoolFlag(a, "unlink"); ok {
+				if ferr != nil {
+					return ferr
+				}
+				opts.Unlink = v
+			} else if ok, v, ferr := matchBoolFlag(a, "static"); ok {
+				if ferr != nil {
+					return ferr
+				}
+				opts.Static = v
+			} else if ok, v, ferr := matchBoolFlag(a, "no-manifest"); ok {
+				if ferr != nil {
+					return ferr
+				}
+				opts.NoManifest = v
+			} else if ok, v, ferr := matchBoolFlag(a, "no-tidy"); ok {
+				if ferr != nil {
+					return ferr
+				}
+				opts.NoTidy = v
+			} else if strings.HasPrefix(a, "-") {
 				return errors.New(commandUsage(lang, "stack link"))
-			default:
+			} else {
 				pos = append(pos, a)
 			}
 		}
@@ -527,8 +579,11 @@ func stackCommand(ctx context.Context, lang locale.Language, root string, args [
 		case "status":
 			asJSON := false
 			for _, a := range args[2:] {
-				if a == "--json" {
-					asJSON = true
+				if ok, v, ferr := matchBoolFlag(a, "json"); ok {
+					if ferr != nil {
+						return ferr
+					}
+					asJSON = v
 				} else {
 					return errors.New(commandUsage(lang, "stack proto status"))
 				}
@@ -542,12 +597,14 @@ func stackCommand(ctx context.Context, lang locale.Language, root string, args [
 			var dryRun bool
 			var peers []string
 			for _, a := range args[2:] {
-				switch {
-				case a == "--dry-run":
-					dryRun = true
-				case strings.HasPrefix(a, "-"):
+				if ok, v, ferr := matchBoolFlag(a, "dry-run"); ok {
+					if ferr != nil {
+						return ferr
+					}
+					dryRun = v
+				} else if strings.HasPrefix(a, "-") {
 					return errors.New(commandUsage(lang, "stack proto sync"))
-				default:
+				} else {
 					peers = append(peers, a)
 				}
 			}

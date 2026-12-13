@@ -87,9 +87,19 @@ func Run(ctx context.Context, root string, args []string, in io.Reader, out io.W
 	case "skill":
 		return installSkill(lang, root, args[1:], out)
 	case "version":
-		asJSON := len(args) == 2 && args[1] == "--json"
-		if len(args) > 2 || (len(args) == 2 && !asJSON) {
+		var asJSON bool
+		if len(args) > 2 {
 			return errors.New(commandUsage(lang, "version"))
+		}
+		if len(args) == 2 {
+			ok, v, ferr := matchBoolFlag(args[1], "json")
+			if ferr != nil {
+				return ferr
+			}
+			if !ok {
+				return errors.New(commandUsage(lang, "version"))
+			}
+			asJSON = v
 		}
 		p, err := scaffold.EmbeddedPack()
 		if err != nil {
@@ -141,12 +151,17 @@ func Run(ctx context.Context, root string, args []string, in io.Reader, out io.W
 	case "check":
 		var asJSON, staged bool
 		for _, a := range args[1:] {
-			switch a {
-			case "--json":
-				asJSON = true
-			case "--staged":
-				staged = true
-			default:
+			if ok, v, ferr := matchBoolFlag(a, "json"); ok {
+				if ferr != nil {
+					return ferr
+				}
+				asJSON = v
+			} else if ok, v, ferr := matchBoolFlag(a, "staged"); ok {
+				if ferr != nil {
+					return ferr
+				}
+				staged = v
+			} else {
 				return errors.New(commandUsage(lang, "check"))
 			}
 		}
@@ -171,9 +186,19 @@ func Run(ctx context.Context, root string, args []string, in io.Reader, out io.W
 		}
 		return nil
 	case "doctor":
-		asJSON := len(args) == 2 && args[1] == "--json"
-		if len(args) > 2 || (len(args) == 2 && !asJSON) {
+		var asJSON bool
+		if len(args) > 2 {
 			return errors.New(commandUsage(lang, "doctor"))
+		}
+		if len(args) == 2 {
+			ok, v, ferr := matchBoolFlag(args[1], "json")
+			if ferr != nil {
+				return ferr
+			}
+			if !ok {
+				return errors.New(commandUsage(lang, "doctor"))
+			}
+			asJSON = v
 		}
 		report := check.RunDoctor(ctx, root)
 		if err := check.WriteDoctor(report, asJSON, lang, out); err != nil {
@@ -313,12 +338,14 @@ func add(ctx context.Context, lang locale.Language, root string, args []string, 
 	dry := false
 	var requested []string
 	for _, v := range args {
-		switch {
-		case v == "--dry-run":
-			dry = true
-		case strings.HasPrefix(v, "-"):
+		if ok, val, ferr := matchBoolFlag(v, "dry-run"); ok {
+			if ferr != nil {
+				return ferr
+			}
+			dry = val
+		} else if strings.HasPrefix(v, "-") {
 			return fmt.Errorf(lang.Text("unknown option %s", "未知选项 %s"), v)
-		default:
+		} else {
 			requested = append(requested, v)
 		}
 	}
@@ -375,9 +402,19 @@ func add(ctx context.Context, lang locale.Language, root string, args []string, 
 }
 
 func upgrade(ctx context.Context, lang locale.Language, root string, args []string, out io.Writer) error {
-	dry := len(args) == 1 && args[0] == "--dry-run"
-	if len(args) > 1 || (len(args) == 1 && !dry) {
+	var dry bool
+	if len(args) > 1 {
 		return errors.New(commandUsage(lang, "upgrade"))
+	}
+	if len(args) == 1 {
+		ok, v, ferr := matchBoolFlag(args[0], "dry-run")
+		if ferr != nil {
+			return ferr
+		}
+		if !ok {
+			return errors.New(commandUsage(lang, "upgrade"))
+		}
+		dry = v
 	}
 	if !dry {
 		if err := scaffold.RecoverAdd(ctx, root); err != nil {
@@ -430,18 +467,26 @@ func addModule(ctx context.Context, lang locale.Language, root string, args []st
 	var dry, noWire, withRepo bool
 	var name string
 	for _, arg := range args[1:] {
-		switch {
-		case arg == "--dry-run":
-			dry = true
-		case arg == "--no-wire":
-			noWire = true
-		case arg == "--with-repo":
-			withRepo = true
-		case strings.HasPrefix(arg, "-"):
+		if ok, v, ferr := matchBoolFlag(arg, "dry-run"); ok {
+			if ferr != nil {
+				return ferr
+			}
+			dry = v
+		} else if ok, v, ferr := matchBoolFlag(arg, "no-wire"); ok {
+			if ferr != nil {
+				return ferr
+			}
+			noWire = v
+		} else if ok, v, ferr := matchBoolFlag(arg, "with-repo"); ok {
+			if ferr != nil {
+				return ferr
+			}
+			withRepo = v
+		} else if strings.HasPrefix(arg, "-") {
 			return errors.New(commandUsage(lang, "module add"))
-		case name == "":
+		} else if name == "" {
 			name = arg
-		default:
+		} else {
 			return errors.New(commandUsage(lang, "module add"))
 		}
 	}
@@ -484,8 +529,11 @@ func addProto(ctx context.Context, lang locale.Language, root string, args []str
 	case "status":
 		asJSON := false
 		for _, flagArg := range args[1:] {
-			if flagArg == "--json" {
-				asJSON = true
+			if ok, v, ferr := matchBoolFlag(flagArg, "json"); ok {
+				if ferr != nil {
+					return ferr
+				}
+				asJSON = v
 			} else {
 				return errors.New(commandUsage(lang, "proto status"))
 			}
@@ -499,19 +547,24 @@ func addProto(ctx context.Context, lang locale.Language, root string, args []str
 		var opts stack.ProtoReleaseOptions
 		var bump string
 		for _, a := range args[1:] {
-			switch {
-			case a == "--dry-run":
-				opts.DryRun = true
-			case a == "--skip-breaking":
-				opts.SkipBreaking = true
-			case strings.HasPrefix(a, "-"):
-				return errors.New(commandUsage(lang, "proto release"))
-			default:
-				if bump != "" {
-					return errors.New(commandUsage(lang, "proto release"))
+			if ok, v, ferr := matchBoolFlag(a, "dry-run"); ok {
+				if ferr != nil {
+					return ferr
 				}
-				bump = a
+				opts.DryRun = v
+			} else if ok, v, ferr := matchBoolFlag(a, "skip-breaking"); ok {
+				if ferr != nil {
+					return ferr
+				}
+				opts.SkipBreaking = v
+			} else if strings.HasPrefix(a, "-") {
+				return errors.New(commandUsage(lang, "proto release"))
 			}
+
+			if bump != "" {
+				return errors.New(commandUsage(lang, "proto release"))
+			}
+			bump = a
 		}
 		return stack.ReleaseProtoContract(ctx, root, bump, opts, lang, out)
 	case "new":
@@ -524,16 +577,21 @@ func addProto(ctx context.Context, lang locale.Language, root string, args []str
 	var dry, noGen bool
 	var name string
 	for _, arg := range args[1:] {
-		switch {
-		case arg == "--dry-run":
-			dry = true
-		case arg == "--no-gen":
-			noGen = true
-		case strings.HasPrefix(arg, "-"):
+		if ok, v, ferr := matchBoolFlag(arg, "dry-run"); ok {
+			if ferr != nil {
+				return ferr
+			}
+			dry = v
+		} else if ok, v, ferr := matchBoolFlag(arg, "no-gen"); ok {
+			if ferr != nil {
+				return ferr
+			}
+			noGen = v
+		} else if strings.HasPrefix(arg, "-") {
 			return errors.New(commandUsage(lang, "proto new"))
-		case name == "":
+		} else if name == "" {
 			name = arg
-		default:
+		} else {
 			return errors.New(commandUsage(lang, "proto new"))
 		}
 	}
