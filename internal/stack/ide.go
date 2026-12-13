@@ -1,0 +1,285 @@
+package stack
+
+import (
+	"bytes"
+	"encoding/json"
+	"encoding/xml"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/goairix/cli/internal/locale"
+)
+
+// IDEResult describes the IDE debug configuration files written for a workspace.
+type IDEResult struct {
+	Target   string   `json:"target"`
+	Files    []string `json:"files"`
+	Services []string `json:"services"`
+}
+
+// GenerateIDEConfigs generates or updates VS Code (.vscode/launch.json) and/or GoLand (.run/goairix-*.run.xml)
+// debug configurations for every checked-out service and managed gateway in the workspace.
+func GenerateIDEConfigs(root, target string) (IDEResult, error) {
+	target = strings.ToLower(strings.TrimSpace(target))
+	switch target {
+	case "vscode", "goland", "all":
+	default:
+		return IDEResult{}, locale.Errorf("unsupported IDE target %q (choose vscode, goland, or all)", "不支持的 IDE 目标 %q（可选：vscode、goland 或 all）", target)
+	}
+	root, err := checkStackDirectory(root)
+	if err != nil {
+		return IDEResult{}, err
+	}
+	m, err := Load(root)
+	if err != nil {
+		return IDEResult{}, err
+	}
+	plan, err := PreviewPlan(root, m)
+	if err != nil {
+		return IDEResult{}, err
+	}
+	ports, err := ResolvePorts(root, m, plan.Services, true)
+	if err != nil {
+		return IDEResult{}, err
+	}
+
+	type debugEntry struct {
+		alias      string
+		workDir    string
+		programDir string
+		configPath string
+		env        map[string]string
+	}
+	var entries []debugEntry
+	for _, s := range plan.Services {
+		if s.PendingClone {
+			continue
+		}
+		cfgPath, _, err := writeServiceRuntimeConfig(root, plan, s, ports)
+		if err != nil {
+			return IDEResult{}, err
+		}
+		env, err := loadServiceEnvMap(root, m, s, ports)
+		if err != nil {
+			return IDEResult{}, err
+		}
+		entries = append(entries, debugEntry{
+			alias:      s.Alias,
+			workDir:    s.Path,
+			programDir: s.Path,
+			configPath: cfgPath,
+			env:        env,
+		})
+	}
+	if m.GatewayEnabled() && plan.Gateway != nil && !plan.Gateway.PendingClone {
+		cfgPath, _, err := writeGatewayRuntimeConfig(root, plan, ports)
+		if err != nil {
+			return IDEResult{}, err
+		}
+		entries = append(entries, debugEntry{
+			alias:      "gateway",
+			workDir:    plan.Gateway.Path,
+			programDir: filepath.Join(plan.Gateway.Path, "cmd", "gateway"),
+			configPath: cfgPath,
+			env:        gatewayProcessEnv(m, ports),
+		})
+	}
+	if len(entries) == 0 {
+		return IDEResult{}, locale.Errorf("no checked-out services or gateway found in workspace", "工作区中没有已检出的服务或托管网关")
+	}
+
+	res := IDEResult{Target: target}
+	for _, e := range entries {
+		res.Services = append(res.Services, e.alias)
+	}
+
+	workspacePath := func(abs, placeholder string) string {
+		if rel, err := filepath.Rel(root, abs); err == nil && rel != "" && !strings.HasPrefix(rel, "..") {
+			if rel == "." {
+				return placeholder
+			}
+			return placeholder + "/" + filepath.ToSlash(rel)
+		}
+		return abs
+	}
+
+	if target == "vscode" || target == "all" {
+		launchPath := filepath.Join(root, ".vscode", "launch.json")
+		if err := os.MkdirAll(filepath.Dir(launchPath), 0755); err != nil {
+			return IDEResult{}, err
+		}
+		doc := map[string]any{
+			"version":        "0.2.0",
+			"configurations": []any{},
+		}
+		var preserved []any
+		if raw, err := os.ReadFile(launchPath); err == nil && len(bytes.TrimSpace(raw)) > 0 {
+			var existing map[string]any
+			if jerr := json.Unmarshal(stripJSONLineComments(raw), &existing); jerr == nil {
+				doc = existing
+				if list, ok := existing["configurations"].([]any); ok {
+					for _, item := range list {
+						if obj, ok := item.(map[string]any); ok {
+							if name, _ := obj["name"].(string); strings.HasPrefix(name, "goairix: ") {
+								continue
+							}
+						}
+						preserved = append(preserved, item)
+					}
+				}
+			}
+		} else if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return IDEResult{}, err
+		}
+		if _, ok := doc["version"]; !ok {
+			doc["version"] = "0.2.0"
+		}
+		configs := make([]any, 0, len(preserved)+len(entries))
+		configs = append(configs, preserved...)
+		for _, e := range entries {
+			cfg := map[string]any{
+				"name":    "goairix: " + e.alias,
+				"type":    "go",
+				"request": "launch",
+				"mode":    "auto",
+				"program": workspacePath(e.programDir, "${workspaceFolder}"),
+				"cwd":     workspacePath(e.workDir, "${workspaceFolder}"),
+				"args":    []string{"-config", workspacePath(e.configPath, "${workspaceFolder}")},
+				"env":     e.env,
+			}
+			configs = append(configs, cfg)
+		}
+		doc["configurations"] = configs
+		out, err := json.MarshalIndent(doc, "", "  ")
+		if err != nil {
+			return IDEResult{}, err
+		}
+		if err := os.WriteFile(launchPath, append(out, '\n'), 0644); err != nil {
+			return IDEResult{}, err
+		}
+		res.Files = append(res.Files, filepath.ToSlash(filepath.Join(".vscode", "launch.json")))
+	}
+
+	if target == "goland" || target == "all" {
+		runDir := filepath.Join(root, ".run")
+		if err := os.MkdirAll(runDir, 0755); err != nil {
+			return IDEResult{}, err
+		}
+		expectedFiles := map[string]bool{}
+		for _, e := range entries {
+			fileName := fmt.Sprintf("goairix-%s.run.xml", e.alias)
+			expectedFiles[fileName] = true
+			xmlBytes, err := renderGoLandRunXML(m.Name, e.alias, workspacePath(e.workDir, "$PROJECT_DIR$"), workspacePath(e.programDir, "$PROJECT_DIR$"), workspacePath(e.configPath, "$PROJECT_DIR$"), e.env)
+			if err != nil {
+				return IDEResult{}, err
+			}
+			if err := os.WriteFile(filepath.Join(runDir, fileName), xmlBytes, 0644); err != nil {
+				return IDEResult{}, err
+			}
+			res.Files = append(res.Files, filepath.ToSlash(filepath.Join(".run", fileName)))
+		}
+		// Clean up stale goairix-*.run.xml files while leaving user-managed run configs untouched.
+		if dirEntries, err := os.ReadDir(runDir); err == nil {
+			for _, de := range dirEntries {
+				name := de.Name()
+				if strings.HasPrefix(name, "goairix-") && strings.HasSuffix(name, ".run.xml") && !expectedFiles[name] {
+					_ = os.Remove(filepath.Join(runDir, name))
+				}
+			}
+		}
+	}
+
+	slices.Sort(res.Files)
+	return res, nil
+}
+
+type golandComponent struct {
+	XMLName       xml.Name            `xml:"component"`
+	Name          string              `xml:"name,attr"`
+	Configuration golandConfiguration `xml:"configuration"`
+}
+
+type golandConfiguration struct {
+	Default     string         `xml:"default,attr"`
+	Name        string         `xml:"name,attr"`
+	Type        string         `xml:"type,attr"`
+	FactoryName string         `xml:"factoryName,attr"`
+	Module      golandNameAttr `xml:"module"`
+	WorkDir     golandValAttr  `xml:"working_directory"`
+	Parameters  golandValAttr  `xml:"parameters"`
+	Envs        golandEnvs     `xml:"envs"`
+	Kind        golandValAttr  `xml:"kind"`
+	Directory   golandValAttr  `xml:"directory"`
+	Method      golandMethod   `xml:"method"`
+}
+
+type golandNameAttr struct {
+	Name string `xml:"name,attr"`
+}
+
+type golandValAttr struct {
+	Value string `xml:"value,attr"`
+}
+
+type golandEnvs struct {
+	Items []golandEnv `xml:"env"`
+}
+
+type golandEnv struct {
+	Name  string `xml:"name,attr"`
+	Value string `xml:"value,attr"`
+}
+
+type golandMethod struct {
+	V string `xml:"v,attr"`
+}
+
+func renderGoLandRunXML(moduleName, alias, workDir, programDir, cfgPath string, env map[string]string) ([]byte, error) {
+	envKeys := make([]string, 0, len(env))
+	for k := range env {
+		envKeys = append(envKeys, k)
+	}
+	slices.Sort(envKeys)
+	items := make([]golandEnv, 0, len(envKeys))
+	for _, k := range envKeys {
+		items = append(items, golandEnv{Name: k, Value: env[k]})
+	}
+	doc := golandComponent{
+		Name: "ProjectRunConfigurationManager",
+		Configuration: golandConfiguration{
+			Default:     "false",
+			Name:        "goairix: " + alias,
+			Type:        "GoApplicationRunConfiguration",
+			FactoryName: "Go Application",
+			Module:      golandNameAttr{Name: moduleName},
+			WorkDir:     golandValAttr{Value: workDir},
+			Parameters:  golandValAttr{Value: fmt.Sprintf(`-config "%s"`, cfgPath)},
+			Envs:        golandEnvs{Items: items},
+			Kind:        golandValAttr{Value: "DIRECTORY"},
+			Directory:   golandValAttr{Value: programDir},
+			Method:      golandMethod{V: "2"},
+		},
+	}
+	out, err := xml.MarshalIndent(doc, "", "  ")
+	if err != nil {
+		return nil, err
+	}
+	return append(out, '\n'), nil
+}
+
+// stripJSONLineComments removes simple full-line // comments used in VS Code JSONC files.
+func stripJSONLineComments(raw []byte) []byte {
+	var out bytes.Buffer
+	for line := range strings.SplitSeq(string(raw), "\n") {
+		if strings.HasPrefix(strings.TrimSpace(line), "//") {
+			continue
+		}
+		out.WriteString(line)
+		out.WriteByte('\n')
+	}
+	return out.Bytes()
+}

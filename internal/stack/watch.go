@@ -19,6 +19,8 @@ import (
 	"sync"
 	"time"
 
+	"golang.org/x/term"
+
 	"github.com/goairix/cli/internal/locale"
 	"github.com/goairix/cli/internal/scaffold"
 )
@@ -87,6 +89,11 @@ func isWatchedFile(name string) bool {
 // for source/config changes, rebuilding and restarting only the changed target (keeping old process on compile failure).
 // On context cancellation (Ctrl+C), it gracefully stops the managed processes.
 func UpAndWatch(ctx context.Context, root string, opts UpOptions, lang locale.Language, out io.Writer) error {
+	return UpAndWatchConsole(ctx, root, opts, lang, nil, out, false)
+}
+
+// UpAndWatchConsole runs UpAndWatch with live colored aggregated logs and interactive hotkeys when tty is true.
+func UpAndWatchConsole(ctx context.Context, root string, opts UpOptions, lang locale.Language, in io.Reader, out io.Writer, tty bool) error {
 	if err := Up(ctx, root, opts, lang, out); err != nil {
 		return err
 	}
@@ -148,9 +155,44 @@ func UpAndWatch(ctx context.Context, root string, opts UpOptions, lang locale.La
 	for _, wt := range targets {
 		names = append(names, wt.alias)
 	}
-	writeProgress(out, lang, "Watching %s for changes (press Ctrl+C to stop)…\n", "正在监听 %s 的文件变更（按 Ctrl+C 停止）…\n", strings.Join(names, ", "))
+
+	var outMu sync.Mutex
+	w := io.Writer(&lockedWriter{w: out, mu: &outMu})
+	restore := func() {}
+	if tty {
+		if f, ok := in.(*os.File); ok && term.IsTerminal(int(f.Fd())) {
+			if oldState, err := term.MakeRaw(int(f.Fd())); err == nil {
+				w = &lockedWriter{w: crlfWriter{w: out}, mu: &outMu}
+				restore = func() { _ = term.Restore(int(f.Fd()), oldState) }
+			}
+		}
+	}
+
+	writeProgress(w, lang, "Watching %s for changes (press Ctrl+C to stop)…\n", "正在监听 %s 的文件变更（按 Ctrl+C 停止）…\n", strings.Join(names, ", "))
+
+	watchCtx, cancelWatch := context.WithCancel(ctx)
+	defer cancelWatch()
+
+	ctrl := newDashController(root, names, lang, w, tty)
+	if tty && in != nil {
+		ctrl.writeHelp()
+	}
+	logWG := ctrl.startLogTailers(watchCtx, 10)
+
+	var keysWG sync.WaitGroup
+	if tty && in != nil {
+		keysWG.Add(1)
+		go func() {
+			defer keysWG.Done()
+			_ = ctrl.readKeysLoop(watchCtx, cancelWatch, in)
+		}()
+	}
 
 	defer func() {
+		cancelWatch()
+		logWG.Wait()
+		keysWG.Wait()
+		restore()
 		stopCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
 		_ = Down(stopCtx, root, false, lang, out)
@@ -161,7 +203,7 @@ func UpAndWatch(ctx context.Context, root string, opts UpOptions, lang locale.La
 
 	for {
 		select {
-		case <-ctx.Done():
+		case <-watchCtx.Done():
 			return nil
 		case now := <-ticker.C:
 			for _, wt := range targets {
@@ -180,9 +222,9 @@ func UpAndWatch(ctx context.Context, root string, opts UpOptions, lang locale.La
 				}
 				wt.lastHash = cur
 				wt.pending = ""
-				writeProgress(out, lang, "[watch] Change detected in %s, rebuilding…\n", "[监听] 检测到 %s 变更，正在重新编译…\n", wt.alias)
-				if err := Restart(ctx, root, wt.alias, lang, out); err != nil {
-					writeProgress(out, lang, "[watch] Rebuild failed for %s (keeping previous process): %v\n", "[监听] %s 重新编译失败（继续保留旧进程）：%v\n", wt.alias, err)
+				writeProgress(w, lang, "[watch] Change detected in %s, rebuilding…\n", "[监听] 检测到 %s 变更，正在重新编译…\n", wt.alias)
+				if err := Restart(watchCtx, root, wt.alias, lang, w); err != nil {
+					writeProgress(w, lang, "[watch] Rebuild failed for %s (keeping previous process): %v\n", "[监听] %s 重新编译失败（继续保留旧进程）：%v\n", wt.alias, err)
 				}
 			}
 		}

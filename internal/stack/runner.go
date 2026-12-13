@@ -237,7 +237,7 @@ func Up(ctx context.Context, root string, opts UpOptions, lang locale.Language, 
 	if err := store.save(root); err != nil {
 		return err
 	}
-	writeProgress(out, lang, "Workspace %s is up.\n", "本地开发工作区 %s 已启动。\n", m.Name)
+	writeStartupSummary(root, m, plan, ports, store, lang, out)
 	return nil
 }
 
