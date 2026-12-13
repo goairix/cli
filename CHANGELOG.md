@@ -2,6 +2,17 @@
 
 本项目遵循 [Semantic Versioning 2.0.0](https://semver.org/)，版本兼容承诺见 [docs/compatibility.md](docs/compatibility.md)。
 
+## [v0.14.2] - 2026-12-13
+
+### Added
+- 新增 `goairix context [--json]` 与 `goairix stack context [--json]` 聚合只读上下文快照命令，面向 AI Agent 一次获取工作区/服务的运行状态、路由、gRPC 拓扑、组件清单、Proto 契约状态、Agent 文档状态与架构告警，并纳入 11 个稳定 JSON 契约回归测试。
+- 增强工作区自动生成的 `AGENTS.md`（加入 AI Agent 开发与联调守则、非交互防阻塞红线、只读生成物边界与验证闭环）及 `stack dash` 非 TTY 降级提示。
+- 升级内嵌技能 [skills/goairix-cli/SKILL.md](skills/goairix-cli/SKILL.md) 为任务剧本（5 套端到端 Playbooks + 非交互安全守则），并为本 CLI 仓库补充自身开发指南 `AGENTS.md` / `CLAUDE.md` / `GEMINI.md`。
+
+### Changed
+- 按 GA 水准重写 [README.md](README.md)（双路线快速开始、AI Agent 协作专章、场景分组命令速查与官方安装校验指引）。
+- 按 `schemaVersion: 2` 实际架构重绘 `docs/assets/microservices.svg` 并同步更新 `docs/assets/monolith.svg`。
+
 ## [v0.14.1] - 2026-12-13
 
 ### Added
