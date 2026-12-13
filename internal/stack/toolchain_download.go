@@ -1,7 +1,9 @@
 package stack
 
 import (
+	"archive/tar"
 	"archive/zip"
+	"compress/gzip"
 	"context"
 	"crypto/sha256"
 	"errors"
@@ -11,7 +13,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"os/exec"
+	"path"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -413,10 +415,8 @@ func (r goRelease) installAttempt(ctx context.Context, cache, name, rawURL strin
 			return "", fmt.Errorf("extract %s: %w", name, err)
 		}
 	} else {
-		cmd := exec.CommandContext(dlCtx, "tar", "-xzf", archive, "-C", stage)
-		cmd.Env = append(os.Environ(), "TAR_OPTIONS=", "COPYFILE_DISABLE=1")
-		if msg, err := cmd.CombinedOutput(); err != nil {
-			return "", fmt.Errorf("extract %s: %w\n%s", name, err, msg)
+		if err := extractTarGz(archive, stage); err != nil {
+			return "", fmt.Errorf("extract %s: %w", name, err)
 		}
 	}
 	sdk := filepath.Join(stage, "go")
@@ -427,4 +427,89 @@ func (r goRelease) installAttempt(ctx context.Context, cache, name, rawURL strin
 		return "", err
 	}
 	return dest, nil
+}
+
+// extractTarGz extracts a .tar.gz archive purely in Go using os.Root confinement so it works
+// identically on macOS, Linux, and Windows (avoiding GNU tar vs bsdtar drive-letter conflicts).
+func extractTarGz(archive, dest string) error {
+	f, err := os.Open(archive)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = f.Close() }()
+	gz, err := gzip.NewReader(f)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = gz.Close() }()
+	root, err := os.OpenRoot(dest)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = root.Close() }()
+
+	tr := tar.NewReader(gz)
+	for {
+		hdr, err := tr.Next()
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		clean := path.Clean(strings.TrimPrefix(hdr.Name, "./"))
+		if clean == "." || clean == "" {
+			continue
+		}
+		if !fs.ValidPath(clean) {
+			return fmt.Errorf("unsafe archive entry %q", hdr.Name)
+		}
+		rel := filepath.FromSlash(clean)
+		switch hdr.Typeflag {
+		case tar.TypeDir:
+			if err := root.MkdirAll(rel, 0755); err != nil {
+				return err
+			}
+		case tar.TypeReg:
+			if dir := filepath.Dir(rel); dir != "." {
+				if err := root.MkdirAll(dir, 0755); err != nil {
+					return err
+				}
+			}
+			mode := fs.FileMode(hdr.Mode).Perm()
+			if mode == 0 {
+				mode = 0644
+			}
+			out, err := root.OpenFile(rel, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, mode)
+			if err != nil {
+				return err
+			}
+			_, copyErr := io.Copy(out, io.LimitReader(tr, 256<<20))
+			chmodErr := out.Chmod(mode)
+			closeErr := out.Close()
+			if err := errors.Join(copyErr, chmodErr, closeErr); err != nil {
+				return err
+			}
+		case tar.TypeSymlink:
+			if dir := filepath.Dir(rel); dir != "." {
+				if err := root.MkdirAll(dir, 0755); err != nil {
+					return err
+				}
+			}
+			if filepath.IsAbs(hdr.Linkname) {
+				return fmt.Errorf("unsafe symlink %q -> %q", hdr.Name, hdr.Linkname)
+			}
+			resolved := path.Clean(path.Join(path.Dir(clean), filepath.ToSlash(hdr.Linkname)))
+			if !fs.ValidPath(resolved) {
+				return fmt.Errorf("symlink escapes root: %q -> %q", hdr.Name, hdr.Linkname)
+			}
+			if err := root.Symlink(hdr.Linkname, rel); err != nil {
+				return err
+			}
+		case tar.TypeXHeader, tar.TypeXGlobalHeader, tar.TypeGNULongName, tar.TypeGNULongLink:
+			continue
+		default:
+			return fmt.Errorf("unsupported tar entry type %q for %q", hdr.Typeflag, hdr.Name)
+		}
+	}
 }
