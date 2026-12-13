@@ -27,9 +27,10 @@ goairix help
 | 服务根目录 | `goairix upgrade [--dry-run]` | 基于三方合并将服务框架层安全升级到最新模板（保护业务改动） |
 | 服务根目录 | `goairix module add <name> [--with-repo] [--dry-run] [--no-wire]` | 创建 DDD 业务模块（含仓储层）并自动注册到 `internal/di/module.go` |
 | 服务根目录 | `goairix proto new <name> [--dry-run] [--no-gen]` | 创建符合 Buf 规范的 gRPC Proto 契约并自动生成代码 |
+| 服务根目录 | `goairix proto status [--json]` / `release [patch\|minor\|major\|vX.Y.Z]` | 查看契约版本状态；自动 `buf lint` + `buf breaking` 检查并打 `api/vX.Y.Z` 标签 |
 | 服务根目录 | `goairix dev [--config <path>] [--no-watch]` | 本机热重载运行当前服务 |
 | 服务根目录 | `goairix gen` | 统一执行 Buf Proto（若启用 `grpc-server`）与 Wire 代码生成 |
-| 服务根目录 | `goairix check [--staged] [--json]` | 检查 DDD 分层依赖红线（`--staged` 已接入 `pre-commit`）、模板与规范状态 |
+| 服务根目录 | `goairix check [--staged] [--json]` | 检查 DDD 分层红线、禁止跨仓库 `go.mod replace`（`--staged` 已接入 `pre-commit`）、模板与规范状态 |
 | stack 的父目录 | `goairix stack init <name> [--go-module-prefix <prefix>] [--go-proxy <url>] [--infra <list>]` | 创建本地多微服务开发工作区清单（`schemaVersion: 2`）与工作区 `AGENTS.md`/`GEMINI.md`/`CLAUDE.md` |
 | stack 根目录 | `goairix stack service add <path> [--as <alias>] [--repo ... --branch ...] [--dry-run]` | 登记已有服务并同步工作区拓扑 |
 | stack 根目录 | `goairix stack service new <name> [--go-module <path>] [--components <list>] [--dir <path>] [--dry-run]` | 生成服务、完成首次提交、登记并同步工作区拓扑 |
@@ -41,7 +42,8 @@ goairix help
 | stack 根目录 | `goairix stack status [--json]` | 查看工作区服务运行状态、本地端口、路由与 Git 状态 |
 | stack 根目录 | `goairix stack routes [--json]` | 查看网关 HTTP 路由映射、服务直连端口与 gRPC 调用拓扑 |
 | stack 根目录 | `goairix stack logs [target] [-f\|--follow] [--tail <n>]` | 查看单个服务、网关、本地中间件或聚合日志 |
-| stack 根目录 | `goairix stack link [<caller> <peer>] [--static] [--unlink]` | 一键关联/解除跨服务本地 `api` 契约（etcd 下默认零配置发现） |
+| stack 根目录 | `goairix stack link [<caller> <peer>] [--static] [--unlink]` | 一键关联/解除跨服务 `api` 契约（通过工作区 `go.work` 解析，不污染服务 `go.mod`） |
+| stack 根目录 | `goairix stack proto status [--json]` / `sync [peer...] [--dry-run]` | 查看全工作区 Proto 契约版本状态，并批量对齐调用方 `go.mod` 到最新 `api/v*` 标签 |
 | stack 根目录 | `goairix stack ide <vscode\|goland\|all> [--open]` | 生成 VS Code / GoLand 断点调试配置（`--open` 自动打开工作区） |
 | stack 根目录 | `goairix stack open [gateway\|etcd\|rabbitmq\|minio]` | 打开网关或中间件 Web 控制台并打印登录凭据 |
 | stack 根目录 | `goairix stack shell <postgres\|mysql\|redis> [alias]` | 直接进入本地中间件交互终端（自动选库） |
@@ -283,23 +285,30 @@ services:
     configMode: etcd
 ```
 
-### 跨服务 gRPC 联调（零配置服务发现）
+### 跨服务 gRPC 联调（`go.work` + 零配置服务发现 + Proto 版本管理）
 
-在工作区根目录运行 `goairix stack link` 一键配置跨服务本地 `api` 模块 `replace`：
+在工作区根目录运行 `goairix stack link` 通过工作区根目录的 `go.work`（已自动加入工作区 `.gitignore`）解析跨服务本地 `api/` 子模块，**不会向服务 `go.mod` 写入跨仓库 `replace`**：
 
 ```sh
-# 关联 order -> user 的本地 api 契约（开启 etcd 时零配置发现，无需写 grpcClients）
+# 1. 本地联调：关联 order -> user 的 api 契约（走工作区 go.work；开启 etcd 时零配置发现）
 goairix stack link order user
 
 # 纯静态模式（或强制固定直连）可加 --static 写入 grpcClients
 goairix stack link order user --static
 
-# 查看当前工作区所有本地 api 链接 / 移除链接
+# 查看当前工作区所有跨服务 api 契约关联 / 移除关联
 goairix stack link
 goairix stack link order user --unlink
+
+# 2. 提测/发版前发布契约标签并对齐调用方 go.mod 版本：
+# 在提供方服务（user）中检查 buf lint / buf breaking 并打 api/v0.1.0 标签
+(cd user && goairix proto status && goairix proto release)
+# 推送标签后，在工作区一键把所有调用方 go.mod 更新到最新 api/v*（同时清理历史遗留本地 replace）
+goairix stack proto status
+goairix stack proto sync
 ```
 
-开启本地 `etcd` 后，工作区会自动向带 `registry` 或 `grpc-client` 组件的服务注入 `etcd.grpc` 配置。`order` 业务代码直接调用 `clients.Dial("user.UserService")`（底层由 `rpc.ClientPool` 懒发现并复用连接池），无需在 `goairix.stack.yaml` 填 `grpcClients`，也无需修改 `cmd/app/app.go`。
+开启本地 `etcd` 后，工作区会自动向带 `registry` 或 `grpc-client` 组件的服务注入 `etcd.grpc` 配置。`order` 业务代码直接调用 `clients.Dial("user.UserService")`（底层由 `rpc.ClientPool` 懒发现并复用连接池），无需在 `goairix.stack.yaml` 填 `grpcClients`，也无需修改 `cmd/app/app.go`。`goairix check`（及 `pre-commit` 钩子）会自动拦截服务 `go.mod` 中的跨仓库本地 `replace`（同仓库内子模块 `./api` 允许），并对未发布的 `v0.0.0` 外部契约占位给出提醒。
 
 ### 全屏交互式控制台（`stack dash`）与实用工具
 

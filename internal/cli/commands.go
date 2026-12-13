@@ -70,7 +70,7 @@ var commandSpecs = map[string]commandSpec{
 		},
 	},
 	"proto": {
-		usage: locale.Message{En: protoUsage, Zh: "goairix proto new <名称> [--dry-run] [--no-gen]"},
+		usage: locale.Message{En: "goairix proto new <name> [--dry-run] [--no-gen] | status [--json] | release [patch|minor|major|vX.Y.Z] [--dry-run] [--skip-breaking]", Zh: "goairix proto new <名称> [--dry-run] [--no-gen] | status [--json] | release [patch|minor|major|vX.Y.Z] [--dry-run] [--skip-breaking]"},
 	},
 	"proto new": {
 		usage:           locale.Message{En: protoUsage, Zh: "goairix proto new <名称> [--dry-run] [--no-gen]"},
@@ -79,6 +79,21 @@ var commandSpecs = map[string]commandSpec{
 		options: []optionSpec{
 			{name: "--dry-run"},
 			{name: "--no-gen"},
+		},
+	},
+	"proto status": {
+		usage:        locale.Message{En: "goairix proto status [--json]", Zh: "goairix proto status [--json]"},
+		trailingHelp: true,
+		options: []optionSpec{
+			{name: "--json"},
+		},
+	},
+	"proto release": {
+		usage:        locale.Message{En: "goairix proto release [patch|minor|major|vX.Y.Z] [--dry-run] [--skip-breaking]", Zh: "goairix proto release [patch|minor|major|vX.Y.Z] [--dry-run] [--skip-breaking]"},
+		trailingHelp: true,
+		options: []optionSpec{
+			{name: "--dry-run"},
+			{name: "--skip-breaking"},
 		},
 	},
 	"dev": {
@@ -287,6 +302,23 @@ var commandSpecs = map[string]commandSpec{
 			{name: "--static"},
 			{name: "--no-manifest"},
 			{name: "--no-tidy"},
+		},
+	},
+	"stack proto": {
+		usage: locale.Message{En: "goairix stack proto status [--json] | sync [peer...] [--dry-run]", Zh: "goairix stack proto status [--json] | sync [目标服务...] [--dry-run]"},
+	},
+	"stack proto status": {
+		usage:        locale.Message{En: "goairix stack proto status [--json]", Zh: "goairix stack proto status [--json]"},
+		trailingHelp: true,
+		options: []optionSpec{
+			{name: "--json"},
+		},
+	},
+	"stack proto sync": {
+		usage:        locale.Message{En: "goairix stack proto sync [peer...] [--dry-run]", Zh: "goairix stack proto sync [目标服务...] [--dry-run]"},
+		trailingHelp: true,
+		options: []optionSpec{
+			{name: "--dry-run"},
 		},
 	},
 }

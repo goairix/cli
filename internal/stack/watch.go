@@ -288,8 +288,9 @@ func RunSingleDev(ctx context.Context, serviceDir string, opts DevOptions, lang 
 	defer stopCurrent()
 
 	startOnce := func() error {
+		goWork := resolveServiceGoWork(dir)
 		stage := binPath + ".new"
-		if err := buildGoBinary(ctx, goRoot, dir, ".", stage); err != nil {
+		if err := buildGoBinaryWithWork(ctx, goRoot, goWork, dir, ".", stage); err != nil {
 			_ = os.Remove(stage)
 			return err
 		}
@@ -302,7 +303,7 @@ func RunSingleDev(ctx context.Context, serviceDir string, opts DevOptions, lang 
 		if err != nil {
 			return err
 		}
-		envMap["GOWORK"] = "off"
+		envMap["GOWORK"] = goWork
 		cmd := exec.Command(binPath, "-config", cfgPath)
 		cmd.Dir = dir
 		cmd.Stdout = out

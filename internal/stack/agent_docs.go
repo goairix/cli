@@ -177,8 +177,8 @@ func collectWorkspaceTopology(root string, m Manifest) ([]agentServiceRow, []age
 			mode := "discovery (etcd)"
 			note := fmt.Sprintf("`clients.Dial(\"%s.<Service>\")`（零配置服务发现）", peerName)
 			if !m.EtcdEnabled() {
-				mode = "local api replace"
-				note = fmt.Sprintf("本地 `go.mod` replace `%s`", l.RelPath)
+				mode = "go.work"
+				note = fmt.Sprintf("工作区 `go.work` 本地解析 `%s`", l.RelPath)
 			}
 			edges = append(edges, agentGRPCEdge{
 				From:     l.Caller,
@@ -205,11 +205,11 @@ func renderWorkspaceAgentDoc(m Manifest, rows []agentServiceRow, edges []agentGR
 	sb.WriteString("- 独立仓库：每个业务服务目录都是独立 Git 仓库，提交、打标和 CI 均在对应服务目录内独立维护。\n")
 	sb.WriteString("- 新增或挂载服务：统一使用 `goairix stack service new <name>` 或 `goairix stack service add <dir>`，命令会自动更新 `goairix.stack.yaml` 与上方拓扑块。\n")
 	if m.EtcdEnabled() {
-		sb.WriteString("- 跨服务 gRPC 调用：先执行 `goairix stack link <caller> <peer>` 建立本地 `api` 模块 `replace`，业务代码直接调用 `clients.Dial(\"<peer>.<Service>\")` 通过本地 etcd 零配置发现并复用连接池，无需在 `goairix.stack.yaml` 手配 `grpcClients`。\n")
+		sb.WriteString("- 跨服务 gRPC 调用：执行 `goairix stack link <caller> <peer>`（通过工作区根目录 `go.work` 接管本地 `api` 解析，严禁在服务 `go.mod` 写跨仓库 `replace`），业务代码直接调用 `clients.Dial(\"<peer>.<Service>\")` 通过本地 etcd 零配置发现并复用连接池。\n")
 	} else {
-		sb.WriteString("- 跨服务 gRPC 调用：执行 `goairix stack link <caller> <peer>` 建立本地 `api` 模块 `replace` 并在 `goairix.stack.yaml` 登记静态 `grpcClients` 绑定。\n")
+		sb.WriteString("- 跨服务 gRPC 调用：执行 `goairix stack link <caller> <peer>` 通过工作区 `go.work` 关联本地 `api` 契约并在 `goairix.stack.yaml` 登记静态 `grpcClients` 绑定。\n")
 	}
-	sb.WriteString("- 协议与代码生成：修改某服务的 `.proto` 后，在工作区执行 `goairix stack gen <alias>` 重新生成 Protobuf 与 Wire 依赖注入代码。\n")
+	sb.WriteString("- Proto 契约版本管理：修改某服务的 `.proto` 后先执行 `goairix stack gen <alias>`；合入主干或发版前在提供方服务执行 `goairix proto release` 打 `api/vX.Y.Z` 标签，再在工作区运行 `goairix stack proto sync` 更新调用方 `go.mod` 版本。\n")
 	sb.WriteString("- 同步拓扑文档：如果手动编辑了 `goairix.stack.yaml`，执行 `goairix stack sync` 即可刷新上方自动维护的拓扑块。\n\n")
 	sb.WriteString("## 常用工作区命令\n\n")
 	sb.WriteString("```bash\n")

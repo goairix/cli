@@ -148,7 +148,8 @@ func Run(ctx context.Context, root string, args []string, in io.Reader, out io.W
 			return err
 		}
 		if !report.OK() {
-			return locale.Errorf("DDD boundary check failed (%d violation(s))", "DDD 分层检查未通过（发现 %d 处违规）", len(report.DDDViolations))
+			total := len(report.DDDViolations) + len(report.LocalReplaceViolations)
+			return locale.Errorf("service check failed (%d violation(s))", "服务检查未通过（发现 %d 处违规）", total)
 		}
 		return nil
 	case "doctor":
@@ -450,8 +451,49 @@ func addModule(ctx context.Context, lang locale.Language, root string, args []st
 }
 
 func addProto(ctx context.Context, lang locale.Language, root string, args []string, out io.Writer) error {
-	if len(args) < 2 || args[0] != "new" {
-		return errors.New(commandUsage(lang, "proto new"))
+	if len(args) == 0 {
+		return errors.New(commandUsage(lang, "proto"))
+	}
+	switch args[0] {
+	case "status":
+		asJSON := false
+		for _, flagArg := range args[1:] {
+			if flagArg == "--json" {
+				asJSON = true
+			} else {
+				return errors.New(commandUsage(lang, "proto status"))
+			}
+		}
+		rep, err := stack.InspectProtoStatus(ctx, root)
+		if err != nil {
+			return err
+		}
+		return stack.WriteProtoStatus(rep, asJSON, lang, out)
+	case "release":
+		var opts stack.ProtoReleaseOptions
+		var bump string
+		for _, a := range args[1:] {
+			switch {
+			case a == "--dry-run":
+				opts.DryRun = true
+			case a == "--skip-breaking":
+				opts.SkipBreaking = true
+			case strings.HasPrefix(a, "-"):
+				return errors.New(commandUsage(lang, "proto release"))
+			default:
+				if bump != "" {
+					return errors.New(commandUsage(lang, "proto release"))
+				}
+				bump = a
+			}
+		}
+		return stack.ReleaseProtoContract(ctx, root, bump, opts, lang, out)
+	case "new":
+		if len(args) < 2 {
+			return errors.New(commandUsage(lang, "proto new"))
+		}
+	default:
+		return errors.New(commandUsage(lang, "proto"))
 	}
 	var dry, noGen bool
 	for _, flagArg := range args[2:] {

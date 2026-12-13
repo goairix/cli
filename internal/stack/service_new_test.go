@@ -506,7 +506,7 @@ func TestNewServiceIgnoredByStackGit(t *testing.T) {
 		t.Fatal("parent Git tried to stage child:", got)
 	}
 	data, err := os.ReadFile(filepath.Join(root, ".gitignore"))
-	if err != nil || string(data) != existing+"\n/passport/\n" {
+	if err != nil || string(data) != existing+"\n/passport/\ngo.work\ngo.work.sum\n" {
 		t.Fatalf("unexpected ignore rules after recovery: %q %v", data, err)
 	}
 }

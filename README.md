@@ -12,7 +12,7 @@
 | 给已生成并修改过的服务安全追加组件 | `goairix add` |
 | 将已有服务的框架层安全升级到最新对齐 `app` 的模板 | `goairix upgrade [--dry-run]` |
 | 添加 DDD 业务模块（自动注册 DI，含仓储层生成 `--with-repo`） | `goairix module add` |
-| 创建符合规范的 gRPC Proto 契约并自动生成代码 | `goairix proto new <name>` |
+| 创建/查看/发布符合规范的 gRPC Proto 契约（含 `buf breaking` 检查与 `api/vX.Y.Z` 打标） | `goairix proto new\|status\|release` |
 | 本机热重载运行当前服务 | `goairix dev` |
 | 统一执行当前服务的 Wire 与 Proto 代码生成 | `goairix gen` |
 | 检查 DDD 分层依赖红线（`--staged` 已接入 `pre-commit` Hook）、模板与规范状态 | `goairix check [--staged] [--json]` |
@@ -24,7 +24,8 @@
 | 一键生成 VS Code / GoLand 断点调试配置（`--open` 自动打开）或输出调试环境变量 | `goairix stack ide <vscode\|goland\|all> [--open]` / `goairix stack env` |
 | 打开网关/中间件控制台（打印账号密码）或直连 `psql`/`mysql`/`redis-cli` | `goairix stack open` / `goairix stack shell` |
 | 查看工作区完整 HTTP 路由映射、直连端口与 gRPC 调用拓扑 | `goairix stack routes [--json]` |
-| 跨服务本地 `api` 契约一键链接/解绑（开启 etcd 时零配置发现；静态直连可加 `--static`） | `goairix stack link [<caller> <peer>] [--static] [--unlink]` |
+| 跨服务 `api` 契约一键关联/解绑（通过工作区 `go.work` 解析，不污染服务 `go.mod`） | `goairix stack link [<caller> <peer>] [--static] [--unlink]` |
+| 查看全工作区 Proto 契约版本状态并一键同步调用方 `go.mod` 到最新 `api/v*` 标签 | `goairix stack proto status\|sync [--dry-run]` |
 | 跨服务批量测试、Lint、代码生成、巡检、模板三方升级与 `goairix/*` 依赖版本对齐 | `goairix stack test\|lint\|gen\|check\|upgrade\|deps sync` |
 | 查看工作区各服务运行状态、本地端口、路由与 Git 分支状态 | `goairix stack status [--json]` |
 | 查看单服务、网关、本地中间件或聚合日志 | `goairix stack logs [target]` |
@@ -45,7 +46,8 @@
 - **本机原生运行**：托管网关和各业务服务均直接在本机编译运行，统一使用 `127.0.0.1` 自动分配的稳定端口，秒级重载且天然支持 GoLand / VS Code 断点调试。
 - **纯静态联调零 Docker 依赖，按需启用单节点开发中间件**：在 `goairix.stack.yaml` 的 `infra` 下可按需开启单节点本地容器（`etcd`、`postgres`、`mysql`、`redis`、`rabbitmq`、`minio`，均默认关闭，支持自定义镜像与 `external: true` 连接已有外部实例）；PostgreSQL / MySQL 就绪后自动按服务名建库并注入连接配置；`etcd-manager` UI 默认关闭（`infra.etcd.ui: true` 开启）。
 - **本地文件即真相**：修改服务本地配置或 `overrideFile` 后执行 `goairix stack restart <alias>` 即可生效（启用 etcd 配置模式时自动同步，托管网关在启用 etcd 时默认自动同步到配置中心）；工作区顶层支持统一配置 `goProxy`（`stack init --go-proxy`）。
-- **零配置 gRPC 服务发现**：开启本地 `etcd` 后，通过 `goairix stack link <caller> <peer>` 链接本地 `api` 契约，业务代码直接 `clients.Dial("<peer>.<Service>")` 即可基于 `rpc.ClientPool` 自动发现并缓存连接，无需手配 `grpcClients`（静态模式可传 `--static`）。
+- **工作区 `go.work` + Proto 契约版本闭环**：`stack link` 通过工作区根目录 `go.work`（已自动忽略）解析本地跨服务 `api/`，**绝不向服务 `go.mod` 写入跨仓库相对路径 `replace`**（`goairix check` 与 `pre-commit` 红线守卫）；提测/发版前通过 `goairix proto release`（自动 `buf lint` + `buf breaking` 校验并打 `api/vX.Y.Z` 标签）+ `goairix stack proto sync` 一键对齐调用方版本。
+- **零配置 gRPC 服务发现**：开启本地 `etcd` 后，业务代码直接 `clients.Dial("<peer>.<Service>")` 即可基于 `rpc.ClientPool` 自动发现并缓存连接，无需手配 `grpcClients`（静态模式可传 `--static`）。
 - **AI Agent 友好的工作区上下文**：`stack init` 自动生成工作区级 `AGENTS.md`（内置自动维护的服务拓扑块，不覆盖用户自定义说明）及 `GEMINI.md` / `CLAUDE.md`（`@./AGENTS.md`），并在 `stack service new/add/remove`、`stack link`、`stack sync` 时自动更新拓扑；新建服务自动完成干净的首次 Git 提交。
 
 [本地多微服务工作区指南](docs/user-guide.md#本地多微服务工作区)

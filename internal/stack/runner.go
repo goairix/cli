@@ -95,6 +95,7 @@ func Up(ctx context.Context, root string, opts UpOptions, lang locale.Language, 
 	for _, alias := range cloned {
 		writeProgress(out, lang, "Cloned missing repository: %s\n", "已克隆缺失仓库：%s\n", alias)
 	}
+	_, _, _ = SyncWorkspaceGoWork(root)
 	for _, name := range append(slices.Clone(opts.Targets), opts.Exclude...) {
 		if name == "gateway" && m.GatewayEnabled() {
 			continue
@@ -503,7 +504,7 @@ func gatewayProcessEnv(m Manifest, ports AllocatedPorts) map[string]string {
 }
 
 func loadServiceEnvMap(root string, m Manifest, s ServicePlan, ports AllocatedPorts) (map[string]string, error) {
-	env := map[string]string{"GOWORK": "off"}
+	env := map[string]string{"GOWORK": ResolveStackGoWork(root)}
 	if m.GoProxy != "" {
 		env["GOPROXY"] = m.GoProxy
 	}
@@ -601,6 +602,10 @@ func resolveBuildGoWithProxy(ctx context.Context, root string, askProxy ProxyPro
 }
 
 func buildGoBinary(ctx context.Context, goRoot, workDir, pkg, outPath string) error {
+	return buildGoBinaryWithWork(ctx, goRoot, "off", workDir, pkg, outPath)
+}
+
+func buildGoBinaryWithWork(ctx context.Context, goRoot, goWork, workDir, pkg, outPath string) error {
 	exe := ""
 	if runtime.GOOS == "windows" {
 		exe = ".exe"
@@ -611,7 +616,7 @@ func buildGoBinary(ctx context.Context, goRoot, workDir, pkg, outPath string) er
 	}
 	cmd := exec.CommandContext(ctx, goBin, "build", "-o", outPath, pkg)
 	cmd.Dir = workDir
-	cmd.Env = scaffold.ApplyGoProxyEnv(ctx, scaffold.ApplyContextProxyEnv(ctx, buildSDKEnv(goRoot)))
+	cmd.Env = scaffold.ApplyGoProxyEnv(ctx, scaffold.ApplyContextProxyEnv(ctx, buildSDKEnvWithGoWork(goRoot, goWork)))
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("go build %s in %s: %w\n%s", pkg, workDir, err, strings.TrimSpace(string(out)))
@@ -620,6 +625,13 @@ func buildGoBinary(ctx context.Context, goRoot, workDir, pkg, outPath string) er
 }
 
 func buildSDKEnv(goRoot string) []string {
+	return buildSDKEnvWithGoWork(goRoot, "off")
+}
+
+func buildSDKEnvWithGoWork(goRoot, goWork string) []string {
+	if goWork == "" {
+		goWork = "off"
+	}
 	var env []string
 	for _, entry := range os.Environ() {
 		k, _, _ := strings.Cut(entry, "=")
@@ -632,7 +644,7 @@ func buildSDKEnv(goRoot string) []string {
 			env = append(env, entry)
 		}
 	}
-	env = append(env, "GOROOT="+goRoot, "GOWORK=off", "GOTOOLCHAIN=local")
+	env = append(env, "GOROOT="+goRoot, "GOWORK="+goWork, "GOTOOLCHAIN=local")
 	return env
 }
 
@@ -644,7 +656,7 @@ func buildAndStartService(ctx context.Context, root, goRoot string, m Manifest, 
 	}
 	binPath := filepath.Join(root, ".goairix", "bin", s.Alias+exe)
 	stagePath := binPath + ".new"
-	if err := buildGoBinary(ctx, goRoot, s.Path, ".", stagePath); err != nil {
+	if err := buildGoBinaryWithWork(ctx, goRoot, ResolveStackGoWork(root), s.Path, ".", stagePath); err != nil {
 		_ = os.Remove(stagePath)
 		return ProcessRecord{}, err
 	}

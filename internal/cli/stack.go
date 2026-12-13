@@ -194,6 +194,7 @@ func stackCommand(ctx context.Context, lang locale.Language, root string, args [
 		if err != nil {
 			return err
 		}
+		_, _, _ = stack.SyncWorkspaceGoWork(root)
 		_ = stack.SyncWorkspaceAgentDocs(root)
 		if len(cloned) == 0 {
 			_, err = fmt.Fprintln(out, lang.Text("All workspace repositories are already present.", "工作区中的所有仓库均已就绪。"))
@@ -323,7 +324,7 @@ func stackCommand(ctx context.Context, lang locale.Language, root string, args [
 			return err
 		}
 		if !report.OK() {
-			return locale.Errorf("workspace DDD boundary check failed", "工作区 DDD 分层检查未通过")
+			return locale.Errorf("workspace check failed", "工作区巡检未通过")
 		}
 		return nil
 	case "ide":
@@ -492,14 +493,22 @@ func stackCommand(ctx context.Context, lang locale.Language, root string, args [
 				return err
 			}
 			if len(links) == 0 {
-				_, err = fmt.Fprintln(out, lang.Text("No local replace links in workspace services.", "工作区各服务中当前没有本地 replace 链接。"))
+				_, err = fmt.Fprintln(out, lang.Text("No cross-service api contract links in workspace.", "工作区各服务中当前没有跨服务 api 契约关联。"))
 				return err
 			}
-			if _, err := fmt.Fprintln(out, lang.Text("Active local go.mod replace links:", "工作区当前的本地 go.mod replace 链接：")); err != nil {
+			if _, err := fmt.Fprintln(out, lang.Text("Active cross-service api contract links:", "工作区当前的跨服务 api 契约关联：")); err != nil {
 				return err
 			}
 			for _, l := range links {
-				if _, err := fmt.Fprintf(out, "  - %-14s %s => %s\n", l.Caller, l.Module, l.RelPath); err != nil {
+				mode := "go.work"
+				if l.LegacyReplace {
+					mode = "legacy replace"
+				}
+				ver := l.Version
+				if ver == "" {
+					ver = "-"
+				}
+				if _, err := fmt.Fprintf(out, "  - %-14s %s (%s, %s -> %s)\n", l.Caller, l.Module, ver, mode, l.RelPath); err != nil {
 					return err
 				}
 			}
@@ -509,6 +518,42 @@ func stackCommand(ctx context.Context, lang locale.Language, root string, args [
 			return errors.New(commandUsage(lang, "stack link"))
 		}
 		return stack.LinkPeerAPI(ctx, root, pos[0], pos[1], opts, lang, out)
+	case "proto":
+		if len(args) < 2 {
+			return errors.New(commandUsage(lang, "stack proto"))
+		}
+		switch args[1] {
+		case "status":
+			asJSON := false
+			for _, a := range args[2:] {
+				if a == "--json" {
+					asJSON = true
+				} else {
+					return errors.New(commandUsage(lang, "stack proto status"))
+				}
+			}
+			rep, err := stack.InspectWorkspaceProto(ctx, root)
+			if err != nil {
+				return err
+			}
+			return stack.WriteWorkspaceProtoStatus(rep, asJSON, lang, out)
+		case "sync":
+			var dryRun bool
+			var peers []string
+			for _, a := range args[2:] {
+				switch {
+				case a == "--dry-run":
+					dryRun = true
+				case strings.HasPrefix(a, "-"):
+					return errors.New(commandUsage(lang, "stack proto sync"))
+				default:
+					peers = append(peers, a)
+				}
+			}
+			return stack.SyncWorkspaceProto(ctx, root, peers, dryRun, lang, out)
+		default:
+			return errors.New(commandUsage(lang, "stack proto"))
+		}
 	default:
 		return fmt.Errorf(lang.Text("unknown stack command %q\n%s", "未知的 stack 命令 %q\n%s"), args[0], help)
 	}

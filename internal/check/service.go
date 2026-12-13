@@ -34,12 +34,16 @@ type ServiceReport struct {
 	SkillStatus      string            `json:"skill_status,omitempty"` // ok | outdated | missing
 	HooksConfigured  bool              `json:"hooks_configured,omitempty"`
 	GolangciPresent  bool              `json:"golangci_present,omitempty"`
-	GoairixDeps      map[string]string `json:"goairix_deps,omitempty"`
-	DDDViolations    []Violation       `json:"ddd_violations,omitempty"`
+	GoairixDeps            map[string]string `json:"goairix_deps,omitempty"`
+	DDDViolations          []Violation       `json:"ddd_violations,omitempty"`
+	LocalReplaceViolations []string          `json:"local_replace_violations,omitempty"`
+	PlaceholderDeps        []string          `json:"placeholder_deps,omitempty"`
 }
 
-// OK reports whether the service has zero DDD violations.
-func (r ServiceReport) OK() bool { return len(r.DDDViolations) == 0 }
+// OK reports whether the service has zero DDD or forbidden go.mod local-replace violations.
+func (r ServiceReport) OK() bool {
+	return len(r.DDDViolations) == 0 && len(r.LocalReplaceViolations) == 0
+}
 
 // DepDrift highlights a github.com/goairix/* module that has divergent versions across services in a workspace.
 type DepDrift struct {
@@ -88,22 +92,25 @@ func CheckService(ctx context.Context, serviceDir string) (ServiceReport, error)
 		return ServiceReport{}, err
 	}
 	deps := readGoairixDeps(filepath.Join(abs, "go.mod"))
+	localReplaces, placeholders := inspectGoModHygiene(filepath.Join(abs, "go.mod"), p.Module)
 	skillStatus := inspectSkillStatus(filepath.Join(abs, scaffold.SkillPath))
 	hooksOK := inspectHooksConfigured(ctx, abs)
 	_, lintErr := os.Stat(filepath.Join(abs, ".golangci.yml"))
 
 	return ServiceReport{
-		Name:             p.Name,
-		Path:             abs,
-		Module:           p.Module,
-		TemplateVersion:  p.Template.Version,
-		LatestTemplate:   pack.Lock.Version,
-		TemplateUpToDate: p.Template.SHA256 == pack.Lock.SHA256,
-		SkillStatus:      skillStatus,
-		HooksConfigured:  hooksOK,
-		GolangciPresent:  lintErr == nil,
-		GoairixDeps:      deps,
-		DDDViolations:    violations,
+		Name:                   p.Name,
+		Path:                   abs,
+		Module:                 p.Module,
+		TemplateVersion:        p.Template.Version,
+		LatestTemplate:         pack.Lock.Version,
+		TemplateUpToDate:       p.Template.SHA256 == pack.Lock.SHA256,
+		SkillStatus:            skillStatus,
+		HooksConfigured:        hooksOK,
+		GolangciPresent:        lintErr == nil,
+		GoairixDeps:            deps,
+		DDDViolations:          violations,
+		LocalReplaceViolations: localReplaces,
+		PlaceholderDeps:        placeholders,
 	}, nil
 }
 
@@ -126,14 +133,20 @@ func CheckServiceStaged(ctx context.Context, serviceDir string) (ServiceReport, 
 	if err != nil {
 		return ServiceReport{}, err
 	}
+	var localReplaces, placeholders []string
+	if isFileStaged(ctx, abs, "go.mod") {
+		localReplaces, placeholders = inspectGoModHygiene(filepath.Join(abs, "go.mod"), p.Module)
+	}
 	return ServiceReport{
-		Name:             p.Name,
-		Path:             abs,
-		Module:           p.Module,
-		TemplateVersion:  p.Template.Version,
-		TemplateUpToDate: true,
-		StagedOnly:       true,
-		DDDViolations:    violations,
+		Name:                   p.Name,
+		Path:                   abs,
+		Module:                 p.Module,
+		TemplateVersion:        p.Template.Version,
+		TemplateUpToDate:       true,
+		StagedOnly:             true,
+		DDDViolations:          violations,
+		LocalReplaceViolations: localReplaces,
+		PlaceholderDeps:        placeholders,
 	}, nil
 }
 
@@ -197,16 +210,42 @@ func WriteServiceReport(r ServiceReport, asJSON bool, lang locale.Language, out 
 		return enc.Encode(r)
 	}
 	if r.StagedOnly {
-		if len(r.DDDViolations) == 0 {
-			_, err := fmt.Fprintf(out, lang.Text("Staged DDD check (%s): OK\n", "暂存区 DDD 检查（%s）：通过\n"), r.Name)
-			return err
-		}
-		if _, err := fmt.Fprintf(out, lang.Text("Staged DDD violations in %s (%d):\n", "暂存区 DDD 分层违规（%s，共 %d 处）：\n"), r.Name, len(r.DDDViolations)); err != nil {
-			return err
-		}
-		for _, v := range r.DDDViolations {
-			if _, err := fmt.Fprintf(out, "  - %s:%d [%s] imports %q (%s)\n", v.File, v.Line, v.Layer, v.Import, v.Rule); err != nil {
+		if r.OK() {
+			if _, err := fmt.Fprintf(out, lang.Text("Staged check (%s): OK\n", "暂存区检查（%s）：通过\n"), r.Name); err != nil {
 				return err
+			}
+		} else {
+			if len(r.DDDViolations) > 0 {
+				if _, err := fmt.Fprintf(out, lang.Text("Staged DDD violations in %s (%d):\n", "暂存区 DDD 分层违规（%s，共 %d 处）：\n"), r.Name, len(r.DDDViolations)); err != nil {
+					return err
+				}
+				for _, v := range r.DDDViolations {
+					if _, err := fmt.Fprintf(out, "  - %s:%d [%s] imports %q (%s)\n", v.File, v.Line, v.Layer, v.Import, v.Rule); err != nil {
+						return err
+					}
+				}
+			}
+			if len(r.LocalReplaceViolations) > 0 {
+				if _, err := fmt.Fprintf(out, lang.Text(
+					"Forbidden cross-repo local replace in %s/go.mod (use workspace go.work instead):\n",
+					"%s/go.mod 中禁止提交跨仓库本地 replace（请改用工作区 go.work）：\n",
+				), r.Name); err != nil {
+					return err
+				}
+				for _, rep := range r.LocalReplaceViolations {
+					if _, err := fmt.Fprintf(out, "  - %s\n", rep); err != nil {
+						return err
+					}
+				}
+			}
+		}
+		if len(r.PlaceholderDeps) > 0 {
+			_, _ = fmt.Fprintf(out, lang.Text(
+				"Warning: unreleased v0.0.0 contract placeholder(s) in %s/go.mod (run `goairix proto release` + `goairix stack proto sync` before CI/deploy):\n",
+				"警告：%s/go.mod 中存在未发布的 v0.0.0 契约占位依赖（提测/部署前请先执行 `goairix proto release` + `goairix stack proto sync`）：\n",
+			), r.Name)
+			for _, dep := range r.PlaceholderDeps {
+				_, _ = fmt.Fprintf(out, "  - %s\n", dep)
 			}
 		}
 		return nil
@@ -224,15 +263,43 @@ func WriteServiceReport(r ServiceReport, asJSON bool, lang locale.Language, out 
 		return err
 	}
 	if len(r.DDDViolations) == 0 {
-		_, err := fmt.Fprintln(out, lang.Text("  DDD boundaries: OK", "  DDD 分层检查：通过"))
-		return err
-	}
-	if _, err := fmt.Fprintf(out, lang.Text("  DDD boundary violations (%d):\n", "  DDD 分层违规（%d 处）：\n"), len(r.DDDViolations)); err != nil {
-		return err
-	}
-	for _, v := range r.DDDViolations {
-		if _, err := fmt.Fprintf(out, "    - %s:%d [%s] imports %q (%s)\n", v.File, v.Line, v.Layer, v.Import, v.Rule); err != nil {
+		if _, err := fmt.Fprintln(out, lang.Text("  DDD boundaries: OK", "  DDD 分层检查：通过")); err != nil {
 			return err
+		}
+	} else {
+		if _, err := fmt.Fprintf(out, lang.Text("  DDD boundary violations (%d):\n", "  DDD 分层违规（%d 处）：\n"), len(r.DDDViolations)); err != nil {
+			return err
+		}
+		for _, v := range r.DDDViolations {
+			if _, err := fmt.Fprintf(out, "    - %s:%d [%s] imports %q (%s)\n", v.File, v.Line, v.Layer, v.Import, v.Rule); err != nil {
+				return err
+			}
+		}
+	}
+	if len(r.LocalReplaceViolations) > 0 {
+		if _, err := fmt.Fprintf(out, lang.Text(
+			"  go.mod cross-repo local replace violations (%d — remove and use workspace go.work):\n",
+			"  go.mod 跨仓库本地 replace 违规（%d 处 — 请移除并改用工作区 go.work）：\n",
+		), len(r.LocalReplaceViolations)); err != nil {
+			return err
+		}
+		for _, rep := range r.LocalReplaceViolations {
+			if _, err := fmt.Fprintf(out, "    - %s\n", rep); err != nil {
+				return err
+			}
+		}
+	}
+	if len(r.PlaceholderDeps) > 0 {
+		if _, err := fmt.Fprint(out, lang.Text(
+			"  go.mod dev placeholders (warn — release contract with `goairix proto release` before CI):\n",
+			"  go.mod 开发占位依赖（警告 — CI/发版前请先执行 `goairix proto release` + `goairix stack proto sync`）：\n",
+		)); err != nil {
+			return err
+		}
+		for _, dep := range r.PlaceholderDeps {
+			if _, err := fmt.Fprintf(out, "    - %s\n", dep); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
@@ -263,6 +330,16 @@ func WriteWorkspaceReport(r WorkspaceReport, asJSON bool, lang locale.Language, 
 		}
 		for _, v := range s.DDDViolations {
 			if _, err := fmt.Fprintf(out, "      ! %s:%d [%s] imports %q (%s)\n", v.File, v.Line, v.Layer, v.Import, v.Rule); err != nil {
+				return err
+			}
+		}
+		for _, rep := range s.LocalReplaceViolations {
+			if _, err := fmt.Fprintf(out, "      ! go.mod local replace: %s (use workspace go.work)\n", rep); err != nil {
+				return err
+			}
+		}
+		for _, dep := range s.PlaceholderDeps {
+			if _, err := fmt.Fprintf(out, "      ? go.mod dev placeholder: %s (run `goairix proto release` + `goairix stack proto sync`)\n", dep); err != nil {
 				return err
 			}
 		}
@@ -322,6 +399,43 @@ func inspectSkillStatus(path string) string {
 		return "ok"
 	}
 	return "outdated"
+}
+
+func inspectGoModHygiene(goModPath, ownModule string) ([]string, []string) {
+	b, err := os.ReadFile(goModPath)
+	if err != nil {
+		return nil, nil
+	}
+	f, err := modfile.Parse(goModPath, b, nil)
+	if err != nil {
+		return nil, nil
+	}
+	var localReplaces, placeholders []string
+	for _, rep := range f.Replace {
+		if rep.New.Version != "" {
+			continue
+		}
+		p := rep.New.Path
+		cleaned := filepath.Clean(filepath.FromSlash(p))
+		if filepath.IsAbs(p) || cleaned == ".." || strings.HasPrefix(cleaned, ".."+string(filepath.Separator)) {
+			localReplaces = append(localReplaces, fmt.Sprintf("%s => %s", rep.Old.Path, rep.New.Path))
+		}
+	}
+	ownAPI := strings.TrimSuffix(ownModule, "/") + "/api"
+	for _, req := range f.Require {
+		if req.Mod.Version == "v0.0.0" && strings.HasSuffix(req.Mod.Path, "/api") && req.Mod.Path != ownAPI {
+			placeholders = append(placeholders, fmt.Sprintf("%s@%s", req.Mod.Path, req.Mod.Version))
+		}
+	}
+	return localReplaces, placeholders
+}
+
+func isFileStaged(ctx context.Context, dir, relPath string) bool {
+	out, err := exec.CommandContext(ctx, "git", "-C", dir, "diff", "--cached", "--name-only", "--", relPath).Output()
+	if err != nil {
+		return false
+	}
+	return strings.TrimSpace(string(out)) != ""
 }
 
 func inspectHooksConfigured(ctx context.Context, dir string) bool {

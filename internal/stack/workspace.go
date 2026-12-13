@@ -100,7 +100,7 @@ func RunServiceTest(ctx context.Context, serviceDir string, lang locale.Language
 		exe = ".exe"
 	}
 	goBin := filepath.Join(goRoot, "bin", "go"+exe)
-	env := scaffold.ApplyGoProxyEnv(ctx, buildSDKEnv(goRoot))
+	env := scaffold.ApplyGoProxyEnv(ctx, buildSDKEnvWithGoWork(goRoot, resolveServiceGoWork(dir)))
 
 	if p.Has("grpc-server") {
 		apiDir := filepath.Join(dir, "api")
@@ -137,7 +137,7 @@ func RunServiceLint(ctx context.Context, serviceDir string, lang locale.Language
 	if err != nil {
 		return err
 	}
-	env := scaffold.ApplyGoProxyEnv(ctx, buildSDKEnv(goRoot))
+	env := scaffold.ApplyGoProxyEnv(ctx, buildSDKEnvWithGoWork(goRoot, resolveServiceGoWork(dir)))
 	writeProgress(out, lang, "[lint] Running golangci-lint in %s…\n", "[lint] 正在检查 %s…\n", p.Name)
 	if err := runGolangciLint(ctx, dir, goRoot, env, out); err != nil {
 		return fmt.Errorf("lint %s: %w", p.Name, err)

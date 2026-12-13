@@ -665,6 +665,7 @@ func (t *creation) finish(preview bool) error {
 	if err := t.clear(); err != nil {
 		return err
 	}
+	_, _, _ = SyncWorkspaceGoWork(t.root)
 	_ = SyncWorkspaceAgentDocs(t.root)
 	return nil
 }

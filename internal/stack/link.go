@@ -15,11 +15,15 @@ import (
 	"github.com/goairix/cli/internal/locale"
 )
 
-// LocalLink describes one active local go.mod replace link in a workspace service.
+// LocalLink describes one cross-service api contract link inside the workspace.
 type LocalLink struct {
-	Caller  string `json:"caller"`
-	Module  string `json:"module"`
-	RelPath string `json:"rel_path"`
+	Caller        string `json:"caller"`
+	Peer          string `json:"peer,omitempty"`
+	Module        string `json:"module"`
+	Version       string `json:"version,omitempty"`
+	RelPath       string `json:"rel_path"`
+	ViaGoWork     bool   `json:"via_go_work,omitempty"`
+	LegacyReplace bool   `json:"legacy_replace,omitempty"`
 }
 
 // LinkOptions configures `goairix stack link`.
@@ -30,7 +34,8 @@ type LinkOptions struct {
 	NoTidy     bool
 }
 
-// ListLocalLinks scans every checked-out workspace service's go.mod for relative local replace directives.
+// ListLocalLinks scans checked-out workspace services for cross-service api contract
+// links (resolved via workspace go.work) as well as any legacy cross-repo replace lines.
 func ListLocalLinks(root string) ([]LocalLink, error) {
 	root, err := checkStackDirectory(root)
 	if err != nil {
@@ -44,6 +49,27 @@ func ListLocalLinks(root string) ([]LocalLink, error) {
 	if err != nil {
 		return nil, err
 	}
+
+	type peerAPI struct {
+		alias  string
+		apiDir string
+	}
+	apiByMod := map[string]peerAPI{}
+	for _, s := range plan.Services {
+		if s.PendingClone {
+			continue
+		}
+		apiDir := filepath.Join(s.Path, "api")
+		raw, err := os.ReadFile(filepath.Join(apiDir, "go.mod"))
+		if err != nil {
+			continue
+		}
+		if mf, err := modfile.Parse(filepath.Join(apiDir, "go.mod"), raw, nil); err == nil && mf.Module != nil {
+			apiByMod[mf.Module.Mod.Path] = peerAPI{alias: s.Alias, apiDir: apiDir}
+		}
+	}
+
+	hasGoWork := ResolveStackGoWork(root) != "off"
 	var links []LocalLink
 	for _, s := range plan.Services {
 		if s.PendingClone {
@@ -53,22 +79,61 @@ func ListLocalLinks(root string) ([]LocalLink, error) {
 		if err != nil {
 			continue
 		}
+		ownMod := ""
+		if f.Module != nil {
+			ownMod = f.Module.Mod.Path
+		}
+		legacyByMod := map[string]string{}
 		for _, rep := range f.Replace {
-			if rep.New.Version != "" {
+			if rep.New.Version == "" && isEscapingLocalPath(rep.New.Path) {
+				legacyByMod[rep.Old.Path] = rep.New.Path
+			}
+		}
+		seen := map[string]bool{}
+		for _, req := range f.Require {
+			peer, ok := apiByMod[req.Mod.Path]
+			if !ok || peer.alias == s.Alias || req.Mod.Path == ownMod+"/api" {
 				continue
 			}
+			seen[req.Mod.Path] = true
+			rel, _ := filepath.Rel(root, peer.apiDir)
+			rel = filepath.ToSlash(rel)
+			if !strings.HasPrefix(rel, ".") {
+				rel = "./" + rel
+			}
+			legacyPath, isLegacy := legacyByMod[req.Mod.Path]
+			if isLegacy {
+				rel = legacyPath
+			}
 			links = append(links, LocalLink{
-				Caller:  s.Alias,
-				Module:  rep.Old.Path,
-				RelPath: rep.New.Path,
+				Caller:        s.Alias,
+				Peer:          peer.alias,
+				Module:        req.Mod.Path,
+				Version:       req.Mod.Version,
+				RelPath:       rel,
+				ViaGoWork:     hasGoWork && !isLegacy,
+				LegacyReplace: isLegacy,
+			})
+		}
+		for mod, repPath := range legacyByMod {
+			if seen[mod] {
+				continue
+			}
+			peer := apiByMod[mod]
+			links = append(links, LocalLink{
+				Caller:        s.Alias,
+				Peer:          peer.alias,
+				Module:        mod,
+				RelPath:       repPath,
+				LegacyReplace: true,
 			})
 		}
 	}
 	return links, nil
 }
 
-// LinkPeerAPI wires or removes a local go.mod replace from caller to peer's api module,
-// and optionally registers grpcClients.<peer> in goairix.stack.yaml.
+// LinkPeerAPI wires or removes a cross-service api contract link using workspace go.work
+// (never writing cross-repo replace directives into the caller's go.mod).
 func LinkPeerAPI(ctx context.Context, root, caller, peer string, opts LinkOptions, lang locale.Language, out io.Writer) error {
 	if caller == peer {
 		return locale.Errorf("cannot link service %q to itself", "不能将服务 %q 链接到自身", caller)
@@ -139,8 +204,16 @@ func LinkPeerAPI(ctx context.Context, root, caller, peer string, opts LinkOption
 				removed = true
 			}
 		}
+		for _, req := range slices.Clone(callerFile.Require) {
+			if req.Mod.Path == peerAPIMod {
+				if err := callerFile.DropRequire(req.Mod.Path); err != nil {
+					return err
+				}
+				removed = true
+			}
+		}
 		if !removed {
-			_, _ = fmt.Fprintf(out, lang.Text("%s has no local replace for %s.\n", "%s 中没有指向 %s 的本地 replace。\n"), caller, peerAPIMod)
+			_, _ = fmt.Fprintf(out, lang.Text("%s has no link to %s.\n", "%s 中没有指向 %s 的契约关联。\n"), caller, peerAPIMod)
 			return nil
 		}
 		formatted, err := callerFile.Format()
@@ -150,33 +223,27 @@ func LinkPeerAPI(ctx context.Context, root, caller, peer string, opts LinkOption
 		if err := os.WriteFile(callerModPath, formatted, 0644); err != nil {
 			return err
 		}
+		_, _, _ = SyncWorkspaceGoWork(root)
 		_ = SyncWorkspaceAgentDocs(root)
-		_, _ = fmt.Fprintf(out, lang.Text("Removed local replace %s from %s/go.mod.\n", "已从 %s/go.mod 移除本地 replace：%s。\n"), caller, peerAPIMod)
+		_, _ = fmt.Fprintf(out, lang.Text("Unlinked %s -> %s (%s).\n", "已解除 %s -> %s（%s）的契约关联。\n"), caller, peer, peerAPIMod)
 		return nil
 	}
 
-	relAPI, err := filepath.Rel(callerPlan.Path, filepath.Join(peerPlan.Path, "api"))
-	if err != nil {
-		return err
-	}
-	relAPI = filepath.ToSlash(relAPI)
-	if !strings.HasPrefix(relAPI, ".") {
-		relAPI = "./" + relAPI
+	// Clean up any legacy escaping local replace so caller/go.mod never contains workspace-relative paths.
+	for _, rep := range slices.Clone(callerFile.Replace) {
+		if rep.Old.Path == peerAPIMod && rep.New.Version == "" && isEscapingLocalPath(rep.New.Path) {
+			_ = callerFile.DropReplace(rep.Old.Path, rep.Old.Version)
+		}
 	}
 
-	hasRequire := false
-	for _, req := range callerFile.Require {
-		if req.Mod.Path == peerAPIMod {
-			hasRequire = true
-			break
-		}
+	// Prefer the peer's latest released api/v* tag; fall back to v0.0.0 dev placeholder (resolved by go.work).
+	latestTag, latestVer, _ := LatestProtoAPIVersion(peerPlan.Path)
+	reqVer := latestVer
+	if reqVer == "" {
+		reqVer = "v0.0.0"
 	}
-	if !hasRequire {
-		if err := callerFile.AddRequire(peerAPIMod, "v0.0.0"); err != nil {
-			return err
-		}
-	}
-	if err := callerFile.AddReplace(peerAPIMod, "", relAPI, ""); err != nil {
+
+	if err := callerFile.AddRequire(peerAPIMod, reqVer); err != nil {
 		return err
 	}
 	formatted, err := callerFile.Format()
@@ -186,7 +253,23 @@ func LinkPeerAPI(ctx context.Context, root, caller, peer string, opts LinkOption
 	if err := os.WriteFile(callerModPath, formatted, 0644); err != nil {
 		return err
 	}
-	_, _ = fmt.Fprintf(out, lang.Text("Linked %s -> %s (%s => %s)\n", "已链接 %s -> %s（%s => %s）\n"), caller, peer, peerAPIMod, relAPI)
+
+	workPath, _, err := SyncWorkspaceGoWork(root)
+	if err != nil {
+		return err
+	}
+
+	_, _ = fmt.Fprintf(out, lang.Text(
+		"Linked %s -> %s (%s %s via workspace %s — no replace added to %s/go.mod)\n",
+		"已链接 %s -> %s（%s %s，通过工作区 %s 解析，未向 %s/go.mod 写入本地 replace）\n",
+	), caller, peer, peerAPIMod, reqVer, filepath.Base(workPath), caller)
+
+	if latestTag == "" {
+		_, _ = fmt.Fprintf(out, lang.Text(
+			"Note: %s has no released `api/v*` tag yet, so `v0.0.0` is used locally via go.work.\nBefore pushing %s to CI/production, run `goairix proto release` in %s and then `goairix stack proto sync`.\n",
+			"提示：%s 尚未发布 `api/v*` 契约标签，本地开发通过 go.work 使用 `v0.0.0` 占位；\n合入主干或 CI 构建前，请先在 %s 执行 `goairix proto release` 打标，再在工作区运行 `goairix stack proto sync` 升级版本。\n",
+		), peer, caller, peer)
+	}
 
 	if m.EtcdEnabled() && !opts.Static {
 		_, _ = fmt.Fprintf(out, lang.Text(
@@ -219,7 +302,9 @@ func LinkPeerAPI(ctx context.Context, root, caller, peer string, opts LinkOption
 		}
 	}
 
-	if !opts.NoTidy {
+	// Only run go mod tidy when a real released version is required; go mod tidy ignores go.work
+	// and would fail trying to fetch an unreleased v0.0.0 placeholder from the network.
+	if !opts.NoTidy && reqVer != "v0.0.0" {
 		goRoot, err := ResolveServiceGo(ctx, callerPlan.Path)
 		if err != nil {
 			return err

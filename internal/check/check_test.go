@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/goairix/cli/internal/scaffold"
@@ -149,5 +150,43 @@ func TestCheckDDDStagedInspectsStagedBlobsOnly(t *testing.T) {
 	}
 	if len(vs) != 1 || vs[0].Import != "github.com/gin-gonic/gin" {
 		t.Fatalf("expected 1 staged gin violation, got %+v", vs)
+	}
+}
+
+func TestInspectGoModHygiene(t *testing.T) {
+	dir := t.TempDir()
+	modPath := filepath.Join(dir, "go.mod")
+
+	// Intra-repo ./api replace and own v0.0.0 require are ALLOWED.
+	ownMod := `module github.com/goairix/agent/passport
+
+go 1.26.11
+
+replace github.com/goairix/agent/passport/api => ./api
+
+require github.com/goairix/agent/passport/api v0.0.0
+`
+	writeFile(t, modPath, ownMod)
+	reps, phs := inspectGoModHygiene(modPath, "github.com/goairix/agent/passport")
+	if len(reps) != 0 || len(phs) != 0 {
+		t.Fatalf("intra-repo ./api replace must be allowed, got reps=%v phs=%v", reps, phs)
+	}
+
+	// Cross-repo ../ replace is an ERROR; external /api v0.0.0 is a WARNING.
+	badMod := `module github.com/goairix/agent/chat
+
+go 1.26.11
+
+replace github.com/goairix/agent/passport/api => ../passport/api
+
+require github.com/goairix/agent/passport/api v0.0.0
+`
+	writeFile(t, modPath, badMod)
+	reps, phs = inspectGoModHygiene(modPath, "github.com/goairix/agent/chat")
+	if len(reps) != 1 || !strings.Contains(reps[0], "../passport/api") {
+		t.Fatalf("expected 1 cross-repo replace violation, got %v", reps)
+	}
+	if len(phs) != 1 || phs[0] != "github.com/goairix/agent/passport/api@v0.0.0" {
+		t.Fatalf("expected 1 external v0.0.0 placeholder warning, got %v", phs)
 	}
 }

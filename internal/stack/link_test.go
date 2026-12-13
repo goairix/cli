@@ -45,8 +45,20 @@ func TestLinkAndUnlinkPeerAPI(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(chatMod), "replace example.com/agent/passport/api => ../passport/api") {
-		t.Fatalf("chat/go.mod missing local replace:\n%s", string(chatMod))
+	if strings.Contains(string(chatMod), "replace ") {
+		t.Fatalf("chat/go.mod must NOT contain local replace directive:\n%s", string(chatMod))
+	}
+	if !strings.Contains(string(chatMod), "example.com/agent/passport/api v0.0.0") {
+		t.Fatalf("chat/go.mod missing passport/api require:\n%s", string(chatMod))
+	}
+	goWork, err := os.ReadFile(filepath.Join(root, GoWorkFile))
+	if err != nil {
+		t.Fatalf("expected workspace go.work to be created: %v", err)
+	}
+	for _, want := range []string{"./chat", "./passport", "./passport/api"} {
+		if !strings.Contains(string(goWork), want) {
+			t.Fatalf("go.work missing %q:\n%s", want, string(goWork))
+		}
 	}
 	updatedManifest, err := Load(root)
 	if err != nil {
@@ -57,11 +69,11 @@ func TestLinkAndUnlinkPeerAPI(t *testing.T) {
 	}
 
 	links, err := ListLocalLinks(root)
-	if err != nil || len(links) != 1 || links[0].Caller != "chat" || links[0].RelPath != "../passport/api" {
+	if err != nil || len(links) != 1 || links[0].Caller != "chat" || !links[0].ViaGoWork || links[0].LegacyReplace {
 		t.Fatalf("unexpected local links: %+v err=%v", links, err)
 	}
 
-	// Unlink removes the local replace cleanly.
+	// Unlink removes the api require cleanly.
 	buf.Reset()
 	if err := LinkPeerAPI(t.Context(), root, "chat", "passport", LinkOptions{Unlink: true, NoTidy: true}, locale.English, &buf); err != nil {
 		t.Fatal(err)
