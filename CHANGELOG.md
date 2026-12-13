@@ -2,6 +2,17 @@
 
 本项目遵循 [Semantic Versioning 2.0.0](https://semver.org/)，版本兼容承诺见 [docs/compatibility.md](docs/compatibility.md)。
 
+## [v1.0.0-rc.1] - 2026-12-13
+
+`v1.0.0` GA 候选预发布版本，用于实弹验证完整的 GA 契约、依赖升级、社区治理配置与 Release 构建溯源流水线（详见 [docs/compatibility.md](docs/compatibility.md)）。
+
+### Added
+- 补齐开源社区治理配置：[CONTRIBUTING.md](CONTRIBUTING.md)、[CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)、GitHub YAML Issue Forms 模板、PR 验证清单模板与分组按月巡检的 `.github/dependabot.yml`。
+
+### Changed
+- 升级 CLI 自身 Go 依赖包（`go.etcd.io/etcd/client/v3` `v3.7.4`、`golang.org/x/mod` `v0.44.0`、`golang.org/x/sys` `v0.51.0`、`golang.org/x/term` `v0.49.0`、`go.uber.org/zap` `v1.28.0`）。
+- 同步更新 [docs/user-guide.md](docs/user-guide.md) 补齐 `context` / `stack context` 命令、本地中间件 Docker 说明与 GitHub Release 二进制及 Attestation 校验步骤。
+
 ## [v0.14.2] - 2026-12-13
 
 ### Added
