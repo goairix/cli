@@ -1,0 +1,67 @@
+# Changelog
+
+本项目遵循 [Semantic Versioning 2.0.0](https://semver.org/)，版本兼容承诺见 [docs/compatibility.md](docs/compatibility.md)。
+
+## [Unreleased]
+
+### Added
+- 统一全部手写命令行参数的 `--flag=true|false` 布尔值解析行为，与标准 `flag.FlagSet` 保持一致。
+- 新增覆盖全部 9 个 `--json` 输出命令的字段契约回归测试，锁定 GA JSON Schema。
+- Release 工作流新增 GitHub Artifact Attestation（`actions/attest-build-provenance@v2`），为预编译二进制与模板包签发 SLSA 构建溯源证明。
+- 新增 [docs/compatibility.md](docs/compatibility.md)、[SECURITY.md](SECURITY.md) 与本变更日志。
+
+## [v0.14.0] - 2026-12-13
+
+### Added
+- 支持 `GOAIRIX_TEMPLATE_BASE_URL` 自定义模板包镜像地址，支持内网/离线环境执行历史版本 `goairix add` 与 `goairix upgrade`；支持继承系统代理与仓库级下载校验。
+- `goairix doctor` 新增 Docker Engine 状态探测与诊断提示；`goairix version` 输出编译 Go 版本及 VCS 修订元信息。
+- CI 新增 Windows 全量单测矩阵与 `tests/stack` 集成测试作业。
+
+### Fixed
+- 修复 Windows 11 实机进程终止（`taskkill /PID /T /F`）与重编译替换 `.exe` 的句柄锁冲突问题。
+- 修复 `pids.json` 并发读写锁及 Windows NTFS 重命名重试、`ide.go` 对 `.cmd`/`.bat` 启动器的处理。
+- 修复 `stack link` 中文输出参数错位、`RunServiceGen`/`TryRunWire` 硬编码 `GOWORK=off` 导致 `wire` 无法解析工作区联调依赖、以及 `findDevTool`/`findBufBinary` 忽略 `GOAIRIX_TOOL_CACHE` 的问题。
+- 收紧 `resolve_pack` 下载地址校验，拒绝查询串/片段并限制 GitHub 重定向目标主机。
+
+## [v0.13.0] - 2026-12-13
+
+### Added
+- `stack link` 改为基于工作区根目录 `go.work`（自动加入 `.gitignore`）解析跨服务 `api/` 契约，不再向服务 `go.mod` 写入相对路径 `replace`。
+- 新增 Proto 契约版本闭环命令：`goairix proto status`、`goairix proto release <vX.Y.Z>`（自动执行 `buf lint`、`buf breaking` 检查并打 `api/vX.Y.Z` 标签）、`goairix stack proto status|sync`。
+- `goairix check [--staged]` 新增 `go.mod` 跨仓库本地 `replace` 红线检查。
+
+## [v0.12.0] - 2026-12-13
+
+### Added
+- 零配置 etcd gRPC 服务发现：开启 `infra.etcd` 后直接通过 `clients.Dial("<peer>.<Service>")` 自动发现并缓存连接，同步 `goairix/app` (`0078621`) 与 `goairix/rpc` (`v0.3.5`)。
+- `stack dash` 升级为全屏分栏交互式 TUI 控制台（实时日志折行/水平滚动/`v` 分页器、路由视图、配置视图、中间件视图、快捷启停与过滤）。
+- `stack init` 自动生成并持续同步工作区级 `AGENTS.md` / `GEMINI.md` / `CLAUDE.md` 服务拓扑上下文；`goairix new` 自动完成干净的初始 Git 提交。
+- 新增 `goairix module add --with-repo`、`goairix proto new`、`goairix check --staged`、`goairix stack upgrade`、`goairix stack deps sync`、`goairix stack ide <vscode|goland|all> [--open]`、`goairix stack open`、`goairix stack shell`、`goairix stack routes` 与交互式 `stack up --watch` 控制台。
+
+## [v0.11.1] - 2026-12-13
+
+### Added
+- 正式切换 `goairix stack` 至 `schemaVersion: 2` 本机原生开发工作区架构（托管网关与业务服务本机编译运行，按需启用单节点本地/外部开发中间件：`etcd`、`postgres`、`mysql`、`redis`、`rabbitmq`、`minio`）。
+- 新增 `goairix dev`、`goairix gen`、`goairix check`、`goairix doctor`、`goairix upgrade` 三方安全模板升级器与 `cmd/appsync` 模板漂移校验工具。
+- 支持工作区私有 Go SDK 自动测速下载、`goProxy` 统一配置与本地代理探测。
+
+## [v0.10.0] - 2026-12-12
+
+### Added
+- 新增 `--components full` 组件别名，与 `goairix/app` 全量组件保持同步。
+- 同步 `goairix/app` `fs/v2` 存储与基础设施更新。
+
+## [v0.9.0] - 2026-12-10
+
+### Added
+- 新增 `stack logs`、`stack config get/diff`、`--json` 结构化输出、`GOAIRIX_LANG` 环境变量、PowerShell 补全与本地 Go SDK 复用。
+
+## [v0.8.0] - 2026-12-09
+
+### Added
+- 首次引入 Windows x64 预编译二进制发布与平台适配。
+
+## [v0.3.0] - [v0.7.2] - 2026-12-06 ~ 2026-12-08
+
+### Added
+- 初始服务脚手架（`new` / `add` / `module add`）、`stack` 多微服务工作区雏形（`schemaVersion: 1`）、内嵌模板包锁与兼容性升级机制。

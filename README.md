@@ -61,7 +61,9 @@ go install github.com/goairix/cli/cmd/goairix@latest
 goairix help
 ```
 
-默认使用英文提示。运行 `goairix --lang=zh new greeter` 可用中文向导选择组件，`goairix --lang=zh stack init shop` 可用中文初始化开发工作区，也可通过环境变量 `GOAIRIX_LANG=zh` 设为默认中文。`version`、`stack status` 与 `stack env --format json` 支持 JSON 输出。
+也可直接从 [GitHub Releases](https://github.com/goairix/cli/releases) 下载对应平台的预编译二进制（`goairix-<os>-<arch>` / `goairix-windows-amd64.exe`），并通过 `SHA256SUMS` 或 `gh attestation verify goairix-<os>-<arch> --repo goairix/cli` 校验构建溯源。
+
+默认使用英文提示。运行 `goairix --lang=zh new greeter` 可用中文向导选择组件，`goairix --lang=zh stack init shop` 可用中文初始化开发工作区，也可通过环境变量 `GOAIRIX_LANG=zh` 设为默认中文。`version`、`doctor`、`check`、`proto status`、`stack status`、`stack routes`、`stack check`、`stack proto status` 与 `stack env --format json` 均提供稳定 JSON 输出（见[兼容性与版本契约](docs/compatibility.md)）。
 
 ## 快速开始
 
@@ -87,6 +89,9 @@ curl -sS 'http://127.0.0.1:8080/v1/hello?name=Goairix'
 
 - [zsh、Bash 和 PowerShell 命令补全](docs/user-guide.md#命令补全) · 启用 Tab 补全，列出子命令、组件和工作区服务。
 - [CLI 使用手册](docs/user-guide.md) · 组件选择、已有项目扩展、DDD 模块、本地多微服务工作区和 IDE 断点调试。
+- [兼容性与版本契约](docs/compatibility.md) · SemVer 1.x 承诺、退出码、`--json` 字段契约、清单迁移与模板升级保障。
+- [变更日志](CHANGELOG.md) · 各版本功能演进与修复记录。
+- [安全政策](SECURITY.md) · 漏洞报告渠道、SHA-256 与 GitHub 构建溯源校验指南。
 - [example-order](https://github.com/goairix/example-order) · 从 HTTP 接收请求，通过 gRPC 调用下游服务。
 - [example-user](https://github.com/goairix/example-user) · 提供 gRPC 服务，演示实例注册和健康检查。
 
