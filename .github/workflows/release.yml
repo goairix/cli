@@ -15,6 +15,11 @@ on:
         required: false
         type: boolean
         default: false
+      skip_tests:
+        description: '仅手动补发已通过等价验证的历史 tag 时跳过测试步（默认 false）'
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -46,6 +51,7 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
       NOTES_ONLY: ${{ (github.event_name == 'workflow_dispatch' && inputs.notes_only) && '1' || '0' }}
+      SKIP_TESTS: ${{ (github.event_name == 'workflow_dispatch' && inputs.skip_tests) && '1' || '0' }}
       REPO_URL: ${{ github.server_url }}/${{ github.repository }}
     steps:
       - name: Checkout repository
@@ -76,7 +82,7 @@ jobs:
           go-version-file: go.mod
 
       - name: Run full test suite
-        if: ${{ env.NOTES_ONLY != '1' }}
+        if: ${{ env.NOTES_ONLY != '1' && env.SKIP_TESTS != '1' }}
         run: go test -count=1 -timeout=60m ./...
 
       - name: Download Windows artifact

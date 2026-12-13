@@ -57,3 +57,15 @@ jobs:
           go-version-file: go.mod
       - name: Run stack workspace integration tests
         run: go test -count=1 -timeout=20m ./tests/stack/...
+  integration-smoke:
+    runs-on: ubuntu-latest
+    env:
+      GOWORK: 'off'
+      GOTOOLCHAIN: local
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Run module, terminal, and completion integration tests
+        run: go test -count=1 -timeout=20m ./tests/integration -run '^(TestAddBusinessModule|TestInteractiveTerminal|TestShellTabCompletion)$'
