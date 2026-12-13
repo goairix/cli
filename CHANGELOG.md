@@ -2,6 +2,26 @@
 
 本项目遵循 [Semantic Versioning 2.0.0](https://semver.org/)，版本兼容承诺见 [docs/compatibility.md](docs/compatibility.md)。
 
+## [v1.0.0-rc.2] - 2026-12-14
+
+基于单体与微服务全链路真实业务开发实测反馈打磨后的第二个 GA 候选版本。
+
+### Added
+- 支持工作区级共享数据库配置（`infra.postgres.database` / `infra.mysql.database`），建立 4 层数据库名解析优先级（`services.<alias>.database` > `infra.<driver>.database` > `configs/config.yaml` > `alias`），默认仍保持每服务独立库。
+- `goairix new`、`goairix stack init`、`goairix stack service new/add` 新增 `--database <name>` 标志及对应交互式向导与 Shell 补全；`stack up`、`stack check` 与 `stack context` 新增多服务共享数据库并发迁移告警。
+- `goairix module add` 在 `grpc-server` 服务上自动生成 `metadata.UnimplementedServiceRegister` 与 `RegisterMetadata()` 骨架，并在完成后按启用组件输出下一步挂载清单。
+- `goairix doctor` 新增 `shadow` 预提交分析器检查，并通过 `debug/buildinfo` 校验 `golangci-lint` 与 `shadow` 的编译 Go 版本，低于 `go1.26` 时直接以 `[WARN]` 给出重装命令。
+
+### Changed
+- 模板内置 `github.com/goairix/rpc` 依赖升级至 `v0.3.6`（修复 `ErrorHandlingInterceptor` 覆盖标准 gRPC status code 的问题），同步 `goairix/app` (`ec7898a`)。
+- 清理渲染后 `configs/config.yaml` 的多余连续空行，并为启用 `database` 的单体项目默认填充 `database: <project_name>`，避免误连本地默认 `postgres` 系统库。
+
+### Fixed
+- 修复 `goairix proto release` 传 `--dry-run` / `--skip-breaking` 时参数解析落入位置参数报错的问题。
+- 修复 `goairix check --staged --json` 未读取内置模板版本导致 `latest_template` 为空的问题。
+- 修复 `goairix stack env <alias> --format shell` 输出未对含空格路径加引号的问题。
+- 修复 `goairix module add` 生成的 `internal/di/modules/<name>.go` 中 `github.com/google/wire` 与本模块 import 缺少空行分组的问题。
+
 ## [v1.0.0-rc.1] - 2026-12-13
 
 `v1.0.0` GA 候选预发布版本，用于实弹验证完整的 GA 契约、依赖升级、社区治理配置与 Release 构建溯源流水线（详见 [docs/compatibility.md](docs/compatibility.md)）。
