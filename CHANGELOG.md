@@ -2,6 +2,21 @@
 
 本项目遵循 [Semantic Versioning 2.0.0](https://semver.org/)，版本兼容承诺见 [docs/compatibility.md](docs/compatibility.md)。
 
+## [v1.0.0] - 2026-12-14
+
+**Goairix CLI 首个正式稳定版（GA）！**
+
+`v1.0.0` 正式兑现 [docs/compatibility.md](docs/compatibility.md) 中的 `1.x` 稳定性承诺，完整覆盖单体 DDD 服务脚手架、本地多服务 `stack` 开发工作区、AI Agent 协同上下文与跨平台工具链治理。
+
+### Highlights
+- **双路线完整开发闭环**：支持单体服务（`goairix new` / `module add` / `add` / `upgrade` / `dev`）与多服务本地工作区（`goairix stack init` / `service new|add` / `up [--watch]` / `dash` / `routes` / `shell` / `link` / `proto release|sync`）。
+- **灵活的数据库策略**：支持每服务按名独立建库（默认）、工作区级共享库（`infra.<driver>.database`）与单服务 `--database` 覆盖，并内置多服务共享库并发迁移告警。
+- **零配置微服务联调与契约闭环**：基于工作区 `go.work` 解析未发布 `api/` 契约、基于本地 etcd 零配置 `clients.Dial("<peer>.<Service>")` 服务发现，配合 `goairix/rpc v0.3.6` 完整透传标准 gRPC 状态码，并由 `proto release` + `stack proto sync` 收口正式发布。
+- **AI Agent 友好与稳定 JSON 契约**：内置 `context` / `stack context` 只读上下文快照、自动同步工作区 `AGENTS.md` / `CLAUDE.md` / `GEMINI.md` 与 `SKILL.md` 任务剧本，11 个 `--json` 契约均有回归测试锁定。
+- **跨平台（macOS / Linux / Windows）与供应链安全**：提供官方预编译多平台二进制、SHA-256 校验和与 GitHub SLSA Build Provenance Attestation；`doctor` 自动诊断 Go 工具链及 `golangci-lint`/`shadow` 编译版本兼容性。
+
+> 相比 `v1.0.0-rc.2`，`v1.0.0` 补充了纯净 CI 环境下的契约测试 Git 身份隔离，并将 CLI 与模板包版本正式提升为 `v1.0.0`。
+
 ## [v1.0.0-rc.2] - 2026-12-14
 
 基于单体与微服务全链路真实业务开发实测反馈打磨后的第二个 GA 候选版本。
