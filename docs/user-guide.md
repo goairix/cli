@@ -204,6 +204,7 @@ goairix gen
 goairix check
 
 # 安全升级旧项目模板到最新对齐 app 的基线（三方合并，保护业务代码）
+# 如在内网/镜像环境无法直连 GitHub Releases，可通过 GOAIRIX_TEMPLATE_BASE_URL 指定历史模板包镜像基址
 goairix upgrade --dry-run
 goairix upgrade
 ```
