@@ -156,79 +156,71 @@ func UpAndWatchConsole(ctx context.Context, root string, opts UpOptions, lang lo
 		names = append(names, wt.alias)
 	}
 
-	var outMu sync.Mutex
-	w := io.Writer(&lockedWriter{w: out, mu: &outMu})
-	restore := func() {}
-	if tty {
-		if f, ok := in.(*os.File); ok && term.IsTerminal(int(f.Fd())) {
-			if oldState, err := term.MakeRaw(int(f.Fd())); err == nil {
-				w = &lockedWriter{w: crlfWriter{w: out}, mu: &outMu}
-				restore = func() { _ = term.Restore(int(f.Fd()), oldState) }
-			}
-		}
-	}
-
-	writeProgress(w, lang, "Watching %s for changes (press Ctrl+C to stop)…\n", "正在监听 %s 的文件变更（按 Ctrl+C 停止）…\n", strings.Join(names, ", "))
-
-	watchCtx, cancelWatch := context.WithCancel(ctx)
-	defer cancelWatch()
-
-	ctrl := newDashController(root, names, lang, w, tty)
-	if tty && in != nil {
-		ctrl.writeHelp()
-	}
-	logWG := ctrl.startLogTailers(watchCtx, 10)
-
-	var keysWG sync.WaitGroup
-	if tty && in != nil {
-		keysWG.Add(1)
-		go func() {
-			defer keysWG.Done()
-			_ = ctrl.readKeysLoop(watchCtx, cancelWatch, in)
-		}()
-	}
-
 	defer func() {
-		cancelWatch()
-		logWG.Wait()
-		keysWG.Wait()
-		restore()
 		stopCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
 		_ = Down(stopCtx, root, false, lang, out)
 	}()
 
-	ticker := time.NewTicker(watchPollInterval)
-	defer ticker.Stop()
-
-	for {
-		select {
-		case <-watchCtx.Done():
-			return nil
-		case now := <-ticker.C:
-			for _, wt := range targets {
-				cur := treeFingerprint(wt.dirs, wt.extraFiles)
-				if cur == wt.lastHash {
+	runWatchLoop := func(watchCtx context.Context, onEvent func(alias string, building bool, msg string, isErr bool)) {
+		ticker := time.NewTicker(watchPollInterval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-watchCtx.Done():
+				return
+			case now := <-ticker.C:
+				for _, wt := range targets {
+					cur := treeFingerprint(wt.dirs, wt.extraFiles)
+					if cur == wt.lastHash {
+						wt.pending = ""
+						continue
+					}
+					if cur != wt.pending {
+						wt.pending = cur
+						wt.pendingAt = now
+						continue
+					}
+					if now.Sub(wt.pendingAt) < watchDebounce {
+						continue
+					}
+					wt.lastHash = cur
 					wt.pending = ""
-					continue
-				}
-				if cur != wt.pending {
-					wt.pending = cur
-					wt.pendingAt = now
-					continue
-				}
-				if now.Sub(wt.pendingAt) < watchDebounce {
-					continue
-				}
-				wt.lastHash = cur
-				wt.pending = ""
-				writeProgress(w, lang, "[watch] Change detected in %s, rebuilding…\n", "[监听] 检测到 %s 变更，正在重新编译…\n", wt.alias)
-				if err := Restart(watchCtx, root, wt.alias, lang, w); err != nil {
-					writeProgress(w, lang, "[watch] Rebuild failed for %s (keeping previous process): %v\n", "[监听] %s 重新编译失败（继续保留旧进程）：%v\n", wt.alias, err)
+					onEvent(wt.alias, true, fmt.Sprintf(lang.Text("[watch] Change detected in %s, rebuilding…", "[监听] 检测到 %s 变更，正在重新编译…"), wt.alias), false)
+					if err := Restart(watchCtx, root, wt.alias, lang, io.Discard); err != nil {
+						onEvent(wt.alias, false, fmt.Sprintf(lang.Text("[watch] Rebuild failed for %s: %v", "[监听] %s 重新编译失败：%v"), wt.alias, err), true)
+					} else {
+						onEvent(wt.alias, false, fmt.Sprintf(lang.Text("[watch] Reloaded %s", "[监听] 已重载 %s"), wt.alias), false)
+					}
 				}
 			}
 		}
 	}
+
+	if tty {
+		if f, ok := in.(*os.File); ok && term.IsTerminal(int(f.Fd())) {
+			ports, perr := ResolvePorts(root, m, plan.Services, false)
+			if perr == nil {
+				app := newDashApp(root, m, plan, ports, names, lang, out, int(f.Fd()), true, true)
+				return app.runLoop(ctx, in, 30, func(watchCtx context.Context) {
+					runWatchLoop(watchCtx, func(alias string, building bool, msg string, isErr bool) {
+						app.setBuilding(alias, building)
+						app.setToast(msg, isErr)
+						app.appendLog(alias, msg)
+						if !building {
+							app.refreshStatus()
+						}
+					})
+				})
+			}
+		}
+	}
+
+	writeProgress(out, lang, "Watching %s for changes (press Ctrl+C to stop)…\n", "正在监听 %s 的文件变更（按 Ctrl+C 停止）…\n", strings.Join(names, ", "))
+	runWatchLoop(ctx, func(_ string, _ bool, msg string, _ bool) {
+		_, _ = fmt.Fprintln(out, msg)
+	})
+	return nil
 }
 
 // DevOptions configures single-service host-native hot-reload execution (goairix dev).

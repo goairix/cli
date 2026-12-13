@@ -87,6 +87,7 @@ message Get%sResponse {
 }
 `, protoPkg, goPkg, protoSvc, title, title, title, title, title)
 
+	c.modulePaths = []string{relPath}
 	c.files[relPath] = replacement{
 		Path:  relPath,
 		After: fileState{Present: true, Mode: 0644, Data: buf.Bytes()},
@@ -99,4 +100,9 @@ message Get%sResponse {
 		ProtoService: protoSvc,
 		GoPackage:    goPkg,
 	}, nil
+}
+
+// ApplyProto atomically writes a planned .proto contract into root with directory locking and crash recovery.
+func ApplyProto(ctx context.Context, root string, plan ProtoPlan) error {
+	return applyChanges(ctx, root, plan.Changes, func(context.Context, string) error { return nil })
 }

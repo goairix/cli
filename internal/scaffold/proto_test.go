@@ -67,5 +67,11 @@ func TestPlanProto(t *testing.T) {
 				t.Errorf("proto missing %q:\n%s", want, src)
 			}
 		}
+		if err := ApplyProto(t.Context(), dir, plan); err != nil {
+			t.Fatalf("ApplyProto failed: %v", err)
+		}
+		if _, err := os.Stat(filepath.Join(dir, plan.Path)); err != nil {
+			t.Fatalf("expected written proto file %s: %v", plan.Path, err)
+		}
 	})
 }

@@ -30,9 +30,10 @@ type ServiceReport struct {
 	TemplateVersion  string            `json:"template_version"`
 	LatestTemplate   string            `json:"latest_template"`
 	TemplateUpToDate bool              `json:"template_up_to_date"`
-	SkillStatus      string            `json:"skill_status"` // ok | outdated | missing
-	HooksConfigured  bool              `json:"hooks_configured"`
-	GolangciPresent  bool              `json:"golangci_present"`
+	StagedOnly       bool              `json:"staged_only,omitempty"`
+	SkillStatus      string            `json:"skill_status,omitempty"` // ok | outdated | missing
+	HooksConfigured  bool              `json:"hooks_configured,omitempty"`
+	GolangciPresent  bool              `json:"golangci_present,omitempty"`
 	GoairixDeps      map[string]string `json:"goairix_deps,omitempty"`
 	DDDViolations    []Violation       `json:"ddd_violations,omitempty"`
 }
@@ -131,6 +132,7 @@ func CheckServiceStaged(ctx context.Context, serviceDir string) (ServiceReport, 
 		Module:           p.Module,
 		TemplateVersion:  p.Template.Version,
 		TemplateUpToDate: true,
+		StagedOnly:       true,
 		DDDViolations:    violations,
 	}, nil
 }
@@ -193,6 +195,21 @@ func WriteServiceReport(r ServiceReport, asJSON bool, lang locale.Language, out 
 		enc := json.NewEncoder(out)
 		enc.SetIndent("", "  ")
 		return enc.Encode(r)
+	}
+	if r.StagedOnly {
+		if len(r.DDDViolations) == 0 {
+			_, err := fmt.Fprintf(out, lang.Text("Staged DDD check (%s): OK\n", "暂存区 DDD 检查（%s）：通过\n"), r.Name)
+			return err
+		}
+		if _, err := fmt.Fprintf(out, lang.Text("Staged DDD violations in %s (%d):\n", "暂存区 DDD 分层违规（%s，共 %d 处）：\n"), r.Name, len(r.DDDViolations)); err != nil {
+			return err
+		}
+		for _, v := range r.DDDViolations {
+			if _, err := fmt.Fprintf(out, "  - %s:%d [%s] imports %q (%s)\n", v.File, v.Line, v.Layer, v.Import, v.Rule); err != nil {
+				return err
+			}
+		}
+		return nil
 	}
 	tmplState := lang.Text("up to date", "最新")
 	if !r.TemplateUpToDate {

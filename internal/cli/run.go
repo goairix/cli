@@ -479,7 +479,7 @@ func addProto(ctx context.Context, lang locale.Language, root string, args []str
 	if dry {
 		return nil
 	}
-	if err := scaffold.ApplyAdd(ctx, root, plan.Changes); err != nil {
+	if err := scaffold.ApplyProto(ctx, root, plan); err != nil {
 		return err
 	}
 	if !noGen {

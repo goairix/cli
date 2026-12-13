@@ -214,14 +214,16 @@ func writeCompletions(root string, words []string, out io.Writer) error {
 			}
 		case "stack open":
 			if len(c.positional) == 0 {
-				candidates = []string{"etcd", "gateway", "minio", "rabbitmq"}
+				candidates = openChoices(root)
 			}
 		case "stack shell":
 			switch len(c.positional) {
 			case 0:
-				candidates = []string{"mysql", "postgres", "redis"}
+				candidates = shellChoices(root)
 			case 1:
-				candidates = serviceChoices(root, c.path)
+				if c.positional[0] == "postgres" || c.positional[0] == "mysql" {
+					candidates = serviceChoices(root, c.path)
+				}
 			}
 		}
 		if len(candidates) == 0 && current == "" {
@@ -258,6 +260,51 @@ func componentChoices(selected []string) []string {
 	}
 	names := slices.AppendSeq(slices.Collect(maps.Keys(catalog.Components)), maps.Keys(catalog.Aliases))
 	return slices.DeleteFunc(names, func(s string) bool { return slices.Contains(selected, s) })
+}
+
+func openChoices(root string) []string {
+	m, err := stack.Load(root)
+	if err != nil {
+		return []string{"etcd", "gateway", "minio", "rabbitmq"}
+	}
+	var names []string
+	if m.GatewayEnabled() {
+		names = append(names, "gateway")
+	}
+	if m.EtcdUIEnabled() {
+		names = append(names, "etcd")
+	}
+	if m.RabbitMQLocal() {
+		names = append(names, "rabbitmq")
+	}
+	if m.MinIOLocal() {
+		names = append(names, "minio")
+	}
+	if len(names) == 0 {
+		return []string{"etcd", "gateway", "minio", "rabbitmq"}
+	}
+	return names
+}
+
+func shellChoices(root string) []string {
+	m, err := stack.Load(root)
+	if err != nil {
+		return []string{"mysql", "postgres", "redis"}
+	}
+	var names []string
+	if m.PostgresEnabled() {
+		names = append(names, "postgres")
+	}
+	if m.MySQLEnabled() {
+		names = append(names, "mysql")
+	}
+	if m.RedisEnabled() {
+		names = append(names, "redis")
+	}
+	if len(names) == 0 {
+		return []string{"mysql", "postgres", "redis"}
+	}
+	return names
 }
 
 func serviceChoices(root, path string) []string {

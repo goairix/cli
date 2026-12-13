@@ -333,6 +333,34 @@ func Restart(ctx context.Context, root, alias string, lang locale.Language, out 
 	return nil
 }
 
+// StopService stops a single running service or the managed gateway without affecting other workspace processes.
+func StopService(ctx context.Context, root, alias string, lang locale.Language, out io.Writer) error {
+	_ = ctx
+	root, err := checkStackDirectory(root)
+	if err != nil {
+		return err
+	}
+	store, err := loadPIDStore(root)
+	if err != nil {
+		return err
+	}
+	rec, ok := store.Processes[alias]
+	if !ok || !processAlive(rec.PID) {
+		delete(store.Processes, alias)
+		_ = store.save(root)
+		writeProgress(out, lang, "%s is already stopped.\n", "%s 已经处于停止状态。\n", alias)
+		return nil
+	}
+	writeProgress(out, lang, "Stopping %s (PID %d)…\n", "正在停止 %s（PID %d）…\n", alias, rec.PID)
+	stopProcessGroup(rec.PID, 10*time.Second)
+	delete(store.Processes, alias)
+	if err := store.save(root); err != nil {
+		return err
+	}
+	writeProgress(out, lang, "Stopped %s.\n", "已停止 %s。\n", alias)
+	return nil
+}
+
 // Down stops all tracked local processes and optional Docker infra.
 // When clean is true, local etcd volumes and .goairix runtime caches are removed.
 func Down(ctx context.Context, root string, clean bool, lang locale.Language, out io.Writer) error {

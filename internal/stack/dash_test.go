@@ -4,72 +4,150 @@ import (
 	"bytes"
 	"context"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/goairix/cli/internal/locale"
 )
 
-func TestDashControllerHotkeys(t *testing.T) {
+func TestDashTUINavigationSearchAndActions(t *testing.T) {
+	root := t.TempDir()
+	m := Manifest{
+		SchemaVersion: CurrentSchemaVersion,
+		Name:          "agent",
+		Infra: &Infra{
+			Etcd:     &EtcdInfra{Enabled: true, UI: true},
+			Postgres: &PostgresInfra{Enabled: true, Port: 15432},
+		},
+		Gateway: &Gateway{Enabled: true, Listen: "127.0.0.1:8080"},
+		Services: map[string]Service{
+			"passport": {Path: "./passport", Route: &Route{Prefix: "/api/passport", StripPrefix: true}},
+			"orders":   {Path: "./orders", Route: &Route{Prefix: "/api/orders", StripPrefix: true}},
+		},
+	}
+	plan := WorkspacePlan{
+		Manifest: m,
+		Services: []ServicePlan{
+			{Alias: "orders", Name: "orders", Binding: m.Services["orders"]},
+			{Alias: "passport", Name: "passport", Binding: m.Services["passport"]},
+		},
+	}
+	ports := AllocatedPorts{
+		Etcd:     2379,
+		EtcdUI:   18090,
+		Postgres: 15432,
+		Services: map[string]ServicePorts{
+			"orders":   {HTTP: 15001, GRPC: 16001},
+			"passport": {HTTP: 15002, GRPC: 16002},
+		},
+	}
+
 	var out bytes.Buffer
-	var restarted []string
-	statusCalled := 0
-	routesCalled := 0
+	app := newDashApp(root, m, plan, ports, nil, locale.Chinese, &out, 0, false, false)
 
-	ctrl := newDashController(t.TempDir(), []string{"passport", "orders", "gateway"}, locale.Chinese, &out, false)
-	ctrl.restartFn = func(_ context.Context, alias string) error {
-		restarted = append(restarted, alias)
+	var mu sync.Mutex
+	var actions []string
+	app.restartFn = func(_ context.Context, alias string) error {
+		mu.Lock()
+		actions = append(actions, "restart:"+alias)
+		mu.Unlock()
 		return nil
 	}
-	ctrl.statusFn = func(_ context.Context) error {
-		statusCalled++
+	app.startFn = func(_ context.Context, alias string) error {
+		mu.Lock()
+		actions = append(actions, "start:"+alias)
+		mu.Unlock()
 		return nil
 	}
-	ctrl.routesFn = func() error {
-		routesCalled++
+	app.stopFn = func(_ context.Context, alias string) error {
+		mu.Lock()
+		actions = append(actions, "stop:"+alias)
+		mu.Unlock()
+		return nil
+	}
+	app.openFn = func(_ context.Context, target string) error {
+		mu.Lock()
+		actions = append(actions, "open:"+target)
+		mu.Unlock()
 		return nil
 	}
 
-	if ctrl.handleKey(t.Context(), 'h') {
-		t.Fatal("help key should not quit")
-	}
-	if !strings.Contains(out.String(), "[控制台]") {
-		t.Fatalf("expected Chinese help banner, got:\n%s", out.String())
+	// Populate logs for orders & passport.
+	app.appendLog("orders", "INFO order server listening on :15001")
+	app.appendLog("passport", "ERROR db connection refused")
+	app.appendLog("passport", "INFO login ok")
+
+	// Initial frame renders header, sidebar, tabs, and logs.
+	frame := app.renderFrame()
+	for _, want := range []string{"goairix DASH | agent", "gateway", "orders", "passport", "postgres", "ERROR db connection refused"} {
+		if !strings.Contains(frame, want) {
+			t.Errorf("initial TUI frame missing %q", want)
+		}
 	}
 
-	// Cycle filter: all -> passport -> orders
-	ctrl.handleKey(t.Context(), 'f')
-	if got := ctrl.currentFilter(); got != "passport" {
-		t.Fatalf("filter after first f = %q, want passport", got)
+	// Move down to gateway (1), then orders (2), then trigger stop/start/restart.
+	app.handleEvent(t.Context(), parseKeyBytes([]byte{0x1b, '[', 'B'})) // down -> gateway
+	app.handleEvent(t.Context(), parseKeyBytes([]byte{'o'}))            // open gateway UI
+	app.handleEvent(t.Context(), parseKeyBytes([]byte{'j'}))            // down -> orders
+	app.handleEvent(t.Context(), parseKeyBytes([]byte{'x'}))            // stop orders
+	app.handleEvent(t.Context(), parseKeyBytes([]byte{'u'}))            // start orders
+	app.handleEvent(t.Context(), parseKeyBytes([]byte{'r'}))            // restart orders
+
+	// Wait briefly for async goroutines.
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		mu.Lock()
+		n := len(actions)
+		mu.Unlock()
+		if n >= 4 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
-	if !ctrl.shouldDisplay("passport") || ctrl.shouldDisplay("orders") {
-		t.Fatal("filter display predicate failed")
+	mu.Lock()
+	gotActions := append([]string(nil), actions...)
+	mu.Unlock()
+	for _, want := range []string{"open:gateway", "stop:orders", "start:orders", "restart:orders"} {
+		found := false
+		for _, a := range gotActions {
+			if a == want {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Errorf("missing action %q in %v", want, gotActions)
+		}
 	}
 
-	// Restart while filtered to passport -> only passport restarts
-	ctrl.handleKey(t.Context(), 'r')
-	if len(restarted) != 1 || restarted[0] != "passport" {
-		t.Fatalf("expected only passport restarted, got %v", restarted)
+	// Switch to ALL (0), search for "ERROR", toggle E (errors only).
+	app.handleEvent(t.Context(), parseKeyBytes([]byte{'0'}))
+	app.handleEvent(t.Context(), parseKeyBytes([]byte{'/'}))
+	for _, ch := range "refused" {
+		app.handleEvent(t.Context(), keyEvent{kind: "char", r: ch})
+	}
+	app.handleEvent(t.Context(), parseKeyBytes([]byte{'\r'}))
+	searchFrame := app.renderFrame()
+	if !strings.Contains(searchFrame, "refused") || strings.Contains(searchFrame, "login ok") {
+		t.Fatalf("search filter did not narrow logs properly")
 	}
 
-	// Direct number jump to 3 (gateway), then 0 (all)
-	ctrl.handleKey(t.Context(), '3')
-	if got := ctrl.currentFilter(); got != "gateway" {
-		t.Fatalf("filter after '3' = %q, want gateway", got)
+	// Switch tabs: Routes, Env, Infra, Help overlay, then quit.
+	app.handleEvent(t.Context(), parseKeyBytes([]byte{'\t'}))
+	if app.activeTab != tabRoutes {
+		t.Fatalf("expected tabRoutes, got %v", app.activeTab)
 	}
-	ctrl.handleKey(t.Context(), '0')
-	if got := ctrl.currentFilter(); got != "" {
-		t.Fatalf("filter after '0' = %q, want empty (all)", got)
+	app.handleEvent(t.Context(), parseKeyBytes([]byte{'i'}))
+	if !strings.Contains(app.renderFrame(), "postgres") {
+		t.Fatal("infra tab missing postgres")
 	}
-
-	// Status & routes triggers
-	ctrl.handleKey(t.Context(), 's')
-	ctrl.handleKey(t.Context(), 't')
-	if statusCalled != 1 || routesCalled != 1 {
-		t.Fatalf("statusCalled=%d routesCalled=%d, want 1 and 1", statusCalled, routesCalled)
+	app.handleEvent(t.Context(), parseKeyBytes([]byte{'?'}))
+	if !strings.Contains(app.renderFrame(), "快捷键说明") {
+		t.Fatal("help overlay missing Chinese title")
 	}
-
-	// Quit key
-	if !ctrl.handleKey(t.Context(), 'q') {
-		t.Fatal("q should request quit")
+	app.handleEvent(t.Context(), parseKeyBytes([]byte{0x1b})) // close help
+	if !app.handleEvent(t.Context(), parseKeyBytes([]byte{'q'})) {
+		t.Fatal("q must request exit")
 	}
 }
