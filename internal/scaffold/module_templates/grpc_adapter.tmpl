@@ -1,0 +1,36 @@
+package {{.Package}}
+
+import (
+	"cmp"
+
+	"github.com/goairix/rpc/metadata"
+
+	application "{{.ApplicationPath}}"
+	"{{.ConfigPath}}"
+)
+
+// {{.Type}} delegates {{.Boundary}} requests to the {{.Name}} application service
+// and exposes discovery metadata for etcd service registration.
+type {{.Type}} struct {
+	metadata.UnimplementedServiceRegister
+	application application.{{.Title}}ApplicationService
+	meta        metadata.ServiceRegisterMetadata
+}
+
+// New{{.Type}} constructs the gRPC service adapter.
+// After running `goairix proto new {{.Name}}`, embed the generated Unimplemented{{.Title}}ServiceServer,
+// implement its RPC methods, and bind this service + RegisterMetadata() in internal/interfaces/grpc/grpc.go.
+func New{{.Type}}(service application.{{.Title}}ApplicationService, cfg *config.Config) *{{.Type}} {
+	return &{{.Type}}{
+		application: service,
+		meta: metadata.ServiceRegisterMetadata{
+			AppName:     cfg.App.Name,
+			ServiceName: cfg.App.Name + ".{{.Title}}Service",
+			Version:     cmp.Or(cfg.App.Version, metadata.DefaultVersion),
+			Env:         cfg.App.Environment,
+		},
+	}
+}
+
+// RegisterMetadata returns the service discovery identity published when registry is enabled.
+func (s *{{.Type}}) RegisterMetadata() metadata.ServiceRegisterMetadata { return s.meta }

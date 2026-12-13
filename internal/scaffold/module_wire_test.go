@@ -123,4 +123,55 @@ func TestPlanModuleRepositoryGeneration(t *testing.T) {
 			t.Fatalf("unexpected in-memory repo:\n%s", repoSrc)
 		}
 	})
+
+	t.Run("formats providers imports with wire separated from local module", func(t *testing.T) {
+		dir := writeFixture([]string{"http", "database"})
+		cs, err := PlanModule(t.Context(), dir, "bookmark")
+		if err != nil {
+			t.Fatal(err)
+		}
+		diSrc := string(cs.files["internal/di/modules/bookmark.go"].After.Data)
+		if !strings.Contains(diSrc, "\"github.com/google/wire\"\n\n\t") {
+			t.Fatalf("expected blank line separating github.com/google/wire from local imports:\n%s", diSrc)
+		}
+	})
+
+	t.Run("grpc-server module generates RegisterMetadata boilerplate", func(t *testing.T) {
+		dir := writeFixture([]string{"grpc-server"})
+		cs, err := PlanModule(t.Context(), dir, "product")
+		if err != nil {
+			t.Fatal(err)
+		}
+		grpcSrc := string(cs.files["internal/interfaces/grpc/service/product.go"].After.Data)
+		for _, want := range []string{
+			"metadata.UnimplementedServiceRegister",
+			`ServiceName: cfg.App.Name + ".ProductService"`,
+			"func (s *ProductService) RegisterMetadata() metadata.ServiceRegisterMetadata",
+		} {
+			if !strings.Contains(grpcSrc, want) {
+				t.Fatalf("gRPC module adapter missing %q:\n%s", want, grpcSrc)
+			}
+		}
+	})
+
+	t.Run("rendered config.yaml trims excess blank lines and defaults database name", func(t *testing.T) {
+		p, err := NewProject(pack, "bookmark-api", "example.com/bookmark-api", []string{"http", "health", "database"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		files, err := pack.Render(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg := string(files["configs/config.yaml"].Data)
+		if strings.HasPrefix(cfg, "\n") {
+			t.Fatalf("config.yaml has leading blank line:\n%q", cfg[:40])
+		}
+		if strings.Contains(cfg, "\n\n\n") {
+			t.Fatalf("config.yaml has consecutive blank lines:\n%s", cfg)
+		}
+		if !strings.Contains(cfg, "  database: bookmark_api\n") {
+			t.Fatalf("config.yaml missing default database name bookmark_api:\n%s", cfg)
+		}
+	})
 }

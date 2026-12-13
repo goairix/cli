@@ -521,6 +521,68 @@ func addModule(ctx context.Context, lang locale.Language, root string, args []st
 			return fmt.Errorf("wire: %w", err)
 		}
 	}
+	return writeModuleNextSteps(out, lang, name, changes.Paths())
+}
+
+func writeModuleNextSteps(out io.Writer, lang locale.Language, name string, paths []string) error {
+	title := strings.ToUpper(name[:1]) + name[1:]
+	var steps []string
+	var hasHTTP, hasGRPC, hasDB, hasWS, hasMQ bool
+	for _, p := range paths {
+		switch {
+		case strings.HasPrefix(p, "internal/interfaces/http/handler/"+name+"/"):
+			hasHTTP = true
+		case p == "internal/interfaces/grpc/service/"+name+".go":
+			hasGRPC = true
+		case strings.HasPrefix(p, "internal/infrastructure/persistence/entity/"+name+"/"):
+			hasDB = true
+		case strings.HasPrefix(p, "internal/interfaces/websocket/"+name+"/"):
+			hasWS = true
+		case strings.HasPrefix(p, "internal/application/"+name+"/event/handler/"):
+			hasMQ = true
+		}
+	}
+	if hasHTTP {
+		steps = append(steps, fmt.Sprintf(lang.Text(
+			"  - HTTP: add %sHandler to internal/interfaces/http/register.go and mount routes in internal/interfaces/http/router/router.go",
+			"  - HTTP：在 internal/interfaces/http/register.go 注册 %sHandler，并在 internal/interfaces/http/router/router.go 挂载路由",
+		), title))
+	}
+	if hasGRPC {
+		steps = append(steps, fmt.Sprintf(lang.Text(
+			"  - gRPC: run `goairix proto new %s`, embed Unimplemented%sServiceServer, then bind & return RegisterMetadata() in internal/interfaces/grpc/grpc.go",
+			"  - gRPC：执行 `goairix proto new %s`，嵌入 Unimplemented%sServiceServer，并在 internal/interfaces/grpc/grpc.go 的 Bind() 中绑定并 return RegisterMetadata()",
+		), name, title))
+	}
+	if hasDB {
+		steps = append(steps, fmt.Sprintf(lang.Text(
+			"  - Database: register a migration for the %s table in internal/infrastructure/migration/migration.go",
+			"  - Database：在 internal/infrastructure/migration/migration.go 中为 %s 表注册迁移脚本",
+		), name))
+	}
+	if hasWS {
+		steps = append(steps, lang.Text(
+			"  - WebSocket: mount the new handler in internal/interfaces/websocket/",
+			"  - WebSocket：在 internal/interfaces/websocket/ 中挂载新处理器",
+		))
+	}
+	if hasMQ {
+		steps = append(steps, lang.Text(
+			"  - MQ: subscribe the new event handler in your event consumer registry",
+			"  - MQ：在事件消费者注册表中订阅新事件处理器",
+		))
+	}
+	if len(steps) == 0 {
+		return nil
+	}
+	if _, err := fmt.Fprintln(out, lang.Text("\nNext steps (wire providers are registered, now mount entry points and re-run `goairix gen`):", "\n下一步（Wire 依赖已自动注册，挂载以下入口后执行 `goairix gen` 即可生效）：")); err != nil {
+		return err
+	}
+	for _, s := range steps {
+		if _, err := fmt.Fprintln(out, s); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
@@ -562,12 +624,12 @@ func addProto(ctx context.Context, lang locale.Language, root string, args []str
 				opts.SkipBreaking = v
 			} else if strings.HasPrefix(a, "-") {
 				return errors.New(commandUsage(lang, "proto release"))
+			} else {
+				if bump != "" {
+					return errors.New(commandUsage(lang, "proto release"))
+				}
+				bump = a
 			}
-
-			if bump != "" {
-				return errors.New(commandUsage(lang, "proto release"))
-			}
-			bump = a
 		}
 		return stack.ReleaseProtoContract(ctx, root, bump, opts, lang, out)
 	case "new":
@@ -625,9 +687,9 @@ func addProto(ctx context.Context, lang locale.Language, root string, args []str
 		}
 	}
 	_, err = fmt.Fprintf(out, lang.Text(
-		"Tip: with etcd registry enabled, other services can call `clients.Dial(\"%s.%s\")` directly (zero config).\nFor static mode without etcd, bind `grpcClients.%s: { target: %s }` in goairix.stack.yaml.\n",
-		"提示：开启本地 etcd 注册中心后，其他服务可直接通过 `clients.Dial(\"%s.%s\")` 零配置发现调用，无需手配 grpcClients；\n纯静态模式（未开 etcd）可在 goairix.stack.yaml 添加 `grpcClients.%s: { target: %s }`。\n",
-	), plan.ServiceName, plan.ProtoService, name, plan.ServiceName)
+		"Tip: bind Register%sServer and return RegisterMetadata() in internal/interfaces/grpc/grpc.go.\nWith etcd registry enabled, other services can call `clients.Dial(\"%s.%s\")` directly (zero config).\nFor static mode without etcd, bind `grpcClients.%s: { target: %s }` in goairix.stack.yaml.\n",
+		"提示：请在 internal/interfaces/grpc/grpc.go 的 Bind() 中绑定 Register%sServer 并 return RegisterMetadata()。\n开启本地 etcd 注册中心后，其他服务可直接通过 `clients.Dial(\"%s.%s\")` 零配置发现调用，无需手配 grpcClients；\n纯静态模式（未开 etcd）可在 goairix.stack.yaml 添加 `grpcClients.%s: { target: %s }`。\n",
+	), plan.ProtoService, plan.ServiceName, plan.ProtoService, name, plan.ServiceName)
 	return err
 }
 

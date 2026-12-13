@@ -431,12 +431,14 @@ func TestUnifiedBoolFlagParsing(t *testing.T) {
 		})
 	}
 
-	// 3. Dry-run positive check with =true on stack upgrade / stack deps sync / upgrade.
+	// 3. Dry-run positive check with =true on stack upgrade / stack deps sync / upgrade / proto release.
 	for _, tc := range []struct {
 		dir  string
 		args []string
 	}{
 		{userDir, []string{"upgrade", "--dry-run=true"}},
+		{userDir, []string{"proto", "release", "v0.1.0", "--dry-run=true", "--skip-breaking=true"}},
+		{userDir, []string{"proto", "release", "--dry-run=true", "--skip-breaking=true", "patch"}},
 		{wsDir, []string{"stack", "upgrade", "--dry-run=true"}},
 		{wsDir, []string{"stack", "deps", "sync", "--dry-run=true", "--no-tidy=true"}},
 		{wsDir, []string{"stack", "open", "--no-browser=true"}},
@@ -444,6 +446,34 @@ func TestUnifiedBoolFlagParsing(t *testing.T) {
 		var out bytes.Buffer
 		if err := Run(t.Context(), tc.dir, tc.args, nil, &out, false); err != nil {
 			t.Fatalf("%v failed: %v\n%s", tc.args, err, out.String())
+		}
+	}
+
+	// 4. check --staged --json must populate latest_template consistently with check --json.
+	{
+		var out bytes.Buffer
+		if err := Run(t.Context(), userDir, []string{"check", "--staged=true", "--json=true"}, nil, &out, false); err != nil {
+			t.Fatalf("check --staged --json: %v\n%s", err, out.String())
+		}
+		top := assertJSONKeys(t, out.Bytes(),
+			[]string{"name", "path", "module", "template_version", "latest_template", "template_up_to_date", "staged_only"},
+			[]string{"alias", "skill_status", "hooks_configured", "golangci_present", "goairix_deps", "ddd_violations", "local_replace_violations", "placeholder_deps"},
+		)
+		if top["latest_template"] == "" {
+			t.Fatalf("expected non-empty latest_template in check --staged --json:\n%s", out.String())
+		}
+	}
+
+	// 5. stack env --format shell quotes WORKDIR/CONFIG/ARGS for safe shell eval.
+	{
+		var out bytes.Buffer
+		if err := Run(t.Context(), wsDir, []string{"stack", "env", "user", "--format", "shell"}, nil, &out, false); err != nil {
+			t.Fatalf("stack env --format shell: %v", err)
+		}
+		for _, prefix := range []string{`WORKDIR="`, `CONFIG="`, `ARGS="`} {
+			if !strings.Contains(out.String(), prefix) {
+				t.Fatalf("expected quoted %s in stack env --format shell output:\n%s", prefix, out.String())
+			}
 		}
 	}
 }

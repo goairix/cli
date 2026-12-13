@@ -129,6 +129,10 @@ func CheckServiceStaged(ctx context.Context, serviceDir string) (ServiceReport, 
 	if err != nil {
 		return ServiceReport{}, err
 	}
+	pack, err := scaffold.EmbeddedPack()
+	if err != nil {
+		return ServiceReport{}, err
+	}
 	violations, err := CheckDDDStaged(ctx, abs, p.Module)
 	if err != nil {
 		return ServiceReport{}, err
@@ -142,7 +146,8 @@ func CheckServiceStaged(ctx context.Context, serviceDir string) (ServiceReport, 
 		Path:                   abs,
 		Module:                 p.Module,
 		TemplateVersion:        p.Template.Version,
-		TemplateUpToDate:       true,
+		LatestTemplate:         pack.Lock.Version,
+		TemplateUpToDate:       p.Template.Version == pack.Lock.Version && p.Template.SHA256 == pack.Lock.SHA256,
 		StagedOnly:             true,
 		DDDViolations:          violations,
 		LocalReplaceViolations: localReplaces,

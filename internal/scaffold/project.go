@@ -54,6 +54,9 @@ func (p Project) Validate() error {
 // Has reports whether a component contributes to this service.
 func (p Project) Has(component string) bool { return slices.Contains(p.Components, component) }
 
+// DatabaseName returns the default SQL database name derived from the project name.
+func (p Project) DatabaseName() string { return strings.ReplaceAll(p.Name, "-", "_") }
+
 // APIModule names the independently versioned contract in the repository's api directory.
 func (p Project) APIModule() string {
 	root, _, _ := module.SplitPathVersion(p.Module)

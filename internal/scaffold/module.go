@@ -46,7 +46,7 @@ var appModuleLayout = []moduleSource{
 	{"http", "internal/interfaces/http/dto/request/NAME/NAME.go", "dto", "NAME", "TITLERequest", "HTTP input"},
 	{"http", "internal/interfaces/http/dto/response/NAME/NAME.go", "dto", "NAME", "TITLEResponse", "HTTP output"},
 	{"http", "internal/interfaces/http/handler/NAME/NAME.go", "adapter", "NAME", "Handler", "HTTP"},
-	{"grpc-server", "internal/interfaces/grpc/service/NAME.go", "adapter", "service", "TITLEService", "gRPC"},
+	{"grpc-server", "internal/interfaces/grpc/service/NAME.go", "grpc_adapter", "service", "TITLEService", "gRPC"},
 	{"websocket", "internal/interfaces/websocket/NAME/handler.go", "adapter", "NAME", "Handler", "WebSocket"},
 	{"mq", "internal/application/NAME/event/handler/handler.go", "adapter", "handler", "Handler", "event"},
 	{"database", "internal/domain/NAME/repository/NAME.go", "repository", "repository", "TITLERepository", ""},
@@ -87,8 +87,8 @@ type moduleProvider struct{ Alias, Import, Type string }
 
 type moduleTemplateData struct {
 	Name, Title, Package, Type, Boundary string
-	DomainPath, ApplicationPath          string
-	RepositoryPath, TransactionsPath     string
+	DomainPath, ApplicationPath, ConfigPath string
+	RepositoryPath, TransactionsPath        string
 	HasDatabase, HasRepository           bool
 	Providers                            []moduleProvider
 }
@@ -169,6 +169,7 @@ func PlanModuleWithOptions(ctx context.Context, root, name string, opts ModuleOp
 		Name:             name,
 		Title:            strings.ToUpper(name[:1]) + name[1:],
 		HasDatabase:      p.Has("database"),
+		ConfigPath:       path.Join(p.Module, "internal/infrastructure/config"),
 		TransactionsPath: path.Join(p.Module, "internal/infrastructure/persistence/transactions"),
 	}
 	replacer := strings.NewReplacer("NAME", name, "TITLE", data.Title)
@@ -199,7 +200,7 @@ func PlanModuleWithOptions(ctx context.Context, root, name string, opts ModuleOp
 			continue
 		case "persistence_repo":
 			alias = "repoImpl"
-		case "adapter":
+		case "adapter", "grpc_adapter":
 			alias = strings.TrimSuffix(src.component, "-server")
 		default:
 			continue

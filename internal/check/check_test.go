@@ -293,3 +293,40 @@ func TestDoctorAndReportFormatters(t *testing.T) {
 		t.Fatalf("invalid workspace JSON: %v\n%s", err, wsJSON.String())
 	}
 }
+
+func TestDoctorGoToolBuildVersionCheckAndBadges(t *testing.T) {
+	oldTool := ToolCheck{Name: "shadow", Path: "/usr/local/bin/shadow", OK: true}
+	checkGoToolBuildVersion(&oldTool, "go1.25.6", "GOTOOLCHAIN=go1.26.11 go install example/shadow@latest", "will block git pre-commit hook")
+	if oldTool.OK {
+		t.Fatalf("expected Go 1.25 built tool to be flagged not OK: %+v", oldTool)
+	}
+	if !strings.Contains(oldTool.Hint, "go1.25.6") || !strings.Contains(oldTool.Hint, "will block git pre-commit hook") {
+		t.Fatalf("unexpected hint: %+v", oldTool)
+	}
+
+	newTool := ToolCheck{Name: "shadow", Path: "/usr/local/bin/shadow", OK: true}
+	checkGoToolBuildVersion(&newTool, "go1.26.11", "unused", "unused")
+	if !newTool.OK || newTool.Version != "built with go1.26.11" {
+		t.Fatalf("expected Go 1.26 built tool to remain OK: %+v", newTool)
+	}
+
+	var out bytes.Buffer
+	rep := DoctorReport{
+		OK: true,
+		Tools: []ToolCheck{
+			{Name: "go", Required: true, OK: true, Version: "go1.26.11"},
+			oldTool,
+			{Name: "buf", Required: false, OK: false, Hint: "only needed for gRPC"},
+		},
+	}
+	if err := WriteDoctor(rep, false, locale.English, &out); err != nil {
+		t.Fatal(err)
+	}
+	text := out.String()
+	if !strings.Contains(text, "[WARN    ] shadow") {
+		t.Fatalf("expected WARN badge for outdated installed tool:\n%s", text)
+	}
+	if !strings.Contains(text, "[OPTIONAL] buf") {
+		t.Fatalf("expected OPTIONAL badge for missing optional tool:\n%s", text)
+	}
+}

@@ -109,6 +109,8 @@ func (p *Pack) Render(project Project) (map[string]File, error) {
 			if err != nil {
 				return nil, fmt.Errorf("%s: %w", f.Source, err)
 			}
+		} else if f.Target == "configs/config.yaml" && strings.HasSuffix(f.Source, ".tmpl") {
+			b = normalizeConfigYAML(b)
 		}
 		files[f.Target] = File{b, f.Mode}
 	}
@@ -123,4 +125,32 @@ func (p *Pack) Render(project Project) (map[string]File, error) {
 	}
 	files[".goairix.yaml"] = File{recBuf.Bytes(), 0644}
 	return files, nil
+}
+
+// normalizeConfigYAML trims leading blank lines and collapses consecutive empty
+// lines left behind when optional component blocks are omitted during template rendering.
+func normalizeConfigYAML(in []byte) []byte {
+	lines := strings.Split(strings.ReplaceAll(string(in), "\r\n", "\n"), "\n")
+	out := make([]string, 0, len(lines))
+	prevBlank := true
+	for _, line := range lines {
+		blank := strings.TrimSpace(line) == ""
+		if blank {
+			if prevBlank {
+				continue
+			}
+			out = append(out, "")
+			prevBlank = true
+			continue
+		}
+		out = append(out, line)
+		prevBlank = false
+	}
+	for len(out) > 0 && out[len(out)-1] == "" {
+		out = out[:len(out)-1]
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return []byte(strings.Join(out, "\n") + "\n")
 }

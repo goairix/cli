@@ -2,10 +2,8 @@ package {{.Package}}
 
 import (
 	"github.com/google/wire"
-
-{{- range .Providers}}
-	{{.Alias}} "{{.Import}}"
-{{- end}}
+{{range .Providers}}
+	{{.Alias}} "{{.Import}}"{{end}}
 )
 
 // {{.Title}}ModuleSet makes {{.Name}} constructors available to Wire injectors.

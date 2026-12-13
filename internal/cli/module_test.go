@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/goairix/cli/internal/locale"
 	"github.com/goairix/cli/internal/scaffold"
 )
 
@@ -143,5 +144,48 @@ var ModulesSet = wire.NewSet(
 	}
 	if got, err := os.ReadFile(diModule); err != nil || string(got) != initial {
 		t.Fatalf("dry-run modified internal/di/module.go: %v", err)
+	}
+	if strings.Contains(out.String(), "Next steps") {
+		t.Fatalf("dry-run should not print Next steps:\n%s", out.String())
+	}
+}
+
+func TestModuleAddPrintsNextStepsChecklist(t *testing.T) {
+	paths := []string{
+		"internal/domain/product/model/product.go",
+		"internal/interfaces/http/handler/product/product.go",
+		"internal/interfaces/grpc/service/product.go",
+		"internal/infrastructure/persistence/entity/product/product.go",
+	}
+	var enBuf bytes.Buffer
+	if err := writeModuleNextSteps(&enBuf, locale.English, "product", paths); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"Next steps",
+		"internal/interfaces/http/register.go",
+		"internal/interfaces/grpc/grpc.go",
+		"RegisterMetadata()",
+		"internal/infrastructure/migration/migration.go",
+	} {
+		if !strings.Contains(enBuf.String(), want) {
+			t.Fatalf("English next steps missing %q:\n%s", want, enBuf.String())
+		}
+	}
+
+	var zhBuf bytes.Buffer
+	if err := writeModuleNextSteps(&zhBuf, locale.Chinese, "product", paths); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(zhBuf.String(), "下一步") || !strings.Contains(zhBuf.String(), "RegisterMetadata()") {
+		t.Fatalf("Chinese next steps unexpected:\n%s", zhBuf.String())
+	}
+
+	var emptyBuf bytes.Buffer
+	if err := writeModuleNextSteps(&emptyBuf, locale.English, "product", []string{"internal/domain/product/model/product.go"}); err != nil {
+		t.Fatal(err)
+	}
+	if emptyBuf.Len() != 0 {
+		t.Fatalf("expected no next steps for domain-only module, got:\n%s", emptyBuf.String())
 	}
 }

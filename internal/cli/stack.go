@@ -640,7 +640,7 @@ func writeServiceEnv(info stack.ServiceEnv, format string, out io.Writer) error 
 		_, err := fmt.Fprintf(out, "GOAIRIX_CONFIG=%s\n", info.ConfigPath)
 		return err
 	case "shell":
-		if _, err := fmt.Fprintf(out, "WORKDIR=%s\nCONFIG=%s\nARGS=%s\n", info.WorkDir, info.ConfigPath, strings.Join(info.Args, " ")); err != nil {
+		if _, err := fmt.Fprintf(out, "WORKDIR=%q\nCONFIG=%q\nARGS=%q\n", info.WorkDir, info.ConfigPath, strings.Join(info.Args, " ")); err != nil {
 			return err
 		}
 		var envKeys []string

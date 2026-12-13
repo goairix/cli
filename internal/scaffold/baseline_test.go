@@ -168,6 +168,9 @@ func checkAppConfig(t *testing.T, p Project, rendered []byte) {
 	if p.Has("config-center") {
 		want["config_center"].(map[string]any)["etcd"].(map[string]any)["key"] = "/" + p.Name + "/config"
 	}
+	if p.Has("database") {
+		want["database"].(map[string]any)["database"] = p.DatabaseName()
+	}
 	if p.Has("websocket") {
 		jwt := want["security"].(map[string]any)["jwt"].(map[string]any)
 		jwt["issuer"], jwt["audience"] = "", ""
