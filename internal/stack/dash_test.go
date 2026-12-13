@@ -195,6 +195,11 @@ func TestDashLogWrapHorizScrollTopJumpAndPager(t *testing.T) {
 	if !strings.Contains(wrapFrame, "START_MARKER") || !strings.Contains(wrapFrame, "END_TAIL_MARKER") {
 		t.Fatalf("wrapped log view should preserve full line without truncation")
 	}
+	// Pressing pgup when content fits in viewport must NOT show a phantom [PAUSED] badge.
+	app.handleEvent(t.Context(), parseKeyBytes([]byte{'['}))
+	if f := app.renderFrame(); strings.Contains(f, "[PAUSED") {
+		t.Fatalf("unexpected PAUSED badge when logs fit in viewport")
+	}
 
 	// Toggle wrap OFF (`w`): right tail is clipped until scrolling horizontally (`>`).
 	app.handleEvent(t.Context(), parseKeyBytes([]byte{'w'}))

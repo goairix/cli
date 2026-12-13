@@ -336,6 +336,7 @@ func SynthesizeServiceConfig(root string, p WorkspacePlan, s ServicePlan, ports 
 			_ = put(doc, "etcd.grpc.password", "")
 		} else {
 			_ = put(doc, "etcd.grpc.enabled", false)
+			_ = put(doc, "etcd.grpc.addr", "")
 		}
 	}
 	if len(s.Binding.GRPCClients) > 0 {

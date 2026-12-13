@@ -1142,51 +1142,84 @@ func (a *dashApp) renderLogsTabLocked(width, height int) []string {
 		filtered = append(filtered, e)
 	}
 
-	// Sub-header bar showing filter/follow/wrap status.
-	modeBadge := ansiGreen + "[FOLLOW]" + ansiReset
-	if a.scrollOff > 0 {
-		modeBadge = fmt.Sprintf(ansiYellow+"[PAUSED -%d]"+ansiReset, a.scrollOff)
-	}
-	wrapBadge := ansiCyan + "[WRAP]" + ansiReset
-	if !a.wrapLines {
-		if a.horizOff > 0 {
-			wrapBadge = fmt.Sprintf(ansiDim+"[NOWRAP +%d]"+ansiReset, a.horizOff)
-		} else {
-			wrapBadge = ansiDim + "[NOWRAP]" + ansiReset
-		}
-	}
-	badges := fmt.Sprintf(" %s (%d/%d) %s %s", cur.label, len(filtered), len(entries), modeBadge, wrapBadge)
-	if a.errorsOnly {
-		badges += " " + ansiRed + "[ERR/WARN]" + ansiReset
-	}
-	if a.searchQuery != "" {
-		badges += " " + ansiHlMatch + " /" + a.searchQuery + " " + ansiReset
-	}
-	lines := []string{padANSI(badges, width)}
-
 	avail := max(1, height-1)
+	renderHeader := func(scrollOff int) string {
+		modeBadge := ansiGreen + "[FOLLOW]" + ansiReset
+		if scrollOff > 0 {
+			modeBadge = fmt.Sprintf(ansiYellow+"[PAUSED -%d]"+ansiReset, scrollOff)
+		}
+		wrapBadge := ansiCyan + "[WRAP]" + ansiReset
+		if !a.wrapLines {
+			if a.horizOff > 0 {
+				wrapBadge = fmt.Sprintf(ansiDim+"[NOWRAP +%d]"+ansiReset, a.horizOff)
+			} else {
+				wrapBadge = ansiDim + "[NOWRAP]" + ansiReset
+			}
+		}
+		badges := fmt.Sprintf(" %s (%d/%d) %s %s", cur.label, len(filtered), len(entries), modeBadge, wrapBadge)
+		if a.errorsOnly {
+			badges += " " + ansiRed + "[ERR/WARN]" + ansiReset
+		}
+		if a.searchQuery != "" {
+			badges += " " + ansiHlMatch + " /" + a.searchQuery + " " + ansiReset
+		}
+		return padANSI(badges, width)
+	}
+
 	if len(filtered) == 0 {
 		a.maxScroll.Store(0)
 		msg := a.lang.Text(" (no log lines yet — waiting for output…)", " （暂无日志输出，等待中…）")
 		if cur.kind == itemInfra {
 			msg = a.lang.Text(" (press 'r' to refresh container logs)", " （按 r 刷新中间件容器日志）")
 		}
-		lines = append(lines, ansiDim+padDisplay(truncateDisplay(msg, width), width)+ansiReset)
-		return lines
+		return []string{
+			renderHeader(0),
+			ansiDim + padDisplay(truncateDisplay(msg, width), width) + ansiReset,
+		}
 	}
 
-	// Build rendered visual rows (soft-wrapped or horizontally sliced).
-	visual := make([]string, 0, len(filtered))
-	for _, e := range filtered {
-		prefixPlain := ""
-		prefixColored := ""
-		if cur.kind == itemAll {
-			prefixPlain = "[" + e.alias + "] "
-			prefixColored = e.color + prefixPlain + ansiReset
+	type visualRow struct {
+		prefix   string
+		chunk    string
+		fullLine string
+	}
+
+	var rows []visualRow
+	var maxOff, scrollOff int
+	if !a.wrapLines {
+		// 1:1 mapping between filtered entries and visual rows: only slice the visible viewport.
+		maxOff = max(0, len(filtered)-avail)
+		a.maxScroll.Store(int64(maxOff))
+		scrollOff = min(a.scrollOff, maxOff)
+		end := len(filtered) - scrollOff
+		start := max(0, end-avail)
+		rows = make([]visualRow, 0, end-start)
+		for _, e := range filtered[start:end] {
+			prefixPlain := ""
+			prefixColored := ""
+			if cur.kind == itemAll {
+				prefixPlain = "[" + e.alias + "] "
+				prefixColored = e.color + prefixPlain + ansiReset
+			}
+			clean := sanitizeLogLine(e.text)
+			bodyMax := max(4, width-displayWidth(prefixPlain)-1)
+			rows = append(rows, visualRow{
+				prefix:   prefixColored,
+				chunk:    sliceDisplayFrom(clean, a.horizOff, bodyMax),
+				fullLine: clean,
+			})
 		}
-		clean := sanitizeLogLine(e.text)
-		bodyMax := max(4, width-displayWidth(prefixPlain)-1)
-		if a.wrapLines {
+	} else {
+		allRows := make([]visualRow, 0, len(filtered))
+		for _, e := range filtered {
+			prefixPlain := ""
+			prefixColored := ""
+			if cur.kind == itemAll {
+				prefixPlain = "[" + e.alias + "] "
+				prefixColored = e.color + prefixPlain + ansiReset
+			}
+			clean := sanitizeLogLine(e.text)
+			bodyMax := max(4, width-displayWidth(prefixPlain)-1)
 			contIndent := "  "
 			if cur.kind == itemAll {
 				contIndent = strings.Repeat(" ", min(displayWidth(prefixPlain), max(2, width/4)))
@@ -1194,26 +1227,27 @@ func (a *dashApp) renderLogsTabLocked(width, height int) []string {
 			contMax := max(4, width-displayWidth(contIndent)-1)
 			chunks := wrapDisplayWithCont(clean, bodyMax, contMax)
 			for i, ch := range chunks {
-				styled := styleLogChunk(ch, clean, a.searchQuery)
+				pfx := contIndent
 				if i == 0 {
-					visual = append(visual, padANSI(" "+prefixColored+styled, width))
-				} else {
-					visual = append(visual, padANSI(" "+contIndent+styled, width))
+					pfx = prefixColored
 				}
+				allRows = append(allRows, visualRow{prefix: pfx, chunk: ch, fullLine: clean})
 			}
-		} else {
-			sliced := sliceDisplayFrom(clean, a.horizOff, bodyMax)
-			styled := styleLogChunk(sliced, clean, a.searchQuery)
-			visual = append(visual, padANSI(" "+prefixColored+styled, width))
 		}
+		maxOff = max(0, len(allRows)-avail)
+		a.maxScroll.Store(int64(maxOff))
+		scrollOff = min(a.scrollOff, maxOff)
+		end := len(allRows) - scrollOff
+		start := max(0, end-avail)
+		rows = allRows[start:end]
 	}
 
-	maxOff := max(0, len(visual)-avail)
-	a.maxScroll.Store(int64(maxOff))
-	scrollOff := min(a.scrollOff, maxOff)
-	end := len(visual) - scrollOff
-	start := max(0, end-avail)
-	lines = append(lines, visual[start:end]...)
+	lines := make([]string, 0, 1+len(rows))
+	lines = append(lines, renderHeader(scrollOff))
+	for _, r := range rows {
+		styled := styleLogChunk(r.chunk, r.fullLine, a.searchQuery)
+		lines = append(lines, padANSI(" "+r.prefix+styled, width))
+	}
 	return lines
 }
 
@@ -1380,8 +1414,10 @@ func styleLogChunk(chunk, fullLine, query string) string {
 	if query != "" {
 		lower := strings.ToLower(chunk)
 		qLower := strings.ToLower(query)
-		if idx := strings.Index(lower, qLower); idx >= 0 && idx+len(query) <= len(chunk) {
-			return chunk[:idx] + ansiHlMatch + chunk[idx:idx+len(query)] + ansiReset + chunk[idx+len(query):]
+		if len(lower) == len(chunk) && len(qLower) == len(query) {
+			if idx := strings.Index(lower, qLower); idx >= 0 && idx+len(qLower) <= len(chunk) {
+				return chunk[:idx] + ansiHlMatch + chunk[idx:idx+len(qLower)] + ansiReset + chunk[idx+len(qLower):]
+			}
 		}
 	}
 	u := strings.ToUpper(fullLine)

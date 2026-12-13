@@ -139,6 +139,8 @@ func InspectRoutes(root string) (RoutesReport, error) {
 				if tp := ports.Services[gt.Target]; tp.GRPC > 0 {
 					edge.Endpoint = fmt.Sprintf("127.0.0.1:%d", tp.GRPC)
 				}
+			} else if edge.Endpoint == "" && gt.ServiceName != "" {
+				edge.Endpoint = "discovery (etcd)"
 			}
 			report.GRPCEdges = append(report.GRPCEdges, edge)
 		}
