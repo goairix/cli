@@ -2,13 +2,18 @@
 
 本项目遵循 [Semantic Versioning 2.0.0](https://semver.org/)，版本兼容承诺见 [docs/compatibility.md](docs/compatibility.md)。
 
-## [Unreleased]
+## [v0.14.1] - 2026-12-13
 
 ### Added
 - 统一全部手写命令行参数的 `--flag=true|false` 布尔值解析行为，与标准 `flag.FlagSet` 保持一致。
 - 新增覆盖全部 9 个 `--json` 输出命令的字段契约回归测试，锁定 GA JSON Schema。
 - Release 工作流新增 GitHub Artifact Attestation（`actions/attest-build-provenance@v2`），为预编译二进制与模板包签发 SLSA 构建溯源证明。
 - 新增 [docs/compatibility.md](docs/compatibility.md)、[SECURITY.md](SECURITY.md) 与本变更日志。
+
+### Fixed
+- 修复工作区 `go.work` 关联未发布对端 `api/` 契约后，执行 `goairix add` / `upgrade` 在隔离候选目录中运行 `go mod tidy` 报错 404 的问题（校验阶段临时注入并在提交前自动清除，保持服务 `go.mod` 零 `replace`）。
+- 修复非 root MinIO 镜像（如 `alpine/minio`）挂载 Docker 命名卷 `/data` 权限拒绝的问题（为本地 MinIO 容器显式设置 `user: "0:0"`）。
+- 将工作区 Go SDK `.tar.gz` 解压改为纯 Go 标准库实现（`compress/gzip` + `archive/tar` + `os.OpenRoot`），解决 Windows Git Bash 下 GNU `tar` 将盘符路径误判为远程主机的问题。
 
 ## [v0.14.0] - 2026-12-13
 
