@@ -5,7 +5,7 @@ go 1.26.11
 require (
 	github.com/muesli/cancelreader v0.2.2
 	go.etcd.io/etcd/client/v3 v3.6.14
-	golang.org/x/mod v0.41.0
+	golang.org/x/mod v0.44.0
 	golang.org/x/sys v0.50.0
 	golang.org/x/term v0.48.0
 	gopkg.in/yaml.v3 v3.0.1
