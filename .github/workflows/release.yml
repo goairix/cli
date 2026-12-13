@@ -71,7 +71,7 @@ jobs:
 
       - name: Setup Go
         if: ${{ env.NOTES_ONLY != '1' }}
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
 
