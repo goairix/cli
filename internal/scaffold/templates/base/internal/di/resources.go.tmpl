@@ -6,6 +6,9 @@ import (
 	"cmp"
 {{- end}}
 	"fmt"
+{{- if and (.Has "grpc-client") (.Has "registry")}}
+	"strings"
+{{- end}}
 
 	"go.uber.org/zap"
 
@@ -145,7 +148,12 @@ func provideQueue(ctx context.Context, cfg *config.Config, req requirements, own
 {{- if .Has "grpc-client"}}
 
 func provideGRPCClients(cfg *config.Config, req requirements, owner *lifetime) (*provider.GRPCClients, error) {
-	if len(req.targets) == 0 {
+{{- if .Has "registry"}}
+	hasDiscovery := strings.Trim(cfg.Etcd.GRPC.Addr, " ,\t\r\n") != ""
+	if len(req.targets) == 0 && !hasDiscovery && len(cfg.GRPCClient.Targets) == 0 {
+{{- else}}
+	if len(req.targets) == 0 && len(cfg.GRPCClient.Targets) == 0 {
+{{- end}}
 		return nil, nil
 	}
 	clients, err := provider.NewGRPCClients(cfg, req.targets)
