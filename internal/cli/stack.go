@@ -42,9 +42,10 @@ const stackHelpZH = `用法：goairix stack <命令>
   check [--json]         巡检工作区各服务的 DDD 分层、模板版本与 goairix/* 依赖漂移
   upgrade [--dry-run]    批量对工作区服务执行三方安全模板升级
   deps sync [--dry-run]  统一对齐工作区各服务的 goairix/* 框架依赖版本
+  link [调用方 目标服务]  链接/解除本地跨服务 api replace 并自动登记 grpcClients
   down [--clean]         停止工作区进程与本地底座（--clean 同时清理本地数据）`
 
-const stackUsage = "goairix stack init <name> | service add|new|remove | sync | up [alias...] [--exclude <list>] [--watch] | restart <alias|gateway> | logs [target] | status [--json] | routes [--json] | dash [alias...] | ide <vscode|goland|all> | open [target] | shell <postgres|mysql|redis> [alias] | env <alias|gateway> | test|lint|gen [alias...] | check [--json] | upgrade [--dry-run] [alias...] | deps sync [--dry-run] [alias...] | down [--clean]"
+const stackUsage = "goairix stack init <name> | service add|new|remove | sync | up [alias...] [--exclude <list>] [--watch] | restart <alias|gateway> | logs [target] | status [--json] | routes [--json] | dash [alias...] | ide <vscode|goland|all> [--open] | open [target] | shell <postgres|mysql|redis> [alias] | env <alias|gateway> | test|lint|gen [alias...] | check [--json] | upgrade [--dry-run] [alias...] | deps sync [--dry-run] [alias...] | link [<caller> <peer>] [--unlink] | down [--clean]"
 
 func stackCommand(ctx context.Context, lang locale.Language, root string, args []string, in io.Reader, out io.Writer, tty bool) error {
 	help := lang.Text(stackUsage, stackHelpZH)
@@ -465,6 +466,46 @@ func stackCommand(ctx context.Context, lang locale.Language, root string, args [
 		}
 		_, err := stack.RunWorkspaceDepsSync(ctx, root, opts, lang, out)
 		return err
+	case "link":
+		var opts stack.LinkOptions
+		var pos []string
+		for _, a := range args[1:] {
+			switch {
+			case a == "--unlink":
+				opts.Unlink = true
+			case a == "--no-manifest":
+				opts.NoManifest = true
+			case a == "--no-tidy":
+				opts.NoTidy = true
+			case strings.HasPrefix(a, "-"):
+				return errors.New(commandUsage(lang, "stack link"))
+			default:
+				pos = append(pos, a)
+			}
+		}
+		if len(pos) == 0 && !opts.Unlink {
+			links, err := stack.ListLocalLinks(root)
+			if err != nil {
+				return err
+			}
+			if len(links) == 0 {
+				_, err = fmt.Fprintln(out, lang.Text("No local replace links in workspace services.", "工作区各服务中当前没有本地 replace 链接。"))
+				return err
+			}
+			if _, err := fmt.Fprintln(out, lang.Text("Active local go.mod replace links:", "工作区当前的本地 go.mod replace 链接：")); err != nil {
+				return err
+			}
+			for _, l := range links {
+				if _, err := fmt.Fprintf(out, "  - %-14s %s => %s\n", l.Caller, l.Module, l.RelPath); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
+		if len(pos) != 2 {
+			return errors.New(commandUsage(lang, "stack link"))
+		}
+		return stack.LinkPeerAPI(ctx, root, pos[0], pos[1], opts, lang, out)
 	default:
 		return fmt.Errorf(lang.Text("unknown stack command %q\n%s", "未知的 stack 命令 %q\n%s"), args[0], help)
 	}

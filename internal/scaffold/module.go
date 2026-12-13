@@ -89,7 +89,7 @@ type moduleTemplateData struct {
 	Name, Title, Package, Type, Boundary string
 	DomainPath, ApplicationPath          string
 	RepositoryPath, TransactionsPath     string
-	HasDatabase                          bool
+	HasDatabase, HasRepository           bool
 	Providers                            []moduleProvider
 }
 
@@ -195,6 +195,7 @@ func PlanModuleWithOptions(ctx context.Context, root, name string, opts ModuleOp
 			data.ApplicationPath = importPath
 		case "repository":
 			data.RepositoryPath = importPath
+			data.HasRepository = true
 			continue
 		case "persistence_repo":
 			alias = "repoImpl"

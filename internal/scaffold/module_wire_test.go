@@ -100,6 +100,10 @@ func TestPlanModuleRepositoryGeneration(t *testing.T) {
 		if !strings.Contains(diSrc, "repoImpl.NewOrderRepository") {
 			t.Fatalf("DI module set missing repoImpl.NewOrderRepository:\n%s", diSrc)
 		}
+		domSrc := string(cs.files["internal/domain/order/service/order.go"].After.Data)
+		if !strings.Contains(domSrc, "func NewOrderDomainService(repo repository.OrderRepository)") {
+			t.Fatalf("domain service should auto-inject OrderRepository:\n%s", domSrc)
+		}
 	})
 
 	t.Run("with-repo generates in-memory stub without database component", func(t *testing.T) {

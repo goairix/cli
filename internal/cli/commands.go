@@ -279,6 +279,15 @@ var commandSpecs = map[string]commandSpec{
 			{name: "--no-tidy"},
 		},
 	},
+	"stack link": {
+		usage:        locale.Message{En: "goairix stack link [<caller> <peer>] [--unlink] [--no-manifest] [--no-tidy]", Zh: "goairix stack link [<调用方> <目标服务>] [--unlink] [--no-manifest] [--no-tidy]"},
+		trailingHelp: true,
+		options: []optionSpec{
+			{name: "--unlink"},
+			{name: "--no-manifest"},
+			{name: "--no-tidy"},
+		},
+	},
 }
 
 var valueOptions = func() map[string]bool {

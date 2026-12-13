@@ -169,8 +169,8 @@ func (a *ServiceAttachment) setDefaults(project scaffold.Project) {
 	}
 	if m.Gateway.EffectiveDiscovery() == "registry" && !project.Has("gateway") {
 		a.GatewayNote = locale.Message{
-			En: "registry discovery requires the gateway component",
-			Zh: "registry 服务发现模式需要 gateway 组件",
+			En: "registry discovery requires the gateway component — include `gateway` in --components or run `goairix add gateway` in the service directory",
+			Zh: "registry 服务发现模式需要 gateway 组件 — 创建时加入 gateway 组件或在服务目录运行 `goairix add gateway`",
 		}
 		return
 	}

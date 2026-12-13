@@ -24,6 +24,7 @@
 | 一键生成 VS Code / GoLand 断点调试配置或输出调试环境变量 | `goairix stack ide <vscode\|goland\|all>` / `goairix stack env` |
 | 打开网关/中间件控制台（打印账号密码）或直连 `psql`/`mysql`/`redis-cli` | `goairix stack open` / `goairix stack shell` |
 | 查看工作区完整 HTTP 路由映射、直连端口与 gRPC 调用拓扑 | `goairix stack routes [--json]` |
+| 跨服务本地 `api` 契约一键链接/解绑（自动写 `replace` 与 `grpcClients`） | `goairix stack link [<caller> <peer>] [--unlink]` |
 | 跨服务批量测试、Lint、代码生成、巡检、模板三方升级与 `goairix/*` 依赖版本对齐 | `goairix stack test\|lint\|gen\|check\|upgrade\|deps sync` |
 | 查看工作区各服务运行状态、本地端口、路由与 Git 分支状态 | `goairix stack status [--json]` |
 | 查看单服务、网关、本地中间件或聚合日志 | `goairix stack logs [target]` |

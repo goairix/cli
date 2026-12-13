@@ -225,6 +225,10 @@ func writeCompletions(root string, words []string, out io.Writer) error {
 					candidates = serviceChoices(root, c.path)
 				}
 			}
+		case "stack link":
+			if len(c.positional) < 2 {
+				candidates = slices.DeleteFunc(serviceChoices(root, c.path), func(s string) bool { return slices.Contains(c.positional, s) })
+			}
 		}
 		if len(candidates) == 0 && current == "" {
 			for _, option := range options {
@@ -316,7 +320,7 @@ func serviceChoices(root, path string) []string {
 	for name := range m.Services {
 		names = append(names, name)
 	}
-	if path != "stack service remove" && path != "stack test" && path != "stack lint" && path != "stack gen" && path != "stack upgrade" && path != "stack deps sync" && path != "stack shell" && m.GatewayEnabled() {
+	if path != "stack service remove" && path != "stack test" && path != "stack lint" && path != "stack gen" && path != "stack upgrade" && path != "stack deps sync" && path != "stack shell" && path != "stack link" && m.GatewayEnabled() {
 		names = append(names, "gateway")
 	}
 	if path == "stack logs" {

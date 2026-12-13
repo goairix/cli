@@ -31,6 +31,7 @@ description: 用 goairix CLI 创建 Go 服务、追加组件和 DDD 模块，或
 | 本机启动、热重载控制台、重启、查状态/路由、看日志、停止 | `goairix stack up [--watch]`、`goairix stack dash`、`goairix stack restart <目标>`、`goairix stack status\|routes [--json]`、`goairix stack logs [目标]`、`goairix stack down [--clean]` |
 | 一键生成 IDE 断点调试配置或输出调试环境变量 | `goairix stack ide <vscode\|goland\|all>`、`goairix stack env <别名\|gateway> [--format shell\|env\|json]` |
 | 打开中间件/网关控制台或直连数据库/Redis 终端 | `goairix stack open [gateway\|etcd\|rabbitmq\|minio]`、`goairix stack shell <postgres\|mysql\|redis> [服务别名]` |
+| 跨服务本地 `api` 契约链接/解除与查看（免手改 `go.mod` replace） | `goairix stack link [<调用方> <目标服务>] [--unlink]` |
 | 跨服务批量测试、Lint、生成、巡检、模板升级与依赖对齐 | `goairix stack test\|lint\|gen [别名...]`、`goairix stack check [--json]`、`goairix stack upgrade [--dry-run]`、`goairix stack deps sync [--dry-run]` |
 
 - 托管网关和业务服务均**本机原生编译运行**，统一使用 `127.0.0.1` 回环端口（自动分配并持久化在 `.goairix/ports.json`）。纯静态上游联调无需 Docker。

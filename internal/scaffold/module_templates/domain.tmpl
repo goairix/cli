@@ -1,13 +1,30 @@
 package {{.Package}}
+{{- if .HasRepository}}
+
+import "{{.RepositoryPath}}"
+{{- end}}
 
 // {{.Title}}DomainService defines the business rules used by the application layer.
 type {{.Title}}DomainService interface {
 	// Add methods as domain rules are defined.
 }
 
-type {{.Name}}DomainService struct{}
+type {{.Name}}DomainService struct {
+{{- if .HasRepository}}
+	repo repository.{{.Title}}Repository
+{{- end}}
+}
+
+{{- if .HasRepository}}
+
+// New{{.Title}}DomainService provides the default implementation of the domain rules.
+func New{{.Title}}DomainService(repo repository.{{.Title}}Repository) {{.Title}}DomainService {
+	return &{{.Name}}DomainService{repo: repo}
+}
+{{- else}}
 
 // New{{.Title}}DomainService provides the default implementation of the domain rules.
 func New{{.Title}}DomainService() {{.Title}}DomainService {
 	return &{{.Name}}DomainService{}
 }
+{{- end}}
