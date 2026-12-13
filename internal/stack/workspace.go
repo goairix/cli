@@ -76,8 +76,12 @@ func RunServiceGen(ctx context.Context, serviceDir string, lang locale.Language,
 	return nil
 }
 
-// RunServiceTest runs go test (including api/ for grpc-server services) with the resolved Go SDK and GOWORK=off.
+// RunServiceTest runs go test (including api/ for grpc-server services) with the resolved Go SDK.
 func RunServiceTest(ctx context.Context, serviceDir string, lang locale.Language, out io.Writer) error {
+	return runServiceTestWithWork(ctx, serviceDir, resolveServiceGoWork(serviceDir), lang, out)
+}
+
+func runServiceTestWithWork(ctx context.Context, serviceDir, goWork string, lang locale.Language, out io.Writer) error {
 	dir, err := canonicalPath(serviceDir)
 	if err != nil {
 		return err
@@ -100,7 +104,7 @@ func RunServiceTest(ctx context.Context, serviceDir string, lang locale.Language
 		exe = ".exe"
 	}
 	goBin := filepath.Join(goRoot, "bin", "go"+exe)
-	env := scaffold.ApplyGoProxyEnv(ctx, buildSDKEnvWithGoWork(goRoot, resolveServiceGoWork(dir)))
+	env := scaffold.ApplyGoProxyEnv(ctx, buildSDKEnvWithGoWork(goRoot, goWork))
 
 	if p.Has("grpc-server") {
 		apiDir := filepath.Join(dir, "api")
@@ -118,8 +122,12 @@ func RunServiceTest(ctx context.Context, serviceDir string, lang locale.Language
 	return nil
 }
 
-// RunServiceLint runs golangci-lint in serviceDir with the resolved Go SDK and GOWORK=off.
+// RunServiceLint runs golangci-lint in serviceDir with the resolved Go SDK.
 func RunServiceLint(ctx context.Context, serviceDir string, lang locale.Language, out io.Writer) error {
+	return runServiceLintWithWork(ctx, serviceDir, resolveServiceGoWork(serviceDir), lang, out)
+}
+
+func runServiceLintWithWork(ctx context.Context, serviceDir, goWork string, lang locale.Language, out io.Writer) error {
 	dir, err := canonicalPath(serviceDir)
 	if err != nil {
 		return err
@@ -137,7 +145,7 @@ func RunServiceLint(ctx context.Context, serviceDir string, lang locale.Language
 	if err != nil {
 		return err
 	}
-	env := scaffold.ApplyGoProxyEnv(ctx, buildSDKEnvWithGoWork(goRoot, resolveServiceGoWork(dir)))
+	env := scaffold.ApplyGoProxyEnv(ctx, buildSDKEnvWithGoWork(goRoot, goWork))
 	writeProgress(out, lang, "[lint] Running golangci-lint in %s…\n", "[lint] 正在检查 %s…\n", p.Name)
 	if err := runGolangciLint(ctx, dir, goRoot, env, out); err != nil {
 		return fmt.Errorf("lint %s: %w", p.Name, err)
@@ -175,15 +183,16 @@ func WorkspaceRun(ctx context.Context, root, action string, targets []string, la
 		writeProgress(out, lang, "No services registered in workspace %s.\n", "工作区 %s 中尚未登记服务。\n", m.Name)
 		return nil
 	}
+	goWork := ResolveStackGoWork(root)
 	var failed []string
 	for _, s := range selected {
 		writeProgress(out, lang, "==> %s (%s)\n", "==> %s（%s）\n", s.Alias, s.Binding.Path)
 		var runErr error
 		switch action {
 		case "test":
-			runErr = RunServiceTest(ctx, s.Path, lang, out)
+			runErr = runServiceTestWithWork(ctx, s.Path, goWork, lang, out)
 		case "lint":
-			runErr = RunServiceLint(ctx, s.Path, lang, out)
+			runErr = runServiceLintWithWork(ctx, s.Path, goWork, lang, out)
 		case "gen":
 			runErr = RunServiceGen(ctx, s.Path, lang, out)
 		default:

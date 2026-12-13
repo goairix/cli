@@ -134,8 +134,8 @@ func CheckServiceStaged(ctx context.Context, serviceDir string) (ServiceReport, 
 		return ServiceReport{}, err
 	}
 	var localReplaces, placeholders []string
-	if isFileStaged(ctx, abs, "go.mod") {
-		localReplaces, placeholders = inspectGoModHygiene(filepath.Join(abs, "go.mod"), p.Module)
+	if stagedMod, ok := readStagedFile(ctx, abs, "go.mod"); ok {
+		localReplaces, placeholders = inspectGoModBytes(stagedMod, filepath.Join(abs, "go.mod"), p.Module)
 	}
 	return ServiceReport{
 		Name:                   p.Name,
@@ -406,6 +406,10 @@ func inspectGoModHygiene(goModPath, ownModule string) ([]string, []string) {
 	if err != nil {
 		return nil, nil
 	}
+	return inspectGoModBytes(b, goModPath, ownModule)
+}
+
+func inspectGoModBytes(b []byte, goModPath, ownModule string) ([]string, []string) {
 	f, err := modfile.Parse(goModPath, b, nil)
 	if err != nil {
 		return nil, nil
@@ -430,12 +434,16 @@ func inspectGoModHygiene(goModPath, ownModule string) ([]string, []string) {
 	return localReplaces, placeholders
 }
 
-func isFileStaged(ctx context.Context, dir, relPath string) bool {
+func readStagedFile(ctx context.Context, dir, relPath string) ([]byte, bool) {
 	out, err := exec.CommandContext(ctx, "git", "-C", dir, "diff", "--cached", "--name-only", "--", relPath).Output()
-	if err != nil {
-		return false
+	if err != nil || strings.TrimSpace(string(out)) == "" {
+		return nil, false
 	}
-	return strings.TrimSpace(string(out)) != ""
+	blob, err := exec.CommandContext(ctx, "git", "-C", dir, "show", ":"+relPath).Output()
+	if err != nil {
+		return nil, false
+	}
+	return blob, true
 }
 
 func inspectHooksConfigured(ctx context.Context, dir string) bool {

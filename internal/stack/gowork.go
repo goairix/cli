@@ -75,7 +75,7 @@ func SyncWorkspaceGoWork(root string) (string, []string, error) {
 		}
 		if f, err := modfile.Parse(modPath, raw, nil); err == nil && f.Go != nil {
 			v := strings.TrimSpace(f.Go.Version)
-			if v != "" {
+			if v != "" && semver.IsValid("v"+v) {
 				if maxGo == "" || semver.Compare("v"+v, "v"+maxGo) > 0 {
 					maxGo = v
 				}

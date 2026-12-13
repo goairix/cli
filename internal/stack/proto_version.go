@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -172,26 +173,28 @@ func ReleaseProtoContract(ctx context.Context, serviceDir, bumpOrVersion string,
 		return locale.Errorf("tag %s already exists", "标签 %s 已存在", nextTag)
 	}
 
-	// Run buf lint & breaking check when buf is available.
-	bufBin := findBufBinary()
+	// Run buf lint & breaking check when api/buf.yaml exists.
 	apiDir := filepath.Join(rep.ServiceDir, "api")
-	if bufBin != "" {
-		if _, err := os.Stat(filepath.Join(apiDir, "buf.yaml")); err == nil {
+	if _, err := os.Stat(filepath.Join(apiDir, "buf.yaml")); err == nil {
+		bufBin := findBufBinary()
+		if bufBin == "" {
+			_, _ = fmt.Fprintln(out, lang.Text(
+				"Warning: `buf` not found in PATH — skipped buf lint/breaking checks (install buf to enforce proto compatibility).",
+				"警告：PATH 中未找到 `buf`，已跳过 buf lint / breaking 兼容检查（建议安装 buf 以防破坏性变更）。",
+			))
+		} else {
 			cmd := exec.CommandContext(ctx, bufBin, "lint")
 			cmd.Dir = apiDir
 			if lintOut, err := cmd.CombinedOutput(); err != nil {
 				return fmt.Errorf("buf lint failed:\n%s", strings.TrimSpace(string(lintOut)))
 			}
 			if rep.LatestTag != "" && !opts.SkipBreaking {
-				against := fmt.Sprintf(".git#tag=%s,subdir=api", rep.LatestTag)
-				bCmd := exec.CommandContext(ctx, bufBin, "breaking", "api", "--against", against)
-				bCmd.Dir = rep.ServiceDir
-				if breakOut, err := bCmd.CombinedOutput(); err != nil {
+				if err := runBufBreakingAgainstTag(ctx, bufBin, rep.ServiceDir, apiDir, rep.LatestTag); err != nil {
 					if !isMajor {
 						return locale.Errorf(
 							"breaking proto changes detected against %s (bump major version or pass --skip-breaking):\n%s",
 							"对比 %s 检测到破坏性 Proto 变更（请升级 major 版本或显式传 --skip-breaking）：\n%s",
-							rep.LatestTag, strings.TrimSpace(string(breakOut)),
+							rep.LatestTag, err.Error(),
 						)
 					}
 				}
@@ -286,12 +289,39 @@ func parseSemVerCore(v string) (int, int, int, error) {
 	return maj, min, pat, nil
 }
 
+// runBufBreakingAgainstTag mirrors the service Makefile's proto-breaking check:
+// archives refs/tags/<tag>:api into a temporary tar file and runs `buf breaking` inside api/.
+func runBufBreakingAgainstTag(ctx context.Context, bufBin, serviceDir, apiDir, tag string) error {
+	tmpFile, err := os.CreateTemp("", "goairix-proto-baseline-*.tar")
+	if err != nil {
+		return err
+	}
+	tarPath := tmpFile.Name()
+	_ = tmpFile.Close()
+	defer func() { _ = os.Remove(tarPath) }()
+
+	archCmd := exec.CommandContext(ctx, "git", "-C", serviceDir, "archive", "--format=tar", "-o", tarPath, "refs/tags/"+tag+":api")
+	if archOut, err := archCmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("git archive %s:api: %w\n%s", tag, err, strings.TrimSpace(string(archOut)))
+	}
+	bCmd := exec.CommandContext(ctx, bufBin, "breaking", "--against", tarPath+"#format=tar")
+	bCmd.Dir = apiDir
+	if breakOut, err := bCmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("%s", strings.TrimSpace(string(breakOut)))
+	}
+	return nil
+}
+
 func findBufBinary() string {
-	if p, err := exec.LookPath("buf"); err == nil {
+	exe := ""
+	if runtime.GOOS == "windows" {
+		exe = ".exe"
+	}
+	if p, err := exec.LookPath("buf" + exe); err == nil {
 		return p
 	}
 	if home, err := os.UserHomeDir(); err == nil {
-		cand := filepath.Join(home, "go", "bin", "buf")
+		cand := filepath.Join(home, "go", "bin", "buf"+exe)
 		if _, err := os.Stat(cand); err == nil {
 			return cand
 		}

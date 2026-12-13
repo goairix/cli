@@ -189,4 +189,25 @@ require github.com/goairix/agent/passport/api v0.0.0
 	if len(phs) != 1 || phs[0] != "github.com/goairix/agent/passport/api@v0.0.0" {
 		t.Fatalf("expected 1 external v0.0.0 placeholder warning, got %v", phs)
 	}
+
+	// Verify CheckServiceStaged reads the staged :go.mod blob, not the working tree.
+	writeFile(t, filepath.Join(dir, ".goairix.yaml"), "schema_version: 1\ncli_version: v0.12.0\nname: chat\nmodule: github.com/goairix/agent/chat\ncomponents:\n  - http\ntemplate:\n  version: v0.12.0\n  sha256: "+strings.Repeat("a", 64)+"\n  app_commit: "+strings.Repeat("b", 40)+"\n")
+	git := func(args ...string) {
+		t.Helper()
+		cmd := exec.CommandContext(t.Context(), "git", append([]string{"-C", dir}, args...)...)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	git("init", "-q")
+	git("add", "go.mod")
+	// Overwrite working tree go.mod with a clean file; staged blob must still fail!
+	writeFile(t, modPath, "module github.com/goairix/agent/chat\n\ngo 1.26.11\n")
+	rep, err := CheckServiceStaged(t.Context(), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.OK() || len(rep.LocalReplaceViolations) != 1 {
+		t.Fatalf("expected staged go.mod replace violation to fail CheckServiceStaged, got %+v", rep)
+	}
 }
