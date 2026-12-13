@@ -320,13 +320,13 @@ func LinkPeerAPI(ctx context.Context, root, caller, peer string, opts LinkOption
 			env["GOPROXY"] = m.GoProxy
 		}
 		cmd.Env = mergeProcessEnv(os.Environ(), env)
-		if outBytes, err := cmd.CombinedOutput(); err != nil {
+		if _, err := cmd.CombinedOutput(); err != nil {
 			// If the peer's api/vX.Y.Z tag has only been created locally and not pushed yet,
 			// go mod tidy (which ignores go.work) cannot download it yet; warn cleanly instead of failing.
 			_, _ = fmt.Fprintf(out, lang.Text(
-				"Warning: `go mod tidy` skipped (%s may not be pushed to remote yet — workspace go.work still resolves it locally):\n%s\n",
-				"提示：`go mod tidy` 暂未拉取到 %s（可能尚未推送到远端，本地仍由工作区 go.work 正常解析）：\n%s\n",
-			), peerAPIMod+"@"+reqVer, strings.TrimSpace(string(outBytes)))
+				"Note: skipped `go mod tidy` (%s is not published to remote yet; workspace go.work resolves it locally — run `go mod tidy` after pushing %s).\n",
+				"提示：已跳过 `go mod tidy`（%s 尚未推送到远端，本地已由工作区 go.work 接管解析；推送 %s 后可再执行 `go mod tidy`）。\n",
+			), peerAPIMod+"@"+reqVer, latestTag)
 		}
 	}
 	_ = SyncWorkspaceAgentDocs(root)

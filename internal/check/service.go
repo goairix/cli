@@ -91,7 +91,7 @@ func CheckService(ctx context.Context, serviceDir string) (ServiceReport, error)
 	if err != nil {
 		return ServiceReport{}, err
 	}
-	deps := readGoairixDeps(filepath.Join(abs, "go.mod"))
+	deps := readGoairixDeps(filepath.Join(abs, "go.mod"), p.Module)
 	localReplaces, placeholders := inspectGoModHygiene(filepath.Join(abs, "go.mod"), p.Module)
 	skillStatus := inspectSkillStatus(filepath.Join(abs, scaffold.SkillPath))
 	hooksOK := inspectHooksConfigured(ctx, abs)
@@ -366,7 +366,7 @@ func WriteWorkspaceReport(r WorkspaceReport, asJSON bool, lang locale.Language, 
 	return nil
 }
 
-func readGoairixDeps(goModPath string) map[string]string {
+func readGoairixDeps(goModPath, ownModule string) map[string]string {
 	b, err := os.ReadFile(goModPath)
 	if err != nil {
 		return nil
@@ -375,9 +375,10 @@ func readGoairixDeps(goModPath string) map[string]string {
 	if err != nil {
 		return nil
 	}
+	ownAPI := strings.TrimSuffix(ownModule, "/") + "/api"
 	out := map[string]string{}
 	for _, req := range f.Require {
-		if strings.HasPrefix(req.Mod.Path, "github.com/goairix/") {
+		if strings.HasPrefix(req.Mod.Path, "github.com/goairix/") && req.Mod.Path != ownAPI {
 			out[req.Mod.Path] = req.Mod.Version
 		}
 	}
