@@ -133,7 +133,26 @@ func generate(ctx context.Context, dir *os.Root, pack *Pack, project Project, sd
 	if err := writeLocalToolchain(dir, cwd, sdk); err != nil {
 		return err
 	}
+	createInitialCommit(ctx, cwd, sdk, project)
 	return f.Chmod(0755)
+}
+
+// createInitialCommit stages the scaffolded baseline and creates the first commit
+// when a Git author/committer identity is available. Missing Git identity (such as
+// headless CI containers) or commit environment issues (e.g. GPG agent) never abort
+// project creation; the index is reset cleanly if commit fails.
+func createInitialCommit(ctx context.Context, cwd string, sdk goSDK, project Project) {
+	if sdk.run(ctx, cwd, "git", "-c", "user.useConfigOnly=true", "var", "GIT_AUTHOR_IDENT") != nil ||
+		sdk.run(ctx, cwd, "git", "-c", "user.useConfigOnly=true", "var", "GIT_COMMITTER_IDENT") != nil {
+		return
+	}
+	if err := sdk.run(ctx, cwd, "git", "add", "-A"); err != nil {
+		return
+	}
+	msg := fmt.Sprintf("chore(init): initialize %s service", project.Name)
+	if err := sdk.run(ctx, cwd, "git", "-c", "commit.gpgsign=false", "commit", "--no-verify", "-q", "-m", msg); err != nil {
+		_ = sdk.run(ctx, cwd, "git", "reset", "-q")
+	}
 }
 
 const localToolchainFile = ".goairix.local.mk"

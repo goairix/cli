@@ -167,7 +167,7 @@ func TestReleaseBinary(t *testing.T) {
 			dev := append(slices.Clone(env), "PATH="+installDeveloperTools(t, dir, env))
 			releaseCmd(t, dev, true, dir, "make", "proto-gen", "wire")
 			releaseCmd(t, dev, true, dir, "git", "add", "-A")
-			releaseCmd(t, dev, true, dir, "git", "commit", "-m", "test: exercise release hooks")
+			releaseCmd(t, dev, true, dir, "git", "commit", "--allow-empty", "-m", "test: exercise release hooks")
 			releaseCmd(t, dev, true, dir, "make", "proto-gen", "wire")
 			if strings.TrimSpace(releaseCmd(t, dev, true, dir, "git", "status", "--porcelain")) != "" {
 				t.Fatal("regenerating after first commit left changes")

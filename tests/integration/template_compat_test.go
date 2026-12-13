@@ -188,7 +188,7 @@ func makeCompatFixture(t *testing.T) *compatFixture {
 	}
 	f.expectRequests(t, 0, f.lock)
 	f.exec(t, true, f.oldProject, "git", "add", "-A")
-	f.exec(t, true, f.oldProject, "git", "-c", "user.email=compat@example.org", "-c", "user.name=Compat", "-c", "core.hooksPath="+os.DevNull, "commit", "-m", "test: baseline")
+	f.exec(t, true, f.oldProject, "git", "-c", "user.email=compat@example.org", "-c", "user.name=Compat", "-c", "core.hooksPath="+os.DevNull, "commit", "--allow-empty", "-m", "test: baseline")
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
