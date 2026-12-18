@@ -204,7 +204,7 @@ func TestJSONContracts(t *testing.T) {
 		}
 		top := assertJSONKeys(t, out.Bytes(),
 			[]string{"workspace", "gateway_enabled"},
-			[]string{"gateway_listen", "gateway_discovery", "gateway_config_mode", "http_routes", "endpoints", "grpc_edges"},
+			[]string{"gateway_listen", "gateway_route_prefix", "gateway_discovery", "gateway_config_mode", "http_routes", "endpoints", "grpc_edges"},
 		)
 		routes := top["http_routes"].([]any)
 		if len(routes) != 2 {

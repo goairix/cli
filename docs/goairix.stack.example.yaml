@@ -104,6 +104,7 @@ gateway:
   repo: https://github.com/goairix/gateway.git # 可选，本地目录缺失时 stack sync 自动克隆
   branch: main                        # 可选，克隆分支（需配合 repo）
   listen: 127.0.0.1:8080              # 可选，默认 127.0.0.1:8080
+  routePrefix: /v1                    # 可选，全局入口前缀（匹配业务路由前剥离，如 /v1；留空不启用）
   discovery: registry                 # 可选：static（默认）| registry（需 infra.etcd.enabled: true）
   configMode: etcd                    # 可选：local | etcd（省略时：开 etcd 自动用 etcd，否则 local）
 

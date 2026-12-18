@@ -40,14 +40,15 @@ type ServiceEndpointInfo struct {
 
 // RoutesReport aggregates HTTP routes, direct service endpoints, and gRPC topology for a workspace.
 type RoutesReport struct {
-	Workspace         string                `json:"workspace"`
-	GatewayEnabled    bool                  `json:"gateway_enabled"`
-	GatewayListen     string                `json:"gateway_listen,omitempty"`
-	GatewayDiscovery  string                `json:"gateway_discovery,omitempty"`
-	GatewayConfigMode string                `json:"gateway_config_mode,omitempty"`
-	HTTPRoutes        []HTTPRouteInfo       `json:"http_routes,omitempty"`
-	Endpoints         []ServiceEndpointInfo `json:"endpoints,omitempty"`
-	GRPCEdges         []GRPCEdgeInfo        `json:"grpc_edges,omitempty"`
+	Workspace          string                `json:"workspace"`
+	GatewayEnabled     bool                  `json:"gateway_enabled"`
+	GatewayListen      string                `json:"gateway_listen,omitempty"`
+	GatewayRoutePrefix string                `json:"gateway_route_prefix,omitempty"`
+	GatewayDiscovery   string                `json:"gateway_discovery,omitempty"`
+	GatewayConfigMode  string                `json:"gateway_config_mode,omitempty"`
+	HTTPRoutes         []HTTPRouteInfo       `json:"http_routes,omitempty"`
+	Endpoints          []ServiceEndpointInfo `json:"endpoints,omitempty"`
+	GRPCEdges          []GRPCEdgeInfo        `json:"grpc_edges,omitempty"`
 }
 
 // InspectRoutes computes the full HTTP routing table, service endpoints, and gRPC dependency graph.
@@ -75,6 +76,7 @@ func InspectRoutes(root string) (RoutesReport, error) {
 	}
 	if m.GatewayEnabled() {
 		report.GatewayListen = m.Gateway.EffectiveListen()
+		report.GatewayRoutePrefix = m.Gateway.EffectiveRoutePrefix()
 		report.GatewayDiscovery = m.Gateway.EffectiveDiscovery()
 		report.GatewayConfigMode = m.EffectiveGatewayConfigMode()
 	}
@@ -107,7 +109,7 @@ func InspectRoutes(root string) (RoutesReport, error) {
 				StripPrefix: s.Binding.Route.StripPrefix,
 			}
 			if m.GatewayEnabled() {
-				r.GatewayURL = "http://" + m.Gateway.EffectiveListen() + strings.TrimRight(s.Binding.Route.Prefix, "/") + "/*"
+				r.GatewayURL = m.Gateway.JoinRouteURL(s.Binding.Route.Prefix) + "/*"
 			}
 			if sp.HTTP > 0 {
 				r.Upstream = fmt.Sprintf("http://127.0.0.1:%d", sp.HTTP)
@@ -198,8 +200,12 @@ func WriteRoutes(r RoutesReport, asJSON bool, lang locale.Language, out io.Write
 		return err
 	}
 	if r.GatewayEnabled {
-		if _, err := fmt.Fprintf(out, lang.Text("Gateway: http://%s (discovery=%s, config=%s)\n", "托管网关：http://%s（发现模式=%s，配置模式=%s）\n"),
-			r.GatewayListen, r.GatewayDiscovery, r.GatewayConfigMode); err != nil {
+		prefixInfo := ""
+		if r.GatewayRoutePrefix != "" {
+			prefixInfo = fmt.Sprintf(lang.Text(", routePrefix=%s", "，全局前缀=%s"), r.GatewayRoutePrefix)
+		}
+		if _, err := fmt.Fprintf(out, lang.Text("Gateway: http://%s (discovery=%s, config=%s%s)\n", "托管网关：http://%s（发现模式=%s，配置模式=%s%s）\n"),
+			r.GatewayListen, r.GatewayDiscovery, r.GatewayConfigMode, prefixInfo); err != nil {
 			return err
 		}
 	} else {
@@ -312,7 +318,7 @@ func writeStartupSummary(root string, m Manifest, plan WorkspacePlan, ports Allo
 		}
 		routeHint := ""
 		if m.GatewayEnabled() && s.Binding.Route != nil && s.Binding.Route.Prefix != "" {
-			routeHint = fmt.Sprintf("  route=http://%s%s", m.Gateway.EffectiveListen(), s.Binding.Route.Prefix)
+			routeHint = fmt.Sprintf("  route=%s", m.Gateway.JoinRouteURL(s.Binding.Route.Prefix))
 		}
 		_, _ = fmt.Fprintf(out, "  %-10s PID=%-6d %s%s\n", s.Alias, rec.PID, strings.Join(parts, " "), routeHint)
 	}

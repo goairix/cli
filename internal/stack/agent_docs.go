@@ -251,11 +251,16 @@ func renderTopologyBlock(m Manifest, rows []agentServiceRow, edges []agentGRPCEd
 		fmt.Fprintf(&sb, "- Go 代理：`%s`\n", m.GoProxy)
 	}
 	if m.GatewayEnabled() {
-		fmt.Fprintf(&sb, "- 托管网关：`http://%s`（目录：`%s`，发现模式：`%s`，配置模式：`%s`）\n",
+		prefixNote := ""
+		if rp := m.Gateway.EffectiveRoutePrefix(); rp != "" {
+			prefixNote = fmt.Sprintf("，全局前缀：`%s`", rp)
+		}
+		fmt.Fprintf(&sb, "- 托管网关：`http://%s`（目录：`%s`，发现模式：`%s`，配置模式：`%s`%s）\n",
 			m.Gateway.EffectiveListen(),
 			filepath.ToSlash(m.Gateway.source().Path),
 			m.Gateway.EffectiveDiscovery(),
 			m.EffectiveGatewayConfigMode(),
+			prefixNote,
 		)
 	} else {
 		sb.WriteString("- 托管网关：未启用\n")
@@ -288,7 +293,11 @@ func renderTopologyBlock(m Manifest, rows []agentServiceRow, edges []agentGRPCEd
 			}
 			route := "-"
 			if r.Route != "" {
-				route = "`" + strings.TrimRight(r.Route, "/") + "/*`"
+				fullPrefix := strings.TrimRight(r.Route, "/")
+				if m.GatewayEnabled() {
+					fullPrefix = m.Gateway.EffectiveRoutePrefix() + fullPrefix
+				}
+				route = "`" + fullPrefix + "/*`"
 			}
 			guide := fmt.Sprintf("[`%s/AGENTS.md`](%s/AGENTS.md)", r.RelPath, r.RelPath)
 			fmt.Fprintf(&sb, "| `%s` | `%s` | %s | %s | %s | `%s` | %s |\n",
@@ -299,7 +308,11 @@ func renderTopologyBlock(m Manifest, rows []agentServiceRow, edges []agentGRPCEd
 	sb.WriteString("\n### 服务拓扑\n\n")
 	sb.WriteString("```text\n")
 	if m.GatewayEnabled() {
-		fmt.Fprintf(&sb, "Gateway (http://%s, discovery=%s)\n", m.Gateway.EffectiveListen(), m.Gateway.EffectiveDiscovery())
+		gwHeader := fmt.Sprintf("Gateway (http://%s, discovery=%s", m.Gateway.EffectiveListen(), m.Gateway.EffectiveDiscovery())
+		if rp := m.Gateway.EffectiveRoutePrefix(); rp != "" {
+			gwHeader += ", routePrefix=" + rp
+		}
+		sb.WriteString(gwHeader + ")\n")
 		routed := make([]agentServiceRow, 0, len(rows))
 		for _, r := range rows {
 			if r.Route != "" {

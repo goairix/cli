@@ -92,8 +92,12 @@ func SynthesizeGatewayConfig(p WorkspacePlan, ports AllocatedPorts) (fullYAML, r
 			"middleware":   map[string]any{"auth": map[string]any{"mode": "none"}},
 		})
 	}
+	serverCfg := map[string]any{"listen": g.EffectiveListen()}
+	if rp := g.EffectiveRoutePrefix(); rp != "" {
+		serverCfg["route_prefix"] = rp
+	}
 	cfg := map[string]any{
-		"server": map[string]any{"listen": g.EffectiveListen()},
+		"server": serverCfg,
 		"routes": routes,
 	}
 	etcdURL := fmt.Sprintf("http://127.0.0.1:%d", ports.Etcd)

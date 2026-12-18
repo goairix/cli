@@ -130,13 +130,14 @@ type EtcdUIImages struct {
 
 // Gateway configures the optional host-native local HTTP gateway.
 type Gateway struct {
-	Enabled    bool   `yaml:"enabled"`
-	Path       string `yaml:"path,omitempty"`
-	Repo       string `yaml:"repo,omitempty"`
-	Branch     string `yaml:"branch,omitempty"`
-	Listen     string `yaml:"listen,omitempty"`
-	Discovery  string `yaml:"discovery,omitempty"`
-	ConfigMode string `yaml:"configMode,omitempty"` // "" (auto: etcd if infra.etcd enabled, else local) | local | etcd
+	Enabled     bool   `yaml:"enabled"`
+	Path        string `yaml:"path,omitempty"`
+	Repo        string `yaml:"repo,omitempty"`
+	Branch      string `yaml:"branch,omitempty"`
+	Listen      string `yaml:"listen,omitempty"`
+	RoutePrefix string `yaml:"routePrefix,omitempty"` // optional global entry prefix (e.g. /v1), stripped before route matching
+	Discovery   string `yaml:"discovery,omitempty"`
+	ConfigMode  string `yaml:"configMode,omitempty"` // "" (auto: etcd if infra.etcd enabled, else local) | local | etcd
 }
 
 // Service binds one local Goairix service repository into the workspace.
@@ -529,6 +530,41 @@ func (g *Gateway) EffectiveListen() string {
 	return strings.TrimSpace(g.Listen)
 }
 
+// NormalizeGatewayRoutePrefix validates and normalizes gateway.routePrefix (e.g. "/v1/" -> "/v1").
+// Empty input (or bare "/") normalizes to "" (no global prefix).
+func NormalizeGatewayRoutePrefix(raw string) (string, error) {
+	v := strings.TrimSpace(raw)
+	if v == "" {
+		return "", nil
+	}
+	if !strings.HasPrefix(v, "/") || strings.ContainsAny(v, " \t\r\n") {
+		return "", locale.Errorf(
+			"gateway.routePrefix %q must start with '/' and contain no whitespace",
+			"gateway.routePrefix %q 必须以 '/' 开头且不能包含空白字符",
+			raw,
+		)
+	}
+	return strings.TrimRight(v, "/"), nil
+}
+
+// EffectiveRoutePrefix returns the normalized global gateway route prefix (e.g. "/v1"), or "" when unset.
+func (g *Gateway) EffectiveRoutePrefix() string {
+	if g == nil {
+		return ""
+	}
+	norm, err := NormalizeGatewayRoutePrefix(g.RoutePrefix)
+	if err != nil {
+		return strings.TrimRight(strings.TrimSpace(g.RoutePrefix), "/")
+	}
+	return norm
+}
+
+// JoinRouteURL builds the full external gateway URL for a service route prefix,
+// including gateway.routePrefix when configured (without a trailing wildcard).
+func (g *Gateway) JoinRouteURL(servicePrefix string) string {
+	return "http://" + g.EffectiveListen() + g.EffectiveRoutePrefix() + strings.TrimRight(servicePrefix, "/")
+}
+
 // EffectiveDiscovery returns "static" or "registry".
 func (g *Gateway) EffectiveDiscovery() string {
 	if g == nil || strings.TrimSpace(g.Discovery) == "" {
@@ -748,6 +784,9 @@ func (m Manifest) Validate() error {
 			return locale.Errorf("gateway.listen %q has invalid port", "gateway.listen %q 端口无效", listen)
 		}
 		if err := reservePort(port, "gateway.listen"); err != nil {
+			return err
+		}
+		if _, err := NormalizeGatewayRoutePrefix(m.Gateway.RoutePrefix); err != nil {
 			return err
 		}
 		switch m.Gateway.EffectiveDiscovery() {

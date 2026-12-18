@@ -40,7 +40,7 @@
 | `goairix proto status --json` | `alias`, `service_dir`, `api_module`, `latest_tag`, `latest_version`, `unreleased_commits`, `dirty` |
 | `goairix stack context --json` | `mode`, `root`, `workspace_root`, `cli`, `workspace.{status,routes,check,proto,components,agent_docs}`, `warnings` |
 | `goairix stack status --json` | `name`, `root`, `infra`, `gateway`, `services[]` |
-| `goairix stack routes --json` | `workspace`, `gateway_enabled`, `gateway_listen`, `gateway_discovery`, `gateway_config_mode`, `http_routes[]`, `endpoints[]`, `grpc_edges[]` |
+| `goairix stack routes --json` | `workspace`, `gateway_enabled`, `gateway_listen`, `gateway_route_prefix`, `gateway_discovery`, `gateway_config_mode`, `http_routes[]`, `endpoints[]`, `grpc_edges[]` |
 | `goairix stack check --json` | `workspace`, `services[]`, `dep_drifts[]` |
 | `goairix stack proto status --json` | `workspace`, `go_work`, `providers[]`, `consumers[]` |
 | `goairix stack go status --json` | `workspace`, `root`, `target_version`, `mode`, `active_version`, `active_root`, `ready`, `warning`, `private_sdks[]`, `services[]` |
