@@ -323,7 +323,7 @@ func Up(ctx context.Context, root string, opts UpOptions, lang locale.Language, 
 		}
 		if m.EffectiveGatewayConfigMode() == "etcd" {
 			etcdAddr := fmt.Sprintf("127.0.0.1:%d", ports.Etcd)
-			if err := syncEtcdConfig(ctx, etcdAddr, m.GatewayConfigKey(), gwFullYAML); err != nil {
+			if err := syncGatewayEtcdConfig(ctx, etcdAddr, m.GatewayConfigKey(), gwFullYAML); err != nil {
 				return err
 			}
 		}
@@ -409,7 +409,7 @@ func Restart(ctx context.Context, root, alias string, lang locale.Language, out 
 		}
 		if m.EffectiveGatewayConfigMode() == "etcd" {
 			etcdAddr := fmt.Sprintf("127.0.0.1:%d", ports.Etcd)
-			if err := syncEtcdConfig(ctx, etcdAddr, m.GatewayConfigKey(), gwFullYAML); err != nil {
+			if err := syncGatewayEtcdConfig(ctx, etcdAddr, m.GatewayConfigKey(), gwFullYAML); err != nil {
 				return err
 			}
 		}

@@ -145,4 +145,105 @@ sms:
 			t.Fatal("expected parse error for corrupt etcd YAML")
 		}
 	})
+
+	t.Run("comment-only-yaml-treated-as-empty", func(t *testing.T) {
+		existing := []byte("# empty placeholder in etcd\n")
+		baseline := []byte("app:\n  name: demo\n")
+		merged, changed, err := mergeMissingEtcdYAML(existing, baseline)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !changed || string(merged) != string(baseline) {
+			t.Fatalf("expected comment-only etcd YAML to initialize with baseline, changed=%v merged=%q", changed, string(merged))
+		}
+	})
+
+	t.Run("case-insensitive-key-matching-avoids-duplicates", func(t *testing.T) {
+		existing := []byte("Log:\n  Level: debug\n")
+		baseline := []byte("log:\n  level: info\n  format: json\n")
+		merged, changed, err := mergeMissingEtcdYAML(existing, baseline)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !changed {
+			t.Fatal("expected format to be added under existing Log map")
+		}
+		var doc map[string]any
+		if err := yaml.Unmarshal(merged, &doc); err != nil {
+			t.Fatal(err)
+		}
+		if _, dup := doc["log"]; dup {
+			t.Fatalf("must not create duplicate lowercase log key:\n%s", string(merged))
+		}
+		logMap := doc["Log"].(map[string]any)
+		if logMap["Level"] != "debug" || logMap["format"] != "json" {
+			t.Fatalf("unexpected Log map: %+v", logMap)
+		}
+	})
+
+	t.Run("gateway-routes-appends-only-missing-named-routes", func(t *testing.T) {
+		existing := []byte(`server:
+  listen: 127.0.0.1:8080
+routes:
+  - name: passport
+    prefix: /api/passport
+    strip_prefix: true
+    service: passport
+    middleware:
+      auth:
+        mode: required
+`)
+		baseline := []byte(`server:
+  listen: 127.0.0.1:8080
+  route_prefix: /v1
+routes:
+  - name: passport
+    prefix: /api/passport
+    strip_prefix: true
+    service: passport
+    middleware:
+      auth:
+        mode: none
+  - name: order
+    prefix: /api/order
+    strip_prefix: true
+    service: order
+    middleware:
+      auth:
+        mode: none
+`)
+		merged, changed, err := mergeMissingEtcdYAMLWithOptions(existing, baseline, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !changed {
+			t.Fatal("expected route_prefix and new order route to be added")
+		}
+		var doc map[string]any
+		if err := yaml.Unmarshal(merged, &doc); err != nil {
+			t.Fatalf("invalid merged gateway YAML: %v\n%s", err, string(merged))
+		}
+		if doc["server"].(map[string]any)["route_prefix"] != "/v1" {
+			t.Errorf("expected server.route_prefix=/v1 added:\n%s", string(merged))
+		}
+		routes := doc["routes"].([]any)
+		if len(routes) != 2 {
+			t.Fatalf("expected 2 routes (passport + order), got %d:\n%s", len(routes), string(merged))
+		}
+		passport := routes[0].(map[string]any)
+		authMode := passport["middleware"].(map[string]any)["auth"].(map[string]any)["mode"]
+		if authMode != "required" {
+			t.Errorf("existing passport route auth.mode must remain required, got %v", authMode)
+		}
+		order := routes[1].(map[string]any)
+		if order["name"] != "order" || order["prefix"] != "/api/order" {
+			t.Errorf("unexpected appended order route: %+v", order)
+		}
+
+		// Re-running merge with same baseline must be a no-op.
+		_, changed2, err := mergeMissingEtcdYAMLWithOptions(merged, baseline, true)
+		if err != nil || changed2 {
+			t.Fatalf("second merge should be unchanged, changed=%v err=%v", changed2, err)
+		}
+	})
 }
