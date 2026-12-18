@@ -193,7 +193,9 @@ func Up(ctx context.Context, root string, opts UpOptions, lang locale.Language, 
 	for _, alias := range cloned {
 		writeProgress(out, lang, "Cloned missing repository: %s\n", "已克隆缺失仓库：%s\n", alias)
 	}
-	_, _, _ = SyncWorkspaceGoWork(root)
+	if _, _, err := SyncWorkspaceGoWork(root); err != nil {
+		return err
+	}
 	for _, name := range append(slices.Clone(opts.Targets), opts.Exclude...) {
 		if name == "gateway" && m.GatewayEnabled() {
 			continue
@@ -580,7 +582,7 @@ func ResolveServiceEnv(root, alias string) (ServiceEnv, error) {
 			ConfigPath: cfgPath,
 			Args:       []string{"-config", cfgPath},
 			Listen:     m.Gateway.EffectiveListen(),
-			Env:        gatewayProcessEnv(m, ports),
+			Env:        gatewayProcessEnv(root, m, ports),
 		}, nil
 	}
 	for _, s := range plan.Services {
@@ -607,9 +609,9 @@ func ResolveServiceEnv(root, alias string) (ServiceEnv, error) {
 	return ServiceEnv{}, locale.Errorf("unknown stack service %q", "stack 中没有服务 %q", alias)
 }
 
-func gatewayProcessEnv(m Manifest, ports AllocatedPorts) map[string]string {
+func gatewayProcessEnv(root string, m Manifest, ports AllocatedPorts) map[string]string {
 	env := map[string]string{
-		"GOWORK":                "off",
+		"GOWORK":                ResolveStackGoWork(root),
 		"GATEWAY_SERVER_LISTEN": m.Gateway.EffectiveListen(),
 	}
 	if m.GoProxy != "" {
@@ -744,10 +746,6 @@ func resolveBuildGoWithProxy(ctx context.Context, root string, askProxy ProxyPro
 	return stackGoVersionWithProxy(ctx, root, targetVer, nil, askProxy)
 }
 
-func buildGoBinary(ctx context.Context, goRoot, workDir, pkg, outPath string) error {
-	return buildGoBinaryWithWork(ctx, goRoot, "off", workDir, pkg, outPath)
-}
-
 func buildGoBinaryWithWork(ctx context.Context, goRoot, goWork, workDir, pkg, outPath string) error {
 	exe := ""
 	if runtime.GOOS == "windows" {
@@ -852,7 +850,7 @@ func buildAndStartGateway(ctx context.Context, root, goRoot string, m Manifest, 
 	}
 	binPath := filepath.Join(root, ".goairix", "bin", "gateway"+exe)
 	stagePath := binPath + ".new"
-	if err := buildGoBinary(ctx, goRoot, gw.Path, "./cmd/gateway", stagePath); err != nil {
+	if err := buildGoBinaryWithWork(ctx, goRoot, ResolveStackGoWork(root), gw.Path, "./cmd/gateway", stagePath); err != nil {
 		_ = os.Remove(stagePath)
 		return ProcessRecord{}, err
 	}
@@ -864,7 +862,7 @@ func buildAndStartGateway(ctx context.Context, root, goRoot string, m Manifest, 
 		return ProcessRecord{}, err
 	}
 	logPath := filepath.Join(root, ".goairix", "logs", "gateway.log")
-	pid, err := launchNativeProcess(binPath, gw.Path, []string{"-config", cfgPath}, gatewayProcessEnv(m, ports), logPath)
+	pid, err := launchNativeProcess(binPath, gw.Path, []string{"-config", cfgPath}, gatewayProcessEnv(root, m, ports), logPath)
 	if err != nil {
 		return ProcessRecord{}, err
 	}

@@ -88,7 +88,7 @@ func GenerateIDEConfigs(root, target string) (IDEResult, error) {
 			workDir:    plan.Gateway.Path,
 			programDir: filepath.Join(plan.Gateway.Path, "cmd", "gateway"),
 			configPath: cfgPath,
-			env:        gatewayProcessEnv(m, ports),
+			env:        gatewayProcessEnv(root, m, ports),
 		})
 	}
 	if len(entries) == 0 {

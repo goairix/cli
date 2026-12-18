@@ -481,3 +481,37 @@ func TestVerifyTreeDynamicFallbackRequiresGoBinary(t *testing.T) {
 		t.Fatal("expected verifyTree without .dirhash to reject empty directory missing bin/go")
 	}
 }
+
+func TestSyncWorkspaceGoWorkIncludesGateway(t *testing.T) {
+	parent := t.TempDir()
+	if err := Init(parent, Manifest{
+		SchemaVersion: CurrentSchemaVersion,
+		Name:          "gwonly",
+		Gateway: &Gateway{
+			Enabled: true,
+			Path:    "./gateway",
+			Listen:  "127.0.0.1:18080",
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	ws := filepath.Join(parent, "gwonly")
+	writeTestFile(t, filepath.Join(ws, "gateway", "go.mod"), "module github.com/goairix/gateway\n\ngo 1.26.11\n")
+	writeTestFile(t, filepath.Join(ws, "gateway", "gateway.yaml"), "server:\n  listen: 127.0.0.1:18080\n")
+	writeTestFile(t, filepath.Join(ws, "gateway", "cmd", "gateway", "main.go"), "package main\nfunc main() {}\n")
+
+	workPath, dirs, err := SyncWorkspaceGoWork(ws)
+	if err != nil {
+		t.Fatalf("SyncWorkspaceGoWork failed: %v", err)
+	}
+	if !slices.Contains(dirs, "./gateway") {
+		t.Fatalf("expected ./gateway in go.work useDirs, got %v", dirs)
+	}
+	raw, err := os.ReadFile(workPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), "./gateway") {
+		t.Fatalf("go.work missing ./gateway:\n%s", string(raw))
+	}
+}

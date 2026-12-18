@@ -48,8 +48,8 @@ func resolveServiceGoWork(serviceDir string) string {
 }
 
 // SyncWorkspaceGoWork generates or updates <root>/go.work with every checked-out
-// workspace service module and its api/ sub-module, and ensures go.work / go.work.sum
-// are listed in the workspace root .gitignore.
+// workspace service module, its api/ sub-module, and the managed gateway module,
+// and ensures go.work / go.work.sum are listed in the workspace root .gitignore.
 func SyncWorkspaceGoWork(root string) (string, []string, error) {
 	real, err := checkStackDirectory(root)
 	if err != nil {
@@ -95,6 +95,9 @@ func SyncWorkspaceGoWork(root string) (string, []string, error) {
 		}
 	}
 
+	if plan.Gateway != nil && !plan.Gateway.PendingClone {
+		recordDir(plan.Gateway.Path)
+	}
 	for _, s := range plan.Services {
 		if s.PendingClone {
 			continue
