@@ -90,7 +90,7 @@ infra:
     # host: 127.0.0.1                 # 仅 external: true 时可配
     port: 9000                        # 可选，S3 API 端口
     uiPort: 9001                      # 可选，控制台端口
-    image: minio/minio:latest         # 可选，默认 minio/minio:latest
+    image: satantime/minio-server:RELEASE.2024-03-21T23-13-43Z # 可选，默认 satantime/minio-server:RELEASE.2024-03-21T23-13-43Z
     accessKey: minioadmin             # 可选，默认 minioadmin
     secretKey: minioadmin             # 可选，默认 minioadmin
     bucket: mall                      # 可选，默认工作区名称 <name>

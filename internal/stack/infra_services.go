@@ -17,7 +17,7 @@ const (
 	defaultMySQLImage    = "mysql:8.4"
 	defaultRedisImage    = "redis:7-alpine"
 	defaultRabbitMQImage = "rabbitmq:4-management-alpine"
-	defaultMinIOImage    = "minio/minio:latest"
+	defaultMinIOImage    = "satantime/minio-server:RELEASE.2024-03-21T23-13-43Z"
 )
 
 func addLocalMiddlewareComposeServices(doc *composeDoc, m Manifest, ports AllocatedPorts) {

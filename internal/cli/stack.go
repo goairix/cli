@@ -1136,7 +1136,7 @@ func (p *stackPrompts) customizeMiddlewares(m *stack.Manifest) {
 			mi.Host = p.askNoSpace(p.lang.Text("MinIO host", "MinIO 主机地址"), "127.0.0.1")
 			mi.Port = p.askOptionalPort(p.lang.Text("MinIO API port", "MinIO API 端口"), 9000)
 		} else {
-			mi.Image = p.askNoSpace(p.lang.Text("MinIO image (empty = minio/minio:latest)", "MinIO 镜像（留空默认 minio/minio:latest）"), "")
+			mi.Image = p.askNoSpace(p.lang.Text("MinIO image (empty = satantime/minio-server:RELEASE.2024-03-21T23-13-43Z)", "MinIO 镜像（留空默认 satantime/minio-server:RELEASE.2024-03-21T23-13-43Z）"), "")
 			mi.Port = p.askOptionalPort(p.lang.Text("MinIO API host port (empty = auto)", "MinIO 本地 API 端口（留空自动分配）"), 0)
 			mi.UIPort = p.askOptionalPort(p.lang.Text("MinIO console port (empty = auto)", "MinIO 控制台端口（留空自动分配）"), 0)
 		}
