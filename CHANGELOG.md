@@ -2,6 +2,15 @@
 
 本项目遵循 [Semantic Versioning 2.0.0](https://semver.org/)，版本兼容承诺见 [docs/compatibility.md](docs/compatibility.md)。
 
+## [v1.1.4] - 2026-12-18
+
+### Changed
+- **本地 etcd 配置中心改为「首次初始化 + 增量基准补齐」模式**：`goairix stack up` / `stack restart` 不再暴力覆盖 etcd 中已有配置：
+  - 仅在 etcd 尚无对应 Key（或仅含空内容/注释）时用本地合成基准初始化；
+  - 后续仅基于 `yaml.Node` 递归（大小写不敏感）补齐本地新增且 etcd 中尚不存在的配置项，完整保留你在 etcd / `etcd-manager` 中修改的既有配置、显式 `null` 与注释；无新增项时不执行 `Put`、不触发多余 watch 推送；
+  - 托管网关的 `routes` 列表支持按路由 `name` 增量追加新服务路由，同时绝对不覆盖已有路由的鉴权/限流/自定义规则；
+  - 所有 etcd 写入改用 `Txn` CAS 事务（`CreateRevision == 0` / `ModRevision == prev`），避免覆盖并发编辑。
+
 ## [v1.1.3] - 2026-12-18
 
 > 包含 `v1.1.1`（`gateway.routePrefix` 与 `stack gateway add|remove`）与 `v1.1.2`（GoLand `.idea/vcs.xml` 多仓库自动映射与 IDE 配置自动刷新）的全部变更，并修复了 Release 流水线测试。
