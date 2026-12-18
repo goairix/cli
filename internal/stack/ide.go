@@ -230,6 +230,17 @@ func GenerateIDEConfigs(root, target string) (IDEResult, error) {
 			return IDEResult{}, err
 		}
 		res.Files = append(res.Files, filepath.ToSlash(filepath.Join(".idea", "workspace.xml")))
+		for _, e := range entries {
+			if SameCleanPath(e.workDir, root) {
+				continue
+			}
+			if err := syncGoLandWorkspaceXML(e.workDir, activeGoRoot, goToolchain, m.GoProxy); err != nil {
+				return IDEResult{}, err
+			}
+			if rel, err := filepath.Rel(root, filepath.Join(e.workDir, ".idea", "workspace.xml")); err == nil {
+				res.Files = append(res.Files, filepath.ToSlash(rel))
+			}
+		}
 		if err := ensureWorkspaceGitignore(root, ".run/", ".idea/workspace.xml"); err != nil {
 			return IDEResult{}, err
 		}

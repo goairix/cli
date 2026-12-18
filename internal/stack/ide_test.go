@@ -209,6 +209,25 @@ func TestGenerateIDEConfigsVSCodeAndGoLand(t *testing.T) {
 		t.Errorf(".idea/workspace.xml should have replaced old go1.25.6 entries:\n%s", wsXML)
 	}
 
+	// Verify gateway and service subdirectories also received .idea/workspace.xml for standalone GoLand opening.
+	for _, sub := range []string{"gateway", "orders"} {
+		subXMLPath := filepath.Join(root, sub, ".idea", "workspace.xml")
+		subBytes, err := os.ReadFile(subXMLPath)
+		if err != nil {
+			t.Fatalf("expected %s/.idea/workspace.xml to exist: %v", sub, err)
+		}
+		subXML := string(subBytes)
+		for _, want := range []string{
+			`/.go/` + sdkName + `"`,
+			`<entry key="GOTOOLCHAIN" value="local" />`,
+			`<entry key="GOPROXY" value="https://goproxy.cn,direct" />`,
+		} {
+			if !strings.Contains(subXML, want) {
+				t.Errorf("%s/.idea/workspace.xml missing %q:\n%s", sub, want, subXML)
+			}
+		}
+	}
+
 	gi, err := os.ReadFile(filepath.Join(root, ".gitignore"))
 	if err != nil {
 		t.Fatal(err)
