@@ -232,7 +232,7 @@ func TestGenerateIDEConfigsVSCodeAndGoLand(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{".run/", ".vscode/launch.json", ".vscode/settings.json", ".idea/workspace.xml"} {
+	for _, want := range []string{".run/", ".idea/", ".vscode/"} {
 		if !strings.Contains(string(gi), want) {
 			t.Errorf(".gitignore missing %q:\n%s", want, string(gi))
 		}

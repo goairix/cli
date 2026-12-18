@@ -42,7 +42,7 @@ func treeFingerprint(dirs []string, extraFiles []string) string {
 			name := d.Name()
 			if d.IsDir() {
 				switch name {
-				case ".git", ".goairix", ".go", ".idea", "var", "dist", "node_modules", "vendor", ".cache":
+				case ".git", ".goairix", ".go", ".idea", ".vscode", "var", "dist", "node_modules", "vendor", ".cache":
 					return filepath.SkipDir
 				}
 				return nil

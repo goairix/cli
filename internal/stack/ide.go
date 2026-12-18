@@ -189,7 +189,7 @@ func GenerateIDEConfigs(root, target string) (IDEResult, error) {
 		if err := os.WriteFile(launchPath, append(out, '\n'), 0644); err != nil {
 			return IDEResult{}, err
 		}
-		if err := ensureWorkspaceGitignore(root, ".vscode/launch.json", ".vscode/settings.json"); err != nil {
+		if err := ensureWorkspaceGitignore(root, ".vscode/"); err != nil {
 			return IDEResult{}, err
 		}
 		res.Files = append(res.Files, filepath.ToSlash(filepath.Join(".vscode", "launch.json")))
@@ -241,7 +241,7 @@ func GenerateIDEConfigs(root, target string) (IDEResult, error) {
 				res.Files = append(res.Files, filepath.ToSlash(rel))
 			}
 		}
-		if err := ensureWorkspaceGitignore(root, ".run/", ".idea/workspace.xml"); err != nil {
+		if err := ensureWorkspaceGitignore(root, ".run/", ".idea/"); err != nil {
 			return IDEResult{}, err
 		}
 	}
