@@ -196,6 +196,7 @@ func Up(ctx context.Context, root string, opts UpOptions, lang locale.Language, 
 	if _, _, err := SyncWorkspaceGoWork(root); err != nil {
 		return err
 	}
+	RefreshExistingIDEConfigs(root)
 	for _, name := range append(slices.Clone(opts.Targets), opts.Exclude...) {
 		if name == "gateway" && m.GatewayEnabled() {
 			continue

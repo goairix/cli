@@ -667,5 +667,6 @@ func (t *creation) finish(preview bool) error {
 	}
 	_, _, _ = SyncWorkspaceGoWork(t.root)
 	_ = SyncWorkspaceAgentDocs(t.root)
+	RefreshExistingIDEConfigs(t.root)
 	return nil
 }

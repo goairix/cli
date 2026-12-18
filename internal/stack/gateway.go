@@ -238,6 +238,7 @@ func AddGateway(root string, g Gateway) error {
 	}
 	_, _, _ = SyncWorkspaceGoWork(root)
 	_ = SyncWorkspaceAgentDocs(root)
+	RefreshExistingIDEConfigs(root)
 	return nil
 }
 
@@ -260,5 +261,6 @@ func RemoveGateway(root string) error {
 	}
 	_, _, _ = SyncWorkspaceGoWork(root)
 	_ = SyncWorkspaceAgentDocs(root)
+	RefreshExistingIDEConfigs(root)
 	return nil
 }

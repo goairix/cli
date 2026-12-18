@@ -411,6 +411,7 @@ func stackCommand(ctx context.Context, lang locale.Language, root string, args [
 		}
 		_, _, _ = stack.SyncWorkspaceGoWork(root)
 		_ = stack.SyncWorkspaceAgentDocs(root)
+		stack.RefreshExistingIDEConfigs(root)
 		if len(cloned) == 0 {
 			if _, err = fmt.Fprintln(out, lang.Text("All workspace repositories are already present.", "工作区中的所有仓库均已就绪。")); err != nil {
 				return err

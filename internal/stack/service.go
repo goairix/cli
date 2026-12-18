@@ -275,6 +275,7 @@ func AttachService(ctx context.Context, root, path, alias string, choose Binding
 		}
 		_, _, _ = SyncWorkspaceGoWork(root)
 		_ = SyncWorkspaceAgentDocs(root)
+		RefreshExistingIDEConfigs(root)
 		return nil
 	}
 	if err := apply(sr, false); err != nil || dry {
@@ -319,6 +320,7 @@ func RemoveService(ctx context.Context, root, alias string) error {
 		}
 		_, _, _ = SyncWorkspaceGoWork(real)
 		_ = SyncWorkspaceAgentDocs(real)
+		RefreshExistingIDEConfigs(real)
 		return nil
 	})
 }

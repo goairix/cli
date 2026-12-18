@@ -230,6 +230,11 @@ func GenerateIDEConfigs(root, target string) (IDEResult, error) {
 			return IDEResult{}, err
 		}
 		res.Files = append(res.Files, filepath.ToSlash(filepath.Join(".idea", "workspace.xml")))
+		if wroteVcs, err := syncGoLandVcsXML(root, plan); err != nil {
+			return IDEResult{}, err
+		} else if wroteVcs {
+			res.Files = append(res.Files, filepath.ToSlash(filepath.Join(".idea", "vcs.xml")))
+		}
 		for _, e := range entries {
 			if SameCleanPath(e.workDir, root) {
 				continue
@@ -600,4 +605,102 @@ func syncGoLandWorkspaceXML(root, activeGoRoot, goToolchain, goProxy string) err
 		}
 	}
 	return os.WriteFile(wsPath, []byte(content), 0644)
+}
+
+var golandVcsMappingRe = regexp.MustCompile(`<mapping\s+directory="([^"]*)"\s+vcs="([^"]*)"\s*/?>`)
+
+// syncGoLandVcsXML registers the workspace root (if a git repo) plus every checked-out
+// gateway and service git repo in .idea/vcs.xml so GoLand shows Git branch badges instead of
+// marking gitignored sub-repositories as ignored folders.
+func syncGoLandVcsXML(root string, plan WorkspacePlan) (bool, error) {
+	vcsPath := filepath.Join(root, ".idea", "vcs.xml")
+	mappings := map[string]string{}
+	if raw, err := os.ReadFile(vcsPath); err == nil {
+		for _, m := range golandVcsMappingRe.FindAllStringSubmatch(string(raw), -1) {
+			if len(m) == 3 {
+				mappings[m[1]] = m[2]
+			}
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return false, err
+	}
+
+	hasGit := func(dir string) bool {
+		_, err := os.Stat(filepath.Join(dir, ".git"))
+		return err == nil
+	}
+	addGitDir := func(dir string) {
+		if !hasGit(dir) {
+			return
+		}
+		if SameCleanPath(dir, root) {
+			if _, exists := mappings[""]; !exists {
+				mappings[""] = "Git"
+			}
+			return
+		}
+		if rel, err := filepath.Rel(root, dir); err == nil && rel != "" && !strings.HasPrefix(rel, "..") {
+			key := "$PROJECT_DIR$/" + filepath.ToSlash(rel)
+			mappings[key] = "Git"
+		}
+	}
+
+	addGitDir(root)
+	if plan.Gateway != nil && !plan.Gateway.PendingClone {
+		addGitDir(plan.Gateway.Path)
+	}
+	for _, s := range plan.Services {
+		if s.PendingClone {
+			continue
+		}
+		addGitDir(s.Path)
+	}
+	if len(mappings) == 0 {
+		return false, nil
+	}
+
+	if err := os.MkdirAll(filepath.Dir(vcsPath), 0755); err != nil {
+		return false, err
+	}
+	dirs := make([]string, 0, len(mappings))
+	for d := range mappings {
+		dirs = append(dirs, d)
+	}
+	slices.Sort(dirs)
+
+	var sb strings.Builder
+	sb.WriteString("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n")
+	sb.WriteString("<project version=\"4\">\n")
+	sb.WriteString("  <component name=\"VcsDirectoryMappings\">\n")
+	for _, d := range dirs {
+		fmt.Fprintf(&sb, "    <mapping directory=\"%s\" vcs=\"%s\" />\n", escapeXMLAttr(d), escapeXMLAttr(mappings[d]))
+	}
+	sb.WriteString("  </component>\n")
+	sb.WriteString("</project>\n")
+	if err := os.WriteFile(vcsPath, []byte(sb.String()), 0644); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// RefreshExistingIDEConfigs silently refreshes GoLand (.idea/vcs.xml, .run/, .idea/workspace.xml)
+// and/or VS Code (.vscode/) configs when those IDE directories already exist in the workspace,
+// so newly added/cloned services or gateway immediately get Git root mappings and debug configs.
+func RefreshExistingIDEConfigs(root string) {
+	if strings.TrimSpace(root) == "" {
+		return
+	}
+	hasDir := func(name string) bool {
+		info, err := os.Stat(filepath.Join(root, name))
+		return err == nil && info.IsDir()
+	}
+	hasGoLand := hasDir(".idea") || hasDir(".run")
+	hasVSCode := hasDir(".vscode")
+	if hasGoLand && hasVSCode {
+		_, _ = GenerateIDEConfigs(root, "all")
+	} else if hasGoLand {
+		_, _ = GenerateIDEConfigs(root, "goland")
+	} else if hasVSCode {
+		_, _ = GenerateIDEConfigs(root, "vscode")
+	}
 }

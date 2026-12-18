@@ -239,6 +239,77 @@ func TestGenerateIDEConfigsVSCodeAndGoLand(t *testing.T) {
 	}
 }
 
+func TestGoLandVcsXMLAutoRegistersSubReposAndRefreshes(t *testing.T) {
+	root := t.TempDir()
+	writeMinimalGateway(t, filepath.Join(root, "gateway"))
+	writeMinimalService(t, filepath.Join(root, "passport"), "passport", "example.com/shop/passport", []string{"http"})
+	// Simulate git repositories for stack root, gateway, and passport.
+	for _, dir := range []string{root, filepath.Join(root, "gateway"), filepath.Join(root, "passport")} {
+		if err := os.MkdirAll(filepath.Join(dir, ".git"), 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Pre-populate .idea/vcs.xml with only root + gateway (before passport was added).
+	ideaDir := filepath.Join(root, ".idea")
+	if err := os.MkdirAll(ideaDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(ideaDir, "vcs.xml"), []byte(`<?xml version="1.0" encoding="UTF-8"?>
+<project version="4">
+  <component name="VcsDirectoryMappings">
+    <mapping directory="" vcs="Git" />
+    <mapping directory="$PROJECT_DIR$/gateway" vcs="Git" />
+  </component>
+</project>
+`), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	m := Manifest{
+		SchemaVersion: CurrentSchemaVersion,
+		Name:          "shop",
+		Gateway: &Gateway{
+			Enabled: true,
+			Path:    "./gateway",
+			Listen:  "127.0.0.1:8080",
+		},
+		Services: map[string]Service{
+			"passport": {
+				Path:  "./passport",
+				Route: &Route{Prefix: "/api/passport", StripPrefix: true},
+			},
+		},
+	}
+	raw, err := marshalYAML2(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, ManifestFile), raw, 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	// RefreshExistingIDEConfigs must detect .idea/ and automatically add passport to .idea/vcs.xml + .run/.
+	RefreshExistingIDEConfigs(root)
+
+	vcsBytes, err := os.ReadFile(filepath.Join(ideaDir, "vcs.xml"))
+	if err != nil {
+		t.Fatalf("expected .idea/vcs.xml: %v", err)
+	}
+	vcsXML := string(vcsBytes)
+	for _, want := range []string{
+		`<mapping directory="" vcs="Git" />`,
+		`<mapping directory="$PROJECT_DIR$/gateway" vcs="Git" />`,
+		`<mapping directory="$PROJECT_DIR$/passport" vcs="Git" />`,
+	} {
+		if !strings.Contains(vcsXML, want) {
+			t.Errorf(".idea/vcs.xml missing %q:\n%s", want, vcsXML)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(root, ".run", "goairix-passport.run.xml")); err != nil {
+		t.Fatalf("expected RefreshExistingIDEConfigs to create goairix-passport.run.xml: %v", err)
+	}
+}
+
 func writeMinimalService(t *testing.T, dir, name, mod string, components []string) {
 	t.Helper()
 	if err := os.MkdirAll(filepath.Join(dir, "configs"), 0755); err != nil {
