@@ -2,6 +2,7 @@ package stack
 
 import (
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -210,5 +211,19 @@ services:
 				t.Fatalf("expected error for %s", tc.name)
 			}
 		})
+	}
+}
+
+func TestExampleStackManifestIsValid(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "docs", "goairix.stack.example.yaml"))
+	if err != nil {
+		t.Fatalf("read example manifest: %v", err)
+	}
+	m, err := ParseManifest(raw)
+	if err != nil {
+		t.Fatalf("docs/goairix.stack.example.yaml failed validation: %v", err)
+	}
+	if m.Name == "" || len(m.Services) == 0 || m.Infra == nil || m.Gateway == nil {
+		t.Fatalf("example manifest missing expected sections: %+v", m)
 	}
 }

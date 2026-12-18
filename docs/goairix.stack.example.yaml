@@ -1,0 +1,153 @@
+# Goairix 本地多服务开发工作区完整配置参考（schemaVersion: 2）
+#
+# 说明：
+# - 本文件包含 goairix.stack.yaml 的全部受支持字段、默认值与约束说明，可直接按需裁剪使用。
+# - 解析器开启了严格字段校验（KnownFields），请勿添加未定义的键。
+# - 修改完成后可运行 `goairix stack status` 或 `goairix stack check` 立即校验语法、端口与路由冲突。
+
+# 必填：工作区清单格式版本（当前为 2）
+schemaVersion: 2
+
+# 必填：工作区名称（小写字母、数字、短横线，最长 63 字符）
+name: mall
+
+# 可选：stack service new 未传 --go-module 时的默认模块前缀
+# 例：新服务名为 order 时自动推导为 github.com/acme/mall/order
+goModulePrefix: github.com/acme/mall
+
+# 可选：工作区级 GOPROXY（如国内加速或私有代理）
+goProxy: https://goproxy.cn,direct
+
+# =============================================================================
+# 1. 本地中间件底座（均为可选）
+#    - external: false（默认）时由 Docker Compose 托管单节点本地容器
+#    - external: true 时连接外部已有实例（host 字段仅在 external: true 时允许填写）
+#    - port / uiPort 省略或为 0 时自动分配无冲突宿主机端口
+# =============================================================================
+infra:
+  # 单节点 etcd（开启后支持配置热同步、网关 registry 发现与 gRPC 零配置发现）
+  etcd:
+    enabled: true
+    port: 2379                        # 可选，0/省略则自动分配
+    keyPrefix: /mall                  # 可选，必须以 / 开头，默认 /<name>
+    ui: true                          # 可选，开启本地 etcd-manager 管理界面（需 enabled: true）
+    uiPort: 8081                      # 可选，etcd-manager UI 端口（0/省略自动分配）
+    uiImages:                         # 可选（仅 ui: true 时允许），省略则从官方仓库构建
+      backend: ghcr.io/goairix/etcd-manager-api:latest
+      frontend: ghcr.io/goairix/etcd-manager-web:latest
+
+  # PostgreSQL（示例：本地 Docker 容器 + 工作区共享默认库）
+  postgres:
+    enabled: true
+    external: false                   # false=本地容器（默认），true=连接外部实例
+    # host: 127.0.0.1                 # 仅 external: true 时可配，默认 127.0.0.1
+    port: 5432                        # 可选，0/省略自动分配（external 默认 5432）
+    image: postgres:17-alpine         # 可选，默认 postgres:17-alpine
+    username: postgres                # 可选，默认 postgres
+    password: postgres                # 可选，默认 postgres
+    database: mall_shared             # 可选：全工作区共享默认库；留空则按服务名各自建独立库
+
+  # MySQL（示例：连接外部已有实例，不启动本地容器）
+  mysql:
+    enabled: false
+    external: true
+    host: 10.0.0.10                   # 仅 external: true 时可配
+    port: 3306                        # 可选，external 默认 3306
+    # image: mysql:8.4                # 仅本地容器生效，默认 mysql:8.4
+    username: root                    # 可选，默认 root
+    password: mysql                   # 可选，默认 mysql
+    database: ""                      # 可选：工作区共享默认库；留空则按服务名隔离
+
+  # Redis
+  redis:
+    enabled: true
+    external: false
+    # host: 127.0.0.1                 # 仅 external: true 时可配
+    port: 6379                        # 可选，0/省略自动分配
+    image: redis:7-alpine             # 可选，默认 redis:7-alpine
+    password: ""                      # 可选，默认空
+
+  # RabbitMQ（自带 Management UI）
+  rabbitmq:
+    enabled: false
+    external: false
+    # host: 127.0.0.1                 # 仅 external: true 时可配
+    port: 5672                        # 可选，AMQP 端口
+    uiPort: 15672                     # 可选，管理台端口
+    image: rabbitmq:4-management-alpine # 可选，默认 rabbitmq:4-management-alpine
+    username: guest                   # 可选，默认 guest
+    password: guest                   # 可选，默认 guest
+    vhost: /                          # 可选，默认 /
+
+  # MinIO（S3 兼容对象存储）
+  minio:
+    enabled: false
+    external: false
+    # host: 127.0.0.1                 # 仅 external: true 时可配
+    port: 9000                        # 可选，S3 API 端口
+    uiPort: 9001                      # 可选，控制台端口
+    image: minio/minio:latest         # 可选，默认 minio/minio:latest
+    accessKey: minioadmin             # 可选，默认 minioadmin
+    secretKey: minioadmin             # 可选，默认 minioadmin
+    bucket: mall                      # 可选，默认工作区名称 <name>
+
+# =============================================================================
+# 2. 本地宿主机原生 HTTP 网关（可选）
+# =============================================================================
+gateway:
+  enabled: true
+  path: ./gateway                     # 可选，网关源码目录（相对工作区或绝对路径）
+  repo: https://github.com/goairix/gateway.git # 可选，本地目录缺失时 stack sync 自动克隆
+  branch: main                        # 可选，克隆分支（需配合 repo）
+  listen: 127.0.0.1:8080              # 可选，默认 127.0.0.1:8080
+  discovery: registry                 # 可选：static（默认）| registry（需 infra.etcd.enabled: true）
+  configMode: etcd                    # 可选：local | etcd（省略时：开 etcd 自动用 etcd，否则 local）
+
+# =============================================================================
+# 3. 业务服务列表
+#    - 保留别名不可用：gateway / etcd / etcd-manager / postgres / mysql / redis / rabbitmq / minio
+#    - 数据库名优先级：services.<alias>.database > infra.<driver>.database > 服务 configs/config.yaml > alias
+#    - 多服务共用同一数据库时，建议仅保留一个服务开启启动迁移，其余服务通过 overrideFile 关闭 database.migration.enabled
+# =============================================================================
+services:
+  # 示例 A：标准 gRPC 服务端 + HTTP 服务（继承工作区共享库 mall_shared，开启 etcd 配置同步）
+  product:
+    path: ./product                   # 必填：服务仓库目录（相对工作区）
+    repo: git@github.com:acme/mall-product.git # 可选：本地缺失时 stack sync 自动克隆
+    branch: main                      # 可选：配合 repo 指定分支
+    route: /api/product               # 简写形式：等价于 { prefix: /api/product, stripPrefix: true }
+    configMode: etcd                  # 可选：local（默认）| etcd（需服务含 config-center 且开启 infra.etcd）
+    # database: product               # 可选：省略时继承 infra.postgres.database（若未设则按服务名独立）
+    ports:                            # 可选：固定宿主机回环端口；省略或为 0 时自动分配
+      http: 18081
+      grpc: 13001
+      # ws: 14001
+      health: 15001
+    envFile: local/product.env        # 可选：工作区内相对路径，启动时注入进程环境变量
+    overrideFile: local/product.override.yaml # 可选：深度合并覆盖服务 configs/config.yaml（优先级最高）
+
+  # 示例 B：调用方服务（完整 route 写法 + overrideFile 关闭从属迁移 + gRPC 目标配置示例）
+  order:
+    path: ./order
+    route:
+      prefix: /api/order              # 必填（当配置 route 对象时），必须以 / 开头且工作区内唯一
+      stripPrefix: false              # 可选，默认 true；设为 false 保留前缀透传给后端
+    configMode: etcd
+    overrideFile: local/order.override.yaml # 例：在共享库下设置 database.migration.enabled: false
+    # 可选：gRPC 客户端静态/显式绑定
+    # 提示：开启 infra.etcd 时，业务代码直接 clients.Dial("product.ProductService") 即可零配置发现，通常无需写 grpcClients
+    grpcClients:
+      # 三选一（互斥）：target（同工作区服务别名）| address（固定 host:port）| serviceName（etcd 注册名）
+      product_static:
+        target: product
+      legacy_payment:
+        address: 127.0.0.1:19090
+      product_discover:
+        serviceName: product.ProductService
+
+  # 示例 C：单独拆分独立库的服务（显式覆盖工作区共享库 mall_shared）
+  audit:
+    path: ./audit
+    route: /api/audit
+    configMode: local
+    database: audit_isolated

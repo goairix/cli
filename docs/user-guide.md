@@ -234,7 +234,7 @@ goairix --lang=zh stack init shop-dev --go-module-prefix example.com/team --go-p
 cd shop-dev
 ```
 
-一份典型的 `goairix.stack.yaml`（`schemaVersion: 2`）：
+一份典型的 `goairix.stack.yaml`（`schemaVersion: 2`；全字段带注释参考见 [docs/goairix.stack.example.yaml](goairix.stack.example.yaml)）：
 
 ```yaml
 schemaVersion: 2

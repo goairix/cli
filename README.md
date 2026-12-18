@@ -147,6 +147,7 @@ goairix stack dash            # 进入交互式全屏控制台（日志/路由/�
 ## 文档与示例
 
 - [CLI 使用手册](docs/user-guide.md) · 组件详解、DDD 模块扩展、多微服务工作区、本地中间件、IDE 断点调试与 [Shell 命令补全](docs/user-guide.md#命令补全)。
+- [工作区完整配置参考](docs/goairix.stack.example.yaml) · `goairix.stack.yaml`（`schemaVersion: 2`）全字段注释示例（本地/外部中间件、共享库与单服务覆盖、网关与 gRPC 绑定）。
 - [兼容性与版本契约](docs/compatibility.md) · SemVer 1.x 承诺、退出码、11 个 `--json` 字段契约、清单 `v1 -> v2` 迁移与模板升级保障。
 - [AI Agent CLI 技能](skills/goairix-cli/SKILL.md) · 非交互安全红线与 5 套端到端任务剧本（`goairix skill install --update` 安装/更新）。
 - [变更日志](CHANGELOG.md) · 各版本功能演进与缺陷修复记录。
