@@ -73,6 +73,9 @@ func (r goRelease) verifyTree(ctx context.Context, dir string) error {
 			expected = strings.TrimSpace(string(b))
 		} else {
 			// Dynamic SDK directory without a recorded tree hash: fall back to verifying bin/go exists.
+			if !hasGoBinary(dir) {
+				return locale.Errorf("invalid Go SDK directory (missing bin/go): %s", "无效的 Go SDK 目录（缺少 bin/go）：%s", dir)
+			}
 			return nil
 		}
 	}
@@ -505,17 +508,21 @@ func (r goRelease) installAttempt(ctx context.Context, cache, name, rawURL strin
 		}
 	}
 	sdk := filepath.Join(stage, "go")
+	var treeSum string
 	if r.tree != "" {
 		if err := r.verifyTree(dlCtx, sdk); err != nil {
 			return "", err
 		}
 	} else {
 		if sum, err := computeTreeHash(dlCtx, sdk); err == nil {
-			_ = os.WriteFile(dest+".dirhash", []byte(sum+"\n"), 0600)
+			treeSum = sum
 		}
 	}
 	if err := os.Rename(sdk, dest); err != nil {
 		return "", err
+	}
+	if treeSum != "" {
+		_ = os.WriteFile(dest+".dirhash", []byte(treeSum+"\n"), 0600)
 	}
 	return dest, nil
 }

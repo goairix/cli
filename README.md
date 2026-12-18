@@ -130,7 +130,7 @@ goairix stack dash            # 进入交互式全屏控制台（日志/路由/�
 | --- | --- |
 | `stack init <name> [--go-version] [--go] [--go-module-prefix] [--go-proxy] [--infra] [--database]` | 初始化 `schemaVersion: 2` 本地多微服务开发工作区（支持指定 Go 版本与共享库） |
 | `stack go [status\|list\|use\|install\|env\|clean]` | 查看、下载、切换或清理工作区 Go SDK（`.go/` 私有或本机路径），同步各服务绑定 |
-| `stack service add\|new\|remove` / `stack sync` | 登记/新建/移除服务（自动沿用工作区 Go 配置），或拉齐缺失仓库并同步 `go.work` 与 `AGENTS.md` |
+| `stack service add\|new\|remove` / `stack sync [--no-go]` | 登记/新建/移除服务（自动沿用工作区 Go 配置），或拉齐缺失仓库、对齐 Go SDK 并同步 `go.work` 与 `AGENTS.md` |
 | `stack up [alias...] [--exclude] [--watch]` / `stack down [--clean]` | 启动/热重载/停止工作区与本地中间件（`--clean` 同时清理本地数据卷） |
 | `stack restart <alias\|gateway>` / `stack logs [target] [--tail N]` | 秒级重编重启单个目标 / 查看服务、网关或中间件日志 |
 | `stack dash [alias...]` | 进入交互式全屏分栏控制台（搜索、折行、水平滚动、`v` 分页、快捷启停） |
@@ -149,7 +149,7 @@ goairix stack dash            # 进入交互式全屏控制台（日志/路由/�
 
 - [CLI 使用手册](docs/user-guide.md) · 组件详解、DDD 模块扩展、多微服务工作区、本地中间件、IDE 断点调试与 [Shell 命令补全](docs/user-guide.md#命令补全)。
 - [工作区完整配置参考](docs/goairix.stack.example.yaml) · `goairix.stack.yaml`（`schemaVersion: 2`）全字段注释示例（本地/外部中间件、共享库与单服务覆盖、网关与 gRPC 绑定）。
-- [兼容性与版本契约](docs/compatibility.md) · SemVer 1.x 承诺、退出码、11 个 `--json` 字段契约、清单 `v1 -> v2` 迁移与模板升级保障。
+- [兼容性与版本契约](docs/compatibility.md) · SemVer 1.x 承诺、退出码、14 个 `--json` 字段契约、清单 `v1 -> v2` 迁移与模板升级保障。
 - [AI Agent CLI 技能](skills/goairix-cli/SKILL.md) · 非交互安全红线与 5 套端到端任务剧本（`goairix skill install --update` 安装/更新）。
 - [变更日志](CHANGELOG.md) · 各版本功能演进与缺陷修复记录。
 - [安全政策](SECURITY.md) · 私密漏洞报告渠道、SHA-256 与 GitHub 构建溯源校验指南。

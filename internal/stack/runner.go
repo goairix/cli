@@ -722,7 +722,7 @@ func resolveBuildGoWithProxy(ctx context.Context, root string, askProxy ProxyPro
 		switch cfg.Mode {
 		case GoModeLocal:
 			if hasGoBinary(cfg.GoRoot) {
-				if sdk, inspectErr := InspectGoSDK(ctx, cfg.GoRoot); inspectErr != nil || version.Compare(sdk.Version, targetVer) >= 0 {
+				if sdk, inspectErr := InspectGoSDK(ctx, cfg.GoRoot); inspectErr == nil && version.Compare(sdk.Version, targetVer) >= 0 {
 					return ctx, cfg.GoRoot, nil
 				}
 			}

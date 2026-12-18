@@ -802,5 +802,36 @@ func TestInteractivePromptsRetryInvalidInputs(t *testing.T) {
 		if goStatus.Ready || !strings.Contains(goStatus.Warning, "go1.99.0") {
 			t.Fatalf("expected not-ready status with go1.99.0 warning, got: %+v", goStatus)
 		}
+		// stack go env must refuse to export an outdated SDK when goVersion was bumped.
+		out.Reset()
+		if err := Run(t.Context(), ws, []string{"stack", "go", "env"}, nil, &out, false); err == nil {
+			t.Fatalf("expected stack go env to fail when local SDK is outdated, got output:\n%s", out.String())
+		}
+	})
+
+	t.Run("stack-init-go-flag-revalidated-after-interactive-goversion", func(t *testing.T) {
+		parent := t.TempDir()
+		sdks := stack.DiscoverLocalGo(t.Context(), "", "")
+		if len(sdks) == 0 {
+			t.Skip("no local Go SDK discovered")
+		}
+		// User passes --go <local go1.26.x> without --go-version, then enters 1.99.0 interactively.
+		// Final validation must reject the mismatch instead of writing an incompatible go.json.
+		answers := strings.Join([]string{
+			"no",     // gateway
+			"no",     // etcd
+			"",       // middlewares
+			"",       // go module prefix
+			"",       // go proxy
+			"1.99.0", // goVersion above the --go local SDK
+		}, "\n") + "\n"
+		var out bytes.Buffer
+		err := Run(t.Context(), parent, []string{"stack", "init", "mismatch", "--go", sdks[0].Root}, strings.NewReader(answers), &out, true)
+		if err == nil || !strings.Contains(err.Error(), "go1.99.0") {
+			t.Fatalf("expected mismatch error for interactive goVersion 1.99.0 vs --go %s, got err=%v\nout=%s", sdks[0].Root, err, out.String())
+		}
+		if _, statErr := os.Stat(filepath.Join(parent, "mismatch")); !os.IsNotExist(statErr) {
+			t.Fatalf("workspace directory should not be created when --go fails final validation")
+		}
 	})
 }

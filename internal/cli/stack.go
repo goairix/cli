@@ -118,6 +118,13 @@ func stackCommand(ctx context.Context, lang locale.Language, root string, args [
 			}
 			if chosenGo != nil {
 				initGoCfg = chosenGo
+			} else if rawGo := strings.TrimSpace(*goFlag); rawGo != "" {
+				// Re-validate --go against the final interactive goVersion (e.g. if user bumped goVersion in prompt).
+				cfg, err := parseInitGoSelection(ctx, rawGo, m.EffectiveGoVersion())
+				if err != nil {
+					return err
+				}
+				initGoCfg = &cfg
 			}
 		}
 		if sharedDB != "" {

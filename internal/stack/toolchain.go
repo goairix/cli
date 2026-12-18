@@ -88,13 +88,19 @@ func stackGoVersionWithProxy(ctx context.Context, root, targetVer string, choose
 		}
 		if sdk != "" {
 			if info, inspectErr := InspectGoSDK(ctx, sdk); inspectErr == nil {
-				_ = SaveWorkspaceGoConfig(root, WorkspaceGoConfig{Mode: GoModeLocal, Version: info.Version, GoRoot: info.Root})
+				if err := SaveWorkspaceGoConfig(root, WorkspaceGoConfig{Mode: GoModeLocal, Version: info.Version, GoRoot: info.Root}); err != nil {
+					return ctx, "", err
+				}
 			} else {
-				_ = SaveWorkspaceGoConfig(root, WorkspaceGoConfig{Mode: GoModeLocal, GoRoot: sdk})
+				if err := SaveWorkspaceGoConfig(root, WorkspaceGoConfig{Mode: GoModeLocal, GoRoot: sdk}); err != nil {
+					return ctx, "", err
+				}
 			}
 			return ctx, sdk, nil
 		}
-		_ = SaveWorkspaceGoConfig(root, WorkspaceGoConfig{Mode: GoModeStack, Version: targetVer})
+		if err := SaveWorkspaceGoConfig(root, WorkspaceGoConfig{Mode: GoModeStack, Version: targetVer}); err != nil {
+			return ctx, "", err
+		}
 	}
 	platform := runtime.GOOS + "-" + runtime.GOARCH
 	r, err := os.OpenRoot(root)

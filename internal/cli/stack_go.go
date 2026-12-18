@@ -179,7 +179,7 @@ func runStackGoList(ctx context.Context, lang locale.Language, root string, args
 	} else {
 		for _, sdk := range rep.LocalSDKs {
 			mark := " "
-			if rep.ActiveRoot != "" && sdk.Root == rep.ActiveRoot {
+			if rep.ActiveRoot != "" && stack.SameCleanPath(sdk.Root, rep.ActiveRoot) {
 				mark = "*"
 			}
 			if _, err := fmt.Fprintf(out, "  %s %-12s %s\n", mark, sdk.Version, sdk.Root); err != nil {

@@ -109,6 +109,14 @@ func SyncWorkspaceGoWork(root string) (string, []string, error) {
 		_ = os.Remove(workPath)
 		return "", nil, nil
 	}
+	if m.GoVersion != "" {
+		v := strings.TrimPrefix(m.EffectiveGoVersion(), "go")
+		if v != "" && semver.IsValid("v"+v) {
+			if maxGo == "" || semver.Compare("v"+v, "v"+maxGo) > 0 {
+				maxGo = v
+			}
+		}
+	}
 	if maxGo == "" {
 		maxGo = strings.TrimPrefix(minimumGo, "go")
 	}

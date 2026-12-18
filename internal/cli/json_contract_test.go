@@ -112,7 +112,7 @@ services:
 	return wsDir, userDir, orderDir
 }
 
-// TestJSONContracts locks the public JSON schema of all 9 JSON-producing commands
+// TestJSONContracts locks the public JSON schema of all 14 JSON-producing commands
 // documented in docs/compatibility.md.
 func TestJSONContracts(t *testing.T) {
 	wsDir, userDir, _ := setupContractWorkspace(t)
@@ -284,6 +284,45 @@ func TestJSONContracts(t *testing.T) {
 		}
 	})
 
+	t.Run("stack go status", func(t *testing.T) {
+		var out bytes.Buffer
+		if err := Run(t.Context(), wsDir, []string{"stack", "go", "status", "--json"}, nil, &out, false); err != nil {
+			t.Fatalf("stack go status --json: %v\n%s", err, out.String())
+		}
+		top := assertJSONKeys(t, out.Bytes(),
+			[]string{"workspace", "root", "target_version", "mode", "ready"},
+			[]string{"active_version", "active_root", "warning", "private_sdks", "services"},
+		)
+		if svcs, ok := top["services"].([]any); ok && len(svcs) > 0 {
+			assertSubObjectKeys(t, svcs[0], "services[0]",
+				[]string{"alias", "path"},
+				[]string{"go_root"},
+			)
+		}
+	})
+
+	t.Run("stack go list", func(t *testing.T) {
+		var out bytes.Buffer
+		if err := Run(t.Context(), wsDir, []string{"stack", "go", "list", "--json"}, nil, &out, false); err != nil {
+			t.Fatalf("stack go list --json: %v\n%s", err, out.String())
+		}
+		assertJSONKeys(t, out.Bytes(),
+			[]string{"target_version"},
+			[]string{"active_root", "private_sdks", "local_sdks"},
+		)
+	})
+
+	t.Run("stack go env --format json", func(t *testing.T) {
+		var out bytes.Buffer
+		if err := Run(t.Context(), wsDir, []string{"stack", "go", "env", "--format", "json"}, nil, &out, false); err != nil {
+			t.Fatalf("stack go env --format json: %v\n%s", err, out.String())
+		}
+		assertJSONKeys(t, out.Bytes(),
+			[]string{"version", "goroot", "bin_dir", "gotoolchain"},
+			nil,
+		)
+	})
+
 	t.Run("context workspace", func(t *testing.T) {
 		var out bytes.Buffer
 		if err := Run(t.Context(), wsDir, []string{"context", "--json"}, nil, &out, false); err != nil {
@@ -377,6 +416,8 @@ func TestUnifiedBoolFlagParsing(t *testing.T) {
 		{"stack routes", wsDir, []string{"stack", "routes"}},
 		{"stack context", wsDir, []string{"stack", "context"}},
 		{"stack check", wsDir, []string{"stack", "check"}},
+		{"stack go status", wsDir, []string{"stack", "go", "status"}},
+		{"stack go list", wsDir, []string{"stack", "go", "list"}},
 		{"stack proto status", wsDir, []string{"stack", "proto", "status"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -429,6 +470,8 @@ func TestUnifiedBoolFlagParsing(t *testing.T) {
 		{"stack deps sync --no-tidy", wsDir, []string{"stack", "deps", "sync", "--no-tidy=maybe"}, "--no-tidy"},
 		{"stack link --static", wsDir, []string{"stack", "link", "order", "user", "--static=maybe"}, "--static"},
 		{"stack proto sync --dry-run", wsDir, []string{"stack", "proto", "sync", "--dry-run=maybe"}, "--dry-run"},
+		{"stack sync --no-go", wsDir, []string{"stack", "sync", "--no-go=maybe"}, "--no-go"},
+		{"stack go clean --all", wsDir, []string{"stack", "go", "clean", "--all=maybe"}, "--all"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var out bytes.Buffer

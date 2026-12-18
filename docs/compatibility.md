@@ -29,7 +29,7 @@
 
 ## 3. `--json` 输出契约
 
-以下 11 个命令提供稳定机器可读 JSON 输出，且均由 `internal/cli/json_contract_test.go` 进行契约回归保护：
+以下 14 个命令提供稳定机器可读 JSON 输出，且均由 `internal/cli/json_contract_test.go` 进行契约回归保护：
 
 | 命令 | 顶层核心字段 |
 | --- | --- |
@@ -43,6 +43,9 @@
 | `goairix stack routes --json` | `workspace`, `gateway_enabled`, `gateway_listen`, `gateway_discovery`, `gateway_config_mode`, `http_routes[]`, `endpoints[]`, `grpc_edges[]` |
 | `goairix stack check --json` | `workspace`, `services[]`, `dep_drifts[]` |
 | `goairix stack proto status --json` | `workspace`, `go_work`, `providers[]`, `consumers[]` |
+| `goairix stack go status --json` | `workspace`, `root`, `target_version`, `mode`, `active_version`, `active_root`, `ready`, `warning`, `private_sdks[]`, `services[]` |
+| `goairix stack go list --json` | `target_version`, `active_root`, `private_sdks[]`, `local_sdks[]` |
+| `goairix stack go env --format json` | `version`, `goroot`, `bin_dir`, `gotoolchain` |
 | `goairix stack env <alias\|gateway> --format json` | `alias`, `work_dir`, `config_path`, `args`, `ports`, `listen`, `env` |
 
 **兼容保证**：在 `v1.x` 内绝不删除或修改既有字段名称与数据类型；仅允许以向后兼容方式追加新字段（调用方应忽略未知字段）。

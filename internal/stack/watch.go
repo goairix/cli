@@ -381,12 +381,9 @@ func ResolveServiceGo(ctx context.Context, serviceDir string) (string, error) {
 	platform := runtime.GOOS + "-" + runtime.GOARCH
 	targetVer := minimumGo
 	wsRoot := ""
-	for _, base := range []string{serviceDir, filepath.Dir(serviceDir)} {
-		if m, err := Load(base); err == nil {
-			wsRoot = base
-			targetVer = m.EffectiveGoVersion()
-			break
-		}
+	if foundRoot, m, ok := findWorkspaceRoot(serviceDir); ok {
+		wsRoot = foundRoot
+		targetVer = m.EffectiveGoVersion()
 	}
 	satisfiesTarget := func(goRoot string) bool {
 		if !hasGoBinary(goRoot) {
@@ -395,10 +392,8 @@ func ResolveServiceGo(ctx context.Context, serviceDir string) (string, error) {
 		if wsRoot == "" {
 			return true
 		}
-		if sdk, err := InspectGoSDK(ctx, goRoot); err == nil {
-			return version.Compare(sdk.Version, targetVer) >= 0
-		}
-		return true
+		sdk, err := InspectGoSDK(ctx, goRoot)
+		return err == nil && version.Compare(sdk.Version, targetVer) >= 0
 	}
 	if goRoot := readLocalToolchainGoRoot(serviceDir); satisfiesTarget(goRoot) {
 		return goRoot, nil
@@ -418,13 +413,17 @@ func ResolveServiceGo(ctx context.Context, serviceDir string) (string, error) {
 			}
 		}
 	}
-	for _, base := range []string{serviceDir, filepath.Dir(serviceDir)} {
+	bases := []string{serviceDir, filepath.Dir(serviceDir)}
+	if wsRoot != "" && !slices.Contains(bases, wsRoot) {
+		bases = append(bases, wsRoot)
+	}
+	for _, base := range bases {
 		candidate := filepath.Join(base, ".go", targetVer+"."+platform)
 		if hasGoBinary(candidate) {
 			return candidate, nil
 		}
 		for _, sdk := range ListPrivateStackSDKs(ctx, base) {
-			if sdk.Version == "" || version.Compare(sdk.Version, targetVer) >= 0 {
+			if sdk.Version != "" && version.Compare(sdk.Version, targetVer) >= 0 {
 				return sdk.Root, nil
 			}
 		}

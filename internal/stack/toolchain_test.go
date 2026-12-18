@@ -5,6 +5,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"compress/gzip"
+	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
@@ -366,5 +367,117 @@ func TestOrderURLsByDirectSpeedPicksFastest(t *testing.T) {
 	ordered, ok := orderURLsByDirectSpeed(t.Context(), []string{slow.URL, fast.URL})
 	if !ok || len(ordered) != 2 || ordered[0] != fast.URL || ordered[1] != slow.URL {
 		t.Fatalf("orderURLsByDirectSpeed = %v, ok=%v; want [%s %s]", ordered, ok, fast.URL, slow.URL)
+	}
+}
+
+func TestUseWorkspaceGoDoesNotMutateManifestOnFailure(t *testing.T) {
+	parent := t.TempDir()
+	if err := Init(parent, Manifest{
+		SchemaVersion: CurrentSchemaVersion,
+		Name:          "atomic",
+		GoVersion:     "1.26.11",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	ws := filepath.Join(parent, "atomic")
+	canceled, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := UseWorkspaceGo(canceled, ws, "1.99.9", nil); err == nil {
+		t.Fatal("expected UseWorkspaceGo with canceled context to fail")
+	}
+	m, err := Load(ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.GoVersion != "1.26.11" {
+		t.Fatalf("goairix.stack.yaml was mutated on failed UseWorkspaceGo: got %q, want 1.26.11", m.GoVersion)
+	}
+}
+
+func TestNestedServiceGoResolutionAndClean(t *testing.T) {
+	parent := t.TempDir()
+	if err := Init(parent, Manifest{
+		SchemaVersion: CurrentSchemaVersion,
+		Name:          "nested",
+		GoVersion:     "1.26.12",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	ws := filepath.Join(parent, "nested")
+	svcDir := filepath.Join(ws, "services", "order")
+	pack, err := scaffold.EmbeddedPack()
+	if err != nil {
+		t.Fatal(err)
+	}
+	proj, err := scaffold.NewProject(pack, "order", "example.com/nested/order", []string{"http"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	files, err := pack.Render(proj)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []string{".goairix.yaml", "go.mod", "configs/config.yaml", "main.go"} {
+		writeTestFile(t, filepath.Join(svcDir, f), string(files[f].Data))
+	}
+	writeTestFile(t, filepath.Join(ws, ManifestFile), `schemaVersion: 2
+name: nested
+goVersion: 1.26.12
+services:
+  order:
+    path: ./services/order
+    ports:
+      http: 18081
+`)
+
+	// WorkspaceTargetGoVersion must walk up from nested services/order to find goVersion 1.26.12.
+	if got := WorkspaceTargetGoVersion(svcDir); got != "go1.26.12" {
+		t.Fatalf("WorkspaceTargetGoVersion(%s) = %q, want go1.26.12", svcDir, got)
+	}
+
+	// SyncWorkspaceGoWork must reflect workspace goVersion 1.26.12 even when service go.mod is 1.26.11.
+	workPath, _, err := SyncWorkspaceGoWork(ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	workRaw, err := os.ReadFile(workPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(workRaw), "go 1.26.12") {
+		t.Fatalf("expected go.work to reflect workspace goVersion 1.26.12:\n%s", string(workRaw))
+	}
+
+	// Create a fake private SDK under .go/ and bind it; nested service must get $(CURDIR)/../../.go/...
+	platform := runtime.GOOS + "-" + runtime.GOARCH
+	sdkDir := filepath.Join(ws, ".go", "go1.26.12."+platform)
+	writeTestFile(t, filepath.Join(sdkDir, "bin", goExeName()), "stub")
+	if err := SyncServiceLocalGoConfigs(ws, sdkDir); err != nil {
+		t.Fatal(err)
+	}
+	mkRaw, err := os.ReadFile(filepath.Join(svcDir, ".goairix.local.mk"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantPrefix := "GO_ROOT := $(CURDIR)/../../.go/go1.26.12." + platform
+	if !strings.Contains(string(mkRaw), wantPrefix) {
+		t.Fatalf("expected relocatable nested GO_ROOT %q, got:\n%s", wantPrefix, string(mkRaw))
+	}
+
+	// CleanWorkspaceGo(..., true) must delete the SDK AND clean up stale .goairix.local.mk.
+	removed, err := CleanWorkspaceGo(t.Context(), ws, true)
+	if err != nil || len(removed) != 1 {
+		t.Fatalf("CleanWorkspaceGo(all=true) = %v, %v", removed, err)
+	}
+	if _, err := os.Stat(filepath.Join(svcDir, ".goairix.local.mk")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("expected stale .goairix.local.mk to be removed after CleanWorkspaceGo(all=true), err=%v", err)
+	}
+}
+
+func TestVerifyTreeDynamicFallbackRequiresGoBinary(t *testing.T) {
+	emptyDir := t.TempDir()
+	var dynamic goRelease
+	if err := dynamic.verifyTree(t.Context(), emptyDir); err == nil {
+		t.Fatal("expected verifyTree without .dirhash to reject empty directory missing bin/go")
 	}
 }

@@ -71,13 +71,13 @@ func RunDoctor(ctx context.Context, root string) DoctorReport {
 	tools = append(tools, probeTool(ctx, "git", true, []string{"--version"}, "install Git (Git for Windows on Windows)"))
 	// 3. Optional / dev-workflow tools.
 	tools = append(tools, probeTool(ctx, "wire", false, nil, "run `make init` or install github.com/google/wire/cmd/wire"))
-	tools = append(tools, probeGoTool(ctx, "golangci-lint", []string{"--version"},
+	tools = append(tools, probeGoTool(ctx, "golangci-lint", []string{"--version"}, targetGo,
 		"run `make init` to install golangci-lint v2",
-		"GOTOOLCHAIN="+minGoVersion+" go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@latest",
+		"GOTOOLCHAIN="+targetGo+" go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@latest",
 		""))
-	tools = append(tools, probeGoTool(ctx, "shadow", nil,
+	tools = append(tools, probeGoTool(ctx, "shadow", nil, targetGo,
 		"optional pre-commit analyzer; run `make init` or install golang.org/x/tools/go/analysis/passes/shadow/cmd/shadow",
-		"GOTOOLCHAIN="+minGoVersion+" go install golang.org/x/tools/go/analysis/passes/shadow/cmd/shadow@latest",
+		"GOTOOLCHAIN="+targetGo+" go install golang.org/x/tools/go/analysis/passes/shadow/cmd/shadow@latest",
 		"will block git pre-commit hook"))
 	tools = append(tools, probeTool(ctx, "buf", false, []string{"--version"}, "only needed for gRPC proto services; run `make init`"))
 	tools = append(tools, probeDocker(ctx))
@@ -111,27 +111,30 @@ func probeTool(ctx context.Context, name string, required bool, versionArgs []st
 	return tc
 }
 
-func probeGoTool(ctx context.Context, name string, versionArgs []string, missingHint, reinstallCmd, impact string) ToolCheck {
+func probeGoTool(ctx context.Context, name string, versionArgs []string, targetGo, missingHint, reinstallCmd, impact string) ToolCheck {
 	tc := probeTool(ctx, name, false, versionArgs, missingHint)
 	if !tc.OK || tc.Path == "" {
 		return tc
 	}
 	if info, err := buildinfo.ReadFile(tc.Path); err == nil && info.GoVersion != "" {
-		checkGoToolBuildVersion(&tc, info.GoVersion, reinstallCmd, impact)
+		checkGoToolBuildVersion(&tc, info.GoVersion, targetGo, reinstallCmd, impact)
 	}
 	return tc
 }
 
 // checkGoToolBuildVersion verifies that a Go-based static analyzer was compiled with at least
-// the Go minor language version targeted by generated Goairix projects (e.g. go1.26).
-func checkGoToolBuildVersion(tc *ToolCheck, builtWith, reinstallCmd, impact string) {
+// the Go minor language version targeted by the workspace or generated Goairix projects (e.g. go1.26).
+func checkGoToolBuildVersion(tc *ToolCheck, builtWith, targetGo, reinstallCmd, impact string) {
 	if !version.IsValid(builtWith) {
 		return
 	}
 	if tc.Version == "" {
 		tc.Version = "built with " + builtWith
 	}
-	targetLang := version.Lang(minGoVersion)
+	if targetGo == "" || !version.IsValid(targetGo) {
+		targetGo = minGoVersion
+	}
+	targetLang := version.Lang(targetGo)
 	if version.Compare(version.Lang(builtWith), targetLang) < 0 {
 		tc.OK = false
 		if impact != "" {

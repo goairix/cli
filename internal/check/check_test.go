@@ -296,7 +296,7 @@ func TestDoctorAndReportFormatters(t *testing.T) {
 
 func TestDoctorGoToolBuildVersionCheckAndBadges(t *testing.T) {
 	oldTool := ToolCheck{Name: "shadow", Path: "/usr/local/bin/shadow", OK: true}
-	checkGoToolBuildVersion(&oldTool, "go1.25.6", "GOTOOLCHAIN=go1.26.11 go install example/shadow@latest", "will block git pre-commit hook")
+	checkGoToolBuildVersion(&oldTool, "go1.25.6", minGoVersion, "GOTOOLCHAIN=go1.26.11 go install example/shadow@latest", "will block git pre-commit hook")
 	if oldTool.OK {
 		t.Fatalf("expected Go 1.25 built tool to be flagged not OK: %+v", oldTool)
 	}
@@ -305,9 +305,16 @@ func TestDoctorGoToolBuildVersionCheckAndBadges(t *testing.T) {
 	}
 
 	newTool := ToolCheck{Name: "shadow", Path: "/usr/local/bin/shadow", OK: true}
-	checkGoToolBuildVersion(&newTool, "go1.26.11", "unused", "unused")
+	checkGoToolBuildVersion(&newTool, "go1.26.11", minGoVersion, "unused", "unused")
 	if !newTool.OK || newTool.Version != "built with go1.26.11" {
 		t.Fatalf("expected Go 1.26 built tool to remain OK: %+v", newTool)
+	}
+
+	// Workspace targeting Go 1.27 must flag a Go 1.26 built analyzer.
+	wsTool := ToolCheck{Name: "golangci-lint", Path: "/usr/local/bin/golangci-lint", OK: true}
+	checkGoToolBuildVersion(&wsTool, "go1.26.11", "go1.27.0", "GOTOOLCHAIN=go1.27.0 go install example/lint@latest", "")
+	if wsTool.OK || !strings.Contains(wsTool.Hint, "go1.27") {
+		t.Fatalf("expected Go 1.26 tool to be flagged for go1.27.0 workspace: %+v", wsTool)
 	}
 
 	var out bytes.Buffer
