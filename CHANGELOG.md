@@ -2,6 +2,29 @@
 
 本项目遵循 [Semantic Versioning 2.0.0](https://semver.org/)，版本兼容承诺见 [docs/compatibility.md](docs/compatibility.md)。
 
+## [v1.1.0] - 2026-12-18
+
+聚焦**多微服务工作区 Go 工具链团队协同治理**、**IDE 零配置体验**与**本地中间件可用性修复**的功能增强版本。
+
+### Added
+- **工作区 Go 版本管理与团队对齐**：
+  - `goairix.stack.yaml` 新增 `goVersion` 字段，支持声明团队共享的目标 Go 版本（默认跟随最低版本 `1.26.11`），并支持按需从官方源动态校验下载任意官方 Go 版本（`>= 1.26.11`）。
+  - `goairix stack init` 新增 `--go-version`、`--go <stack|system|path>` 参数与交互式 Go SDK 选择，配置保存到机器本地 `.goairix/go.json` 后，后续 `stack service new` 自动沿用，无需重复选择。
+  - 新增 `goairix stack go [status|list|use|install|env|clean]` 子命令族与 Shell 补全，统一查看、切换、下载、导出环境变量与清理工作区私有 Go SDK，并将 `stack go status --json`、`stack go list --json`、`stack go env --format json` 纳入 14 个稳定 JSON 契约回归锁（见 [docs/compatibility.md](docs/compatibility.md)）。
+  - `goairix stack sync [--no-go]` 自动对齐团队 `git clone` 或 `git pull` 升级 `goVersion` 后的本机 Go SDK 及各服务 `.goairix.local.mk`；`doctor`、`stack context` 与工作区 `AGENTS.md` 同步感知工作区 `goVersion` 漂移。
+- **工作区 `go.work` 与 IDE 体验增强**：
+  - `SyncWorkspaceGoWork` 纳入托管 `gateway` 模块并自动对齐工作区 `goVersion`，`stack up` 不再静默吞掉 `go.work` 同步错误。
+  - `goairix stack ide` 自动将工作区 `GOROOT`、`GOTOOLCHAIN` 与 `GOPROXY` 无损合并写入 `.vscode/settings.json`、`.vscode/launch.json`、`.run/goairix-*.run.xml` 以及工作区根目录、`gateway/` 与各服务子目录的 `.idea/workspace.xml`，彻底避免被全局 `go env` 中的旧版 `GOTOOLCHAIN` 劫持。
+- **完整配置示例与 CI 护栏**：
+  - 新增全字段中文注释参考文件 [docs/goairix.stack.example.yaml](docs/goairix.stack.example.yaml)（附单测校验其合法性）。
+  - CI 新增 `integration-smoke` 集成烟测作业，Release 工作流新增 `workflow_dispatch` `skip_tests` 应急选项。
+
+### Fixed
+- 修复官方下架 `minio/minio:latest` 镜像导致本地 MinIO 底座无法拉取的问题，将默认镜像切换为多架构兼容的 `satantime/minio-server:RELEASE.2024-03-21T23-13-43Z`。
+- 修复 `stack go use <version>` 失败时提前改脏清单、`stack go env` 导出过期 SDK、`stack init --go` 交互调高 `goVersion` 绕过校验、嵌套服务目录（如 `services/order`）路径解析及 macOS 软链相对路径错位等问题。
+- 工作区 `.gitignore` 默认排除整个 `.idea/` 与 `.vscode/` 目录，热重载文件监听一并忽略 `.vscode`。
+- 修复 `tests/integration/module_test.go` 中 `wirecheck.GRPC` 缺少 `*config.Config` 注入参数的编译问题。
+
 ## [v1.0.0] - 2026-12-14
 
 **Goairix CLI 首个正式稳定版（GA）！**
