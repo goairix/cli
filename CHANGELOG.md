@@ -2,6 +2,13 @@
 
 本项目遵循 [Semantic Versioning 2.0.0](https://semver.org/)，版本兼容承诺见 [docs/compatibility.md](docs/compatibility.md)。
 
+## [v1.1.3] - 2026-12-18
+
+> 包含 `v1.1.1`（`gateway.routePrefix` 与 `stack gateway add|remove`）与 `v1.1.2`（GoLand `.idea/vcs.xml` 多仓库自动映射与 IDE 配置自动刷新）的全部变更，并修复了 Release 流水线测试。
+
+### Fixed
+- 修复 `tests/integration/testdata/terminal.py` 未适配 `stack init` 新增的「网关全局路由前缀（默认 `/v1`）」交互询问导致 CI 与 Release 流水线 `TestInteractiveTerminal` 超时失败的问题，并同步更新 `completion.py` 补全断言。
+
 ## [v1.1.2] - 2026-12-18
 
 ### Added
