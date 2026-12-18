@@ -53,4 +53,30 @@
 ## 提交与发布规范
 
 - 使用 Conventional Commits（`feat(...)`、`fix(...)`、`ci(...)`、`docs:`、`chore(release):`）。
-- 发版时同步更新 `internal/scaffold/project.go`（`Version`）、`internal/scaffold/templates/manifest.json`（`version`）与 `CHANGELOG.md`，运行 `make vet && make lint && make check-app-drift && make test` 及 `go run ./cmd/templatepack -tag <vX.Y.Z>` 校验一致后再打附注标签。
+- **发版前强制门禁（验证 GitHub CI & Release Workflow 可通过）**：
+  每次打版本 tag（`vX.Y.Z`）前，**必须逐项核对 `.github/workflows/release.yml`、`.github/workflows/ci.yml` 与 `.github/workflows/windows.yml` 的全部检查项**，确认全部通过后才能打标推送：
+  1. **版本元数据一致**：同步更新 `internal/scaffold/project.go`（`Version`）、`internal/scaffold/templates/manifest.json`（`version`）与 `CHANGELOG.md`。
+  2. **静态检查与模板零漂移**：
+     ```bash
+     make vet && make lint && make check-app-drift && make check-baseline
+     ```
+  3. **纯净 CI 环境单测与工作区集成测试**（屏蔽本机 Git 配置，模拟 GitHub Runner）：
+     ```bash
+     GOWORK=off GOTOOLCHAIN=auto GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 \
+       go test -race -count=1 ./internal/... ./cmd/... ./tests/stack/...
+     ```
+  4. **`tests/integration` 门禁（`release.yml` 会执行 `go test ./...`，`ci.yml` 会执行 `integration-smoke`）**：
+     - 只要修改了交互提问文案、CLI 子命令或 Shell 补全，**必须**同步检查并更新 `tests/integration/testdata/terminal.py` 与 `tests/integration/testdata/completion.py`；
+     - 必跑 PTY 终端与补全集成测试，并编译检查全部 `./tests/integration`（若涉及 `module add` / `add` / `upgrade` / 模板变更，须同时实跑对应集成测试）：
+       ```bash
+       GOWORK=off GOTOOLCHAIN=auto GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 \
+         go test -count=1 ./tests/integration -run '^(TestInteractiveTerminal|TestShellTabCompletion)$'
+       GOWORK=off GOTOOLCHAIN=auto go test -c -o /dev/null ./tests/integration
+       ```
+  5. **跨平台构建、模板包与 Release 脚本预检**（打附注 tag 后、推送前）：
+     ```bash
+     GOWORK=off GOTOOLCHAIN=auto GOOS=windows GOARCH=amd64 go build ./...
+     GOWORK=off GOTOOLCHAIN=auto go run ./cmd/templatepack -tag <vX.Y.Z> -o /tmp/goairix-templates-check.zip && rm -f /tmp/goairix-templates-check.zip
+     TAG=<vX.Y.Z> DRY_RUN=1 bash .github/scripts/release.sh resolve
+     ```
+  6. **推送顺序与不可变标签原则**：高风险或大改动建议先 `git push origin main` 确认 GitHub `CI`（含 `integration-smoke`）与 `Windows x64` 全绿后再推送 tag；严禁强行修改/覆盖已推送且被 `proxy.golang.org` 缓存的正式版 tag（发版失败一律以新补丁号重新发布）。
