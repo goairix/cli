@@ -2,6 +2,13 @@
 
 本项目遵循 [Semantic Versioning 2.0.0](https://semver.org/)，版本兼容承诺见 [docs/compatibility.md](docs/compatibility.md)。
 
+## [v1.1.1] - 2026-12-18
+
+### Added
+- `goairix.stack.yaml` 的 `gateway` 配置块新增 `routePrefix` 字段（如 `/v1`），合成网关运行时配置（`local` 与 `etcd` 模式）时自动写入 `server.route_prefix`，并联动展示在 `stack routes`、`stack routes --json`（新增可选 `gateway_route_prefix`）、`stack up` 启动摘要与工作区 `AGENTS.md`（含表格与拓扑树）。
+- `goairix stack init` 启用网关时交互询问全局路由前缀（默认 `/v1`，输入 `-` 不设前缀）。
+- 新增 `goairix stack gateway add|remove` 子命令与 Shell 补全，支持在已有工作区随时添加或移除本地托管网关（默认路由前缀 `/v1`，写入前自动规范化路径并校验目录冲突）。
+
 ## [v1.1.0] - 2026-12-18
 
 聚焦**多微服务工作区 Go 工具链团队协同治理**、**IDE 零配置体验**与**本地中间件可用性修复**的功能增强版本。
