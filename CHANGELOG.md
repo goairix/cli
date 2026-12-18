@@ -2,6 +2,12 @@
 
 本项目遵循 [Semantic Versioning 2.0.0](https://semver.org/)，版本兼容承诺见 [docs/compatibility.md](docs/compatibility.md)。
 
+## [v1.1.2] - 2026-12-18
+
+### Added
+- `goairix stack ide goland`（及 `all`）自动将工作区根目录、`gateway/` 与所有已检出业务服务 Git 仓库注册到 `.idea/vcs.xml`，避免 GoLand 将根目录 `.gitignore` 中的子服务仓库显示为褐色 ignored 目录并自动展示各仓库分支标签。
+- 新增 `RefreshExistingIDEConfigs` 自动刷新机制：当工作区已存在 `.idea/`、`.run/` 或 `.vscode/` 时，执行 `stack service new|add|remove`、`stack gateway add|remove`、`stack sync` 或 `stack up` 后会自动同步刷新 `.idea/vcs.xml`、`.run/goairix-*.run.xml`、`.idea/workspace.xml` 及 `.vscode/` 调试与工具链配置。
+
 ## [v1.1.1] - 2026-12-18
 
 ### Added
