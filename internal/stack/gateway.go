@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strings"
 
 	"github.com/goairix/cli/internal/locale"
 )
@@ -165,4 +166,85 @@ func SynthesizeGatewayConfig(p WorkspacePlan, ports AllocatedPorts) (fullYAML, r
 		return fullYAML, runtimeYAML, nil
 	}
 	return fullYAML, fullYAML, nil
+}
+
+// AddGateway enables and writes a managed local HTTP gateway into goairix.stack.yaml.
+// It fails if a gateway is already enabled in the workspace.
+func AddGateway(root string, g Gateway) error {
+	root, err := checkStackDirectory(root)
+	if err != nil {
+		return err
+	}
+	m, err := Load(root)
+	if err != nil {
+		return err
+	}
+	if m.GatewayEnabled() {
+		return locale.Errorf(
+			"gateway is already configured in %s (remove it first or edit %s directly)",
+			"%s 中已配置托管网关（请先执行 `goairix stack gateway remove` 或直接编辑 %s）",
+			ManifestFile, ManifestFile,
+		)
+	}
+	g.Enabled = true
+	if strings.TrimSpace(g.Path) == "" {
+		g.Path = "./gateway"
+	}
+	if strings.TrimSpace(g.Listen) == "" {
+		g.Listen = DefaultGatewayListen
+	}
+	rp, err := NormalizeGatewayRoutePrefix(g.RoutePrefix)
+	if err != nil {
+		return err
+	}
+	g.RoutePrefix = rp
+	if strings.TrimSpace(g.Discovery) == "" {
+		if m.EtcdEnabled() {
+			g.Discovery = "registry"
+		} else {
+			g.Discovery = "static"
+		}
+	}
+	if strings.TrimSpace(g.ConfigMode) == "" {
+		if m.EtcdEnabled() {
+			g.ConfigMode = "etcd"
+		} else {
+			g.ConfigMode = "local"
+		}
+	}
+	m.Gateway = &g
+	if err := saveManifest(root, m); err != nil {
+		return err
+	}
+	if sr, err := os.OpenRoot(root); err == nil {
+		defer func() { _ = sr.Close() }()
+		if rel, rerr := cloneDestination(root, g.source().Path); rerr == nil {
+			_ = ignoreNewService(sr, rel, false)
+		}
+	}
+	_, _, _ = SyncWorkspaceGoWork(root)
+	_ = SyncWorkspaceAgentDocs(root)
+	return nil
+}
+
+// RemoveGateway disables/removes the managed HTTP gateway from goairix.stack.yaml (keeping source directory on disk).
+func RemoveGateway(root string) error {
+	root, err := checkStackDirectory(root)
+	if err != nil {
+		return err
+	}
+	m, err := Load(root)
+	if err != nil {
+		return err
+	}
+	if !m.GatewayEnabled() {
+		return locale.Errorf("no gateway is configured in %s", "%s 中未配置托管网关", ManifestFile)
+	}
+	m.Gateway = nil
+	if err := saveManifest(root, m); err != nil {
+		return err
+	}
+	_, _, _ = SyncWorkspaceGoWork(root)
+	_ = SyncWorkspaceAgentDocs(root)
+	return nil
 }

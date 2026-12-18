@@ -24,9 +24,10 @@ import (
 )
 
 const (
-	ManifestFile         = "goairix.stack.yaml"
-	CurrentSchemaVersion = 2
-	DefaultGatewayListen = "127.0.0.1:8080"
+	ManifestFile              = "goairix.stack.yaml"
+	CurrentSchemaVersion      = 2
+	DefaultGatewayListen      = "127.0.0.1:8080"
+	DefaultGatewayRoutePrefix = "/v1"
 )
 
 // Manifest describes a local multi-service development workspace.

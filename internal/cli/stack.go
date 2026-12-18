@@ -26,6 +26,7 @@ const stackHelpZH = `用法：goairix stack <命令>
   service add <路径>     登记已有服务
   service new <名称>     创建服务并登记
   service remove <别名>  从清单移除服务登记（保留源码目录）
+  gateway add|remove     为工作区启用或移除本地托管 HTTP 网关（默认路由前缀 /v1）
   sync [--no-go]         拉齐缺失的 Git 仓库、Go 工具链（.go/ 或本机绑定）、go.work 与 AGENTS.md
   up [别名...]           启动本地开发工作区（支持 --exclude 跳过服务供 IDE 调试，--watch 开启热重载）
   restart <别名|gateway> 重新编译并重启单个服务或托管网关
@@ -49,7 +50,7 @@ const stackHelpZH = `用法：goairix stack <命令>
   proto status|sync      查看全工作区 Proto 契约版本状态并同步调用方 go.mod
   down [--clean]         停止工作区进程与本地底座（--clean 同时清理本地数据）`
 
-const stackUsage = "goairix stack init <name> | service add|new|remove | sync | up [alias...] [--exclude <list>] [--watch] | restart <alias|gateway> | logs [target] | status [--json] | routes [--json] | context [--json] | dash [alias...] | ide <vscode|goland|all> [--open] | open [target] | shell <postgres|mysql|redis> [alias] | env <alias|gateway> | test|lint|gen [alias...] | go [status|list|use|install|env|clean] | check [--json] | upgrade [--dry-run] [alias...] | deps sync [--dry-run] [alias...] | link [<caller> <peer>] [--static] [--unlink] | proto status|sync | down [--clean]"
+const stackUsage = "goairix stack init <name> | service add|new|remove | gateway add|remove | sync | up [alias...] [--exclude <list>] [--watch] | restart <alias|gateway> | logs [target] | status [--json] | routes [--json] | context [--json] | dash [alias...] | ide <vscode|goland|all> [--open] | open [target] | shell <postgres|mysql|redis> [alias] | env <alias|gateway> | test|lint|gen [alias...] | go [status|list|use|install|env|clean] | check [--json] | upgrade [--dry-run] [alias...] | deps sync [--dry-run] [alias...] | link [<caller> <peer>] [--static] [--unlink] | proto status|sync | down [--clean]"
 
 func stackCommand(ctx context.Context, lang locale.Language, root string, args []string, in io.Reader, out io.Writer, tty bool) error {
 	help := lang.Text(stackUsage, stackHelpZH)
@@ -280,6 +281,114 @@ func stackCommand(ctx context.Context, lang locale.Language, root string, args [
 		}
 		_, err := fmt.Fprintf(out, lang.Text("Registered service %s in %s\n", "已将服务 %s 登记到 %s\n"), args[2], stack.ManifestFile)
 		return err
+	case "gateway":
+		if len(args) < 2 {
+			return errors.New(commandUsage(lang, "stack gateway"))
+		}
+		switch args[1] {
+		case "remove":
+			if len(args) != 2 {
+				return errors.New(commandUsage(lang, "stack gateway remove"))
+			}
+			if err := stack.RemoveGateway(root); err != nil {
+				return err
+			}
+			_, err := fmt.Fprintf(out, lang.Text("Removed gateway from %s (source directory kept on disk)\n", "已从 %s 移除托管网关配置（本地源码目录已保留）\n"), stack.ManifestFile)
+			return err
+		case "add":
+			f := flag.NewFlagSet("stack gateway add", flag.ContinueOnError)
+			gwPath := f.String("path", "", lang.Text("gateway source directory (default ./gateway)", "网关源码目录（默认 ./gateway）"))
+			listen := f.String("listen", "", lang.Text("gateway listen address (default 127.0.0.1:8080)", "网关监听地址（默认 127.0.0.1:8080）"))
+			routePrefix := f.String("route-prefix", "", lang.Text("global entry route prefix (default /v1; pass '-' or '' for none)", "全局入口路由前缀（默认 /v1；传 '-' 或 '' 表示不设前缀）"))
+			discovery := f.String("discovery", "", lang.Text("upstream discovery mode: static or registry", "上游发现模式：static 或 registry"))
+			configMode := f.String("config-mode", "", lang.Text("gateway config mode: local or etcd", "网关配置模式：local 或 etcd"))
+			repo := f.String("repo", "", lang.Text("custom gateway git repository URL", "自定义网关 Git 仓库地址"))
+			branch := f.String("branch", "", lang.Text("branch to clone for custom gateway repo", "自定义网关仓库分支"))
+			if err := parseFlags(f, args[2:], lang, out); err != nil {
+				return err
+			}
+			if f.NArg() != 0 {
+				return errors.New(commandUsage(lang, "stack gateway add"))
+			}
+			seen := map[string]bool{}
+			f.Visit(func(fl *flag.Flag) { seen[fl.Name] = true })
+
+			m, err := stack.Load(root)
+			if err != nil {
+				return err
+			}
+			if m.GatewayEnabled() {
+				return locale.Errorf(
+					"gateway is already configured in %s (remove it first or edit %s directly)",
+					"%s 中已配置托管网关（请先执行 `goairix stack gateway remove` 或直接编辑 %s）",
+					stack.ManifestFile, stack.ManifestFile,
+				)
+			}
+			g := stack.Gateway{
+				Enabled:    true,
+				Path:       strings.TrimSpace(*gwPath),
+				Repo:       strings.TrimSpace(*repo),
+				Branch:     strings.TrimSpace(*branch),
+				Listen:     strings.TrimSpace(*listen),
+				Discovery:  strings.TrimSpace(*discovery),
+				ConfigMode: strings.TrimSpace(*configMode),
+			}
+			if seen["route-prefix"] {
+				rp, err := parseGatewayRoutePrefixInput(*routePrefix)
+				if err != nil {
+					return err
+				}
+				g.RoutePrefix = rp
+			}
+			if tty {
+				if !seen["path"] {
+					g.Path = prompts.ask(lang.Text("Gateway source directory", "网关源码目录"), "./gateway")
+				}
+				if !seen["listen"] {
+					g.Listen = prompts.askGatewayListen(stack.DefaultGatewayListen)
+				}
+				if !seen["route-prefix"] {
+					g.RoutePrefix = prompts.askGatewayRoutePrefix(stack.DefaultGatewayRoutePrefix)
+				}
+				if m.EtcdEnabled() {
+					if !seen["discovery"] {
+						g.Discovery = prompts.askValidated(lang.Text("Gateway upstream discovery (static/registry)", "网关上游发现模式（static 静态 / registry 注册发现）"), "registry", func(v string) (string, error) {
+							if v != "static" && v != "registry" {
+								return "", locale.Errorf("invalid discovery mode %q (enter static or registry)", "发现模式 %q 无效（请输入 static 或 registry）", v)
+							}
+							return v, nil
+						})
+					}
+					if !seen["config-mode"] {
+						g.ConfigMode = prompts.askValidated(lang.Text("Gateway config mode (etcd/local)", "网关配置模式（etcd 同步到本地 etcd / local 本地文件）"), "etcd", func(v string) (string, error) {
+							if v != "etcd" && v != "local" {
+								return "", locale.Errorf("invalid config mode %q (enter etcd or local)", "配置模式 %q 无效（请输入 etcd 或 local）", v)
+							}
+							return v, nil
+						})
+					}
+				}
+				if prompts.err != nil {
+					return prompts.err
+				}
+			} else if !seen["route-prefix"] {
+				g.RoutePrefix = stack.DefaultGatewayRoutePrefix
+			}
+			if err := stack.AddGateway(root, g); err != nil {
+				return err
+			}
+			prefixInfo := ""
+			if rp := g.EffectiveRoutePrefix(); rp != "" {
+				prefixInfo = fmt.Sprintf(" (routePrefix=%s)", rp)
+			}
+			_, err = fmt.Fprintf(out, lang.Text(
+				"Added gateway to %s%s. Run `goairix stack up` or `goairix stack sync` to fetch and start it.\n",
+				"已将托管网关添加到 %s%s。运行 `goairix stack up` 或 `goairix stack sync` 即可自动拉取并启动。\n",
+			), stack.ManifestFile, prefixInfo)
+			return err
+		default:
+			return errors.New(commandUsage(lang, "stack gateway"))
+		}
 	case "sync":
 		noGo := false
 		for _, a := range args[1:] {
@@ -899,23 +1008,44 @@ func parseInitGoSelection(ctx context.Context, raw, targetVer string) (stack.Wor
 	}
 }
 
+func parseGatewayRoutePrefixInput(raw string) (string, error) {
+	v := strings.TrimSpace(raw)
+	if v == "" || v == "-" || strings.EqualFold(v, "none") {
+		return "", nil
+	}
+	return stack.NormalizeGatewayRoutePrefix(v)
+}
+
+func (p *stackPrompts) askGatewayListen(fallback string) string {
+	return p.askValidated(p.lang.Text("Gateway listen address", "网关监听地址"), fallback, func(v string) (string, error) {
+		host, portStr, err := net.SplitHostPort(v)
+		if err != nil || host == "" {
+			return "", locale.Errorf("invalid listen address %q (expected host:port, e.g. 127.0.0.1:8080)", "监听地址 %q 无效（需要 主机:端口 格式，例如 127.0.0.1:8080）", v)
+		}
+		port, err := strconv.Atoi(portStr)
+		if err != nil || port < 1 || port > 65535 {
+			return "", locale.Errorf("invalid listen port in %q (must be 1-65535)", "监听地址 %q 中的端口无效（范围 1-65535）", v)
+		}
+		return v, nil
+	})
+}
+
+func (p *stackPrompts) askGatewayRoutePrefix(fallback string) string {
+	return p.askValidated(
+		p.lang.Text("Gateway global route prefix (e.g. /v1, '-' for none)", "网关全局路由前缀（如 /v1，输入 - 表示不设前缀）"),
+		fallback,
+		parseGatewayRoutePrefixInput,
+	)
+}
+
 func (p *stackPrompts) initStack(m *stack.Manifest, infraFromFlag, goFromFlag bool) (*stack.WorkspaceGoConfig, error) {
 	if p.yes(p.lang.Text("Enable local HTTP gateway?", "启用本地托管 HTTP 网关？"), true) {
 		g := &stack.Gateway{
-			Enabled: true,
-			Path:    p.ask(p.lang.Text("Gateway source directory", "网关源码目录"), "./gateway"),
-			Listen: p.askValidated(p.lang.Text("Gateway listen address", "网关监听地址"), stack.DefaultGatewayListen, func(v string) (string, error) {
-				host, portStr, err := net.SplitHostPort(v)
-				if err != nil || host == "" {
-					return "", locale.Errorf("invalid listen address %q (expected host:port, e.g. 127.0.0.1:8080)", "监听地址 %q 无效（需要 主机:端口 格式，例如 127.0.0.1:8080）", v)
-				}
-				port, err := strconv.Atoi(portStr)
-				if err != nil || port < 1 || port > 65535 {
-					return "", locale.Errorf("invalid listen port in %q (must be 1-65535)", "监听地址 %q 中的端口无效（范围 1-65535）", v)
-				}
-				return v, nil
-			}),
-			Discovery: "static",
+			Enabled:     true,
+			Path:        p.ask(p.lang.Text("Gateway source directory", "网关源码目录"), "./gateway"),
+			Listen:      p.askGatewayListen(stack.DefaultGatewayListen),
+			RoutePrefix: p.askGatewayRoutePrefix(stack.DefaultGatewayRoutePrefix),
+			Discovery:   "static",
 		}
 		m.Gateway = g
 	}

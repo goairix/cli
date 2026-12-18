@@ -191,6 +191,26 @@ var commandSpecs = map[string]commandSpec{
 		usage:        locale.Message{En: "goairix stack service remove <alias>", Zh: "goairix stack service remove <服务别名>"},
 		trailingHelp: true,
 	},
+	"stack gateway": {
+		usage: locale.Message{En: "goairix stack gateway add [...] | remove", Zh: "goairix stack gateway add [...] | remove，使用 --help 查看选项"},
+	},
+	"stack gateway add": {
+		usage:        locale.Message{En: "goairix stack gateway add [--path ./gateway] [--listen 127.0.0.1:8080] [--route-prefix /v1] [--discovery static|registry] [--config-mode local|etcd] [--repo <url> --branch <branch>]", Zh: "goairix stack gateway add [--path ./gateway] [--listen 127.0.0.1:8080] [--route-prefix /v1] [--discovery static|registry] [--config-mode local|etcd] [--repo <仓库地址> --branch <分支>]"},
+		trailingHelp: true,
+		options: []optionSpec{
+			{name: "-path", takesVal: true},
+			{name: "-listen", takesVal: true},
+			{name: "-route-prefix", takesVal: true},
+			{name: "-discovery", takesVal: true},
+			{name: "-config-mode", takesVal: true},
+			{name: "-repo", takesVal: true},
+			{name: "-branch", takesVal: true},
+		},
+	},
+	"stack gateway remove": {
+		usage:        locale.Message{En: "goairix stack gateway remove", Zh: "goairix stack gateway remove"},
+		trailingHelp: true,
+	},
 	"stack sync": {
 		usage:        locale.Message{En: "goairix stack sync [--no-go]", Zh: "goairix stack sync [--no-go]"},
 		trailingHelp: true,

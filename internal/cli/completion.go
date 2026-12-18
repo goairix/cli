@@ -158,6 +158,12 @@ func writeCompletions(root string, words []string, out io.Writer) error {
 			candidates = []string{":files"}
 		case "--format":
 			candidates = []string{"shell", "env", "json"}
+		case "--discovery":
+			candidates = []string{"static", "registry"}
+		case "--config-mode":
+			candidates = []string{"local", "etcd"}
+		case "--path":
+			candidates = []string{":directories"}
 		case "--go":
 			candidates = []string{"stack", "system"}
 		case "--infra":

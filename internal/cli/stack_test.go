@@ -108,8 +108,8 @@ func TestStackInitPortableGatewayPath(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			var out bytes.Buffer
-			// yes (gateway) -> path -> default listen -> no (etcd) -> empty middlewares -> empty prefix -> empty goproxy -> empty goVersion -> stack Go
-			answers := "yes\n" + input + "\n\nno\n\n\n\n\n0\n"
+			// yes (gateway) -> path -> default listen -> default routePrefix (/v1) -> no (etcd) -> empty middlewares -> empty prefix -> empty goproxy -> empty goVersion -> stack Go
+			answers := "yes\n" + input + "\n\n\nno\n\n\n\n\n0\n"
 			if err := Run(t.Context(), parent, []string{"stack", "init", name}, strings.NewReader(answers), &out, true); err != nil {
 				t.Fatal(err)
 			}
@@ -118,8 +118,8 @@ func TestStackInitPortableGatewayPath(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if m.Gateway == nil || m.Gateway.Path != "src/edge" {
-				t.Errorf("gateway = %+v, want path src/edge", m.Gateway)
+			if m.Gateway == nil || m.Gateway.Path != "src/edge" || m.Gateway.RoutePrefix != "/v1" {
+				t.Errorf("gateway = %+v, want path src/edge routePrefix /v1", m.Gateway)
 			}
 			ignore, err := os.ReadFile(filepath.Join(dir, ".gitignore"))
 			if err != nil || !strings.Contains(string(ignore), "\n/src/edge/\n") {
@@ -139,10 +139,10 @@ func TestStackInitWizardSetsGatewayConfigMode(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			parent := t.TempDir()
 			var out bytes.Buffer
-			// gateway: yes -> default path -> default listen
+			// gateway: yes -> default path -> default listen -> default routePrefix (/v1)
 			// etcd: yes -> ui: no
 			// gateway discovery: registry -> configMode: tc.answer -> middlewares: empty -> prefix: empty -> goproxy: empty -> goVersion: empty -> stack Go
-			answers := "yes\n\n\nyes\nno\nregistry\n" + tc.answer + "\n\n\n\n\n0\n"
+			answers := "yes\n\n\n\nyes\nno\nregistry\n" + tc.answer + "\n\n\n\n\n0\n"
 			if err := Run(t.Context(), parent, []string{"stack", "init", "shop"}, strings.NewReader(answers), &out, true); err != nil {
 				t.Fatal(err)
 			}
@@ -517,12 +517,12 @@ func TestInteractivePromptsRetryInvalidInputs(t *testing.T) {
 	t.Run("stack-init-invalid-fields-recover", func(t *testing.T) {
 		parent := t.TempDir()
 		var out bytes.Buffer
-		// gateway: maybe (invalid) -> yes -> path: default -> listen: bad (invalid) -> 127.0.0.1:8080
+		// gateway: maybe (invalid) -> yes -> path: default -> listen: bad (invalid) -> 127.0.0.1:8080 -> routePrefix: bad (invalid) -> /v2
 		// etcd: yes -> ui: no
 		// discovery: nope (invalid) -> registry -> configMode: nope (invalid) -> etcd
 		// middlewares: badmw (invalid) -> postgres,redis -> customize: no -> prefix: "" -> goproxy: ftp://bad (invalid) -> https://goproxy.cn,direct
 		// goVersion: 1.25.0 (invalid) -> 1.26.12 -> selectGo: 0 (stack .go/)
-		answers := "maybe\nyes\n\nbad\n127.0.0.1:8080\nyes\nno\nnope\nregistry\nnope\netcd\nbadmw\npostgres,redis\nno\n\nftp://bad\nhttps://goproxy.cn,direct\n1.25.0\n1.26.12\n0\n"
+		answers := "maybe\nyes\n\nbad\n127.0.0.1:8080\nbad\n/v2\nyes\nno\nnope\nregistry\nnope\netcd\nbadmw\npostgres,redis\nno\n\nftp://bad\nhttps://goproxy.cn,direct\n1.25.0\n1.26.12\n0\n"
 		if err := Run(t.Context(), parent, []string{"stack", "init", "shop", "--lang=zh"}, strings.NewReader(answers), &out, true); err != nil {
 			t.Fatalf("expected recovery in stack init, got err=%v\nout=%s", err, out.String())
 		}
@@ -530,7 +530,7 @@ func TestInteractivePromptsRetryInvalidInputs(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if m.Gateway == nil || m.Gateway.Listen != "127.0.0.1:8080" || m.Gateway.Discovery != "registry" || m.Gateway.ConfigMode != "etcd" || m.GoProxy != "https://goproxy.cn,direct" || m.GoVersion != "1.26.12" || !m.PostgresLocal() || !m.RedisLocal() {
+		if m.Gateway == nil || m.Gateway.Listen != "127.0.0.1:8080" || m.Gateway.RoutePrefix != "/v2" || m.Gateway.Discovery != "registry" || m.Gateway.ConfigMode != "etcd" || m.GoProxy != "https://goproxy.cn,direct" || m.GoVersion != "1.26.12" || !m.PostgresLocal() || !m.RedisLocal() {
 			t.Fatalf("unexpected manifest: %+v", m)
 		}
 		if !stack.HasConfiguredWorkspaceGo(filepath.Join(parent, "shop")) {
@@ -832,6 +832,56 @@ func TestInteractivePromptsRetryInvalidInputs(t *testing.T) {
 		}
 		if _, statErr := os.Stat(filepath.Join(parent, "mismatch")); !os.IsNotExist(statErr) {
 			t.Fatalf("workspace directory should not be created when --go fails final validation")
+		}
+	})
+
+	t.Run("stack-gateway-add-and-remove", func(t *testing.T) {
+		parent := t.TempDir()
+		var out bytes.Buffer
+		if err := Run(t.Context(), parent, []string{"stack", "init", "gwops", "--infra", "etcd"}, nil, &out, false); err != nil {
+			t.Fatal(err)
+		}
+		ws := filepath.Join(parent, "gwops")
+
+		// Non-interactive `stack gateway add` defaults to routePrefix=/v1, discovery=registry, configMode=etcd.
+		out.Reset()
+		if err := Run(t.Context(), ws, []string{"stack", "gateway", "add"}, nil, &out, false); err != nil {
+			t.Fatalf("stack gateway add failed: %v\n%s", err, out.String())
+		}
+		m, err := stack.Load(ws)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if m.Gateway == nil || !m.Gateway.Enabled || m.Gateway.RoutePrefix != "/v1" || m.Gateway.Discovery != "registry" || m.Gateway.ConfigMode != "etcd" {
+			t.Fatalf("unexpected gateway after add: %+v", m.Gateway)
+		}
+		// Duplicate add must fail cleanly.
+		if err := Run(t.Context(), ws, []string{"stack", "gateway", "add"}, nil, &out, false); err == nil {
+			t.Fatal("expected duplicate stack gateway add to fail")
+		}
+
+		// Remove gateway.
+		out.Reset()
+		if err := Run(t.Context(), ws, []string{"stack", "gateway", "remove"}, nil, &out, false); err != nil {
+			t.Fatalf("stack gateway remove failed: %v\n%s", err, out.String())
+		}
+		m, err = stack.Load(ws)
+		if err != nil || m.GatewayEnabled() {
+			t.Fatalf("expected gateway removed, got %+v err=%v", m.Gateway, err)
+		}
+
+		// Interactive add with '-' clears routePrefix.
+		out.Reset()
+		answers := "\n127.0.0.1:9080\n-\nstatic\nlocal\n"
+		if err := Run(t.Context(), ws, []string{"stack", "gateway", "add", "--lang=zh"}, strings.NewReader(answers), &out, true); err != nil {
+			t.Fatalf("interactive stack gateway add failed: %v\n%s", err, out.String())
+		}
+		m, err = stack.Load(ws)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if m.Gateway == nil || m.Gateway.Listen != "127.0.0.1:9080" || m.Gateway.RoutePrefix != "" || m.Gateway.Discovery != "static" || m.Gateway.ConfigMode != "local" {
+			t.Fatalf("unexpected gateway after interactive add: %+v", m.Gateway)
 		}
 	})
 }

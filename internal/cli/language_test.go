@@ -167,9 +167,9 @@ func TestChineseCommandHelpAndErrors(t *testing.T) {
 }
 
 func TestInitSelectsManagedGatewaySource(t *testing.T) {
-	for _, tc := range []struct{ name, inputs, path, listen string }{
-		{"default", "\n\n", "./gateway", "127.0.0.1:8080"},
-		{"custom", "edge\n127.0.0.1:18080\n", "edge", "127.0.0.1:18080"},
+	for _, tc := range []struct{ name, inputs, path, listen, prefix string }{
+		{"default", "\n\n\n", "./gateway", "127.0.0.1:8080", "/v1"},
+		{"custom", "edge\n127.0.0.1:18080\n/api\n", "edge", "127.0.0.1:18080", "/api"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
@@ -183,7 +183,7 @@ func TestInitSelectsManagedGatewaySource(t *testing.T) {
 				t.Fatal(err)
 			}
 			g := m.Gateway
-			if g == nil || !g.Enabled || g.Path != tc.path || g.Listen != tc.listen || !strings.Contains(out.String(), "网关源码目录") {
+			if g == nil || !g.Enabled || g.Path != tc.path || g.Listen != tc.listen || g.RoutePrefix != tc.prefix || !strings.Contains(out.String(), "网关源码目录") {
 				t.Fatal(g, out.String())
 			}
 		})
