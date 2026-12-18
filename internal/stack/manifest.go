@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"go/version"
 	"io"
 	"net"
 	"net/url"
@@ -32,6 +33,7 @@ const (
 type Manifest struct {
 	SchemaVersion  int                `yaml:"schemaVersion"`
 	Name           string             `yaml:"name"`
+	GoVersion      string             `yaml:"goVersion,omitempty"`
 	GoModulePrefix string             `yaml:"goModulePrefix,omitempty"`
 	GoProxy        string             `yaml:"goProxy,omitempty"`
 	Infra          *Infra             `yaml:"infra,omitempty"`
@@ -223,6 +225,32 @@ func ValidateDatabaseName(name string) error {
 		return locale.Errorf("invalid database name %q (use letters, digits, underscores, or hyphens, starting with a letter or underscore)", "数据库名 %q 无效（仅支持字母、数字、下划线或短横线，且须以字母或下划线开头）", name)
 	}
 	return nil
+}
+
+// NormalizeGoVersion validates and normalizes an optional Go version string (e.g. "1.26.11" or "go1.26.11")
+// to its canonical manifest form without the "go" prefix (e.g. "1.26.11"). Empty input returns "".
+func NormalizeGoVersion(raw string) (string, error) {
+	v := strings.TrimSpace(raw)
+	if v == "" {
+		return "", nil
+	}
+	v = strings.TrimPrefix(v, "go")
+	goVer := "go" + v
+	if !version.IsValid(goVer) {
+		return "", locale.Errorf("invalid goVersion %q (expected e.g. %s)", "goVersion %q 无效（例如 %s）", raw, strings.TrimPrefix(minimumGo, "go"))
+	}
+	if version.Compare(goVer, minimumGo) < 0 {
+		return "", locale.Errorf("goVersion %q is below minimum required %s", "goVersion %q 低于最低要求版本 %s", raw, strings.TrimPrefix(minimumGo, "go"))
+	}
+	return v, nil
+}
+
+// EffectiveGoVersion returns the workspace's target Go toolchain version with "go" prefix (default minimumGo).
+func (m Manifest) EffectiveGoVersion() string {
+	if norm, err := NormalizeGoVersion(m.GoVersion); err == nil && norm != "" {
+		return "go" + norm
+	}
+	return minimumGo
 }
 
 // SharedDatabaseName returns the optional workspace-wide shared default database configured
@@ -566,6 +594,9 @@ func (m Manifest) Validate() error {
 	}
 	if !validName(m.Name) {
 		return locale.Errorf("invalid stack name %q (use lowercase letters, digits and hyphens)", "stack 名称 %q 无效（请使用小写字母、数字和短横线）", m.Name)
+	}
+	if _, err := NormalizeGoVersion(m.GoVersion); err != nil {
+		return err
 	}
 	if _, err := NormalizeGoModulePrefix(m.GoModulePrefix); err != nil {
 		return err

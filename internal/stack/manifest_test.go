@@ -226,4 +226,36 @@ func TestExampleStackManifestIsValid(t *testing.T) {
 	if m.Name == "" || len(m.Services) == 0 || m.Infra == nil || m.Gateway == nil {
 		t.Fatalf("example manifest missing expected sections: %+v", m)
 	}
+	if m.EffectiveGoVersion() != "go1.26.11" {
+		t.Fatalf("example manifest EffectiveGoVersion = %q, want go1.26.11", m.EffectiveGoVersion())
+	}
+}
+
+func TestNormalizeGoVersionAndManifestValidation(t *testing.T) {
+	for _, tc := range []struct {
+		in, want string
+		ok       bool
+	}{
+		{"", "", true},
+		{"1.26.11", "1.26.11", true},
+		{"go1.26.12", "1.26.12", true},
+		{"1.27.0", "1.27.0", true},
+		{"1.25.8", "", false},
+		{"not-a-version", "", false},
+	} {
+		got, err := NormalizeGoVersion(tc.in)
+		if (err == nil) != tc.ok || got != tc.want {
+			t.Errorf("NormalizeGoVersion(%q) = (%q, %v), want (%q, ok=%v)", tc.in, got, err, tc.want, tc.ok)
+		}
+	}
+	if _, err := ParseManifest([]byte("schemaVersion: 2\nname: demo\ngoVersion: 1.25.0\n")); err == nil {
+		t.Fatal("expected ParseManifest to reject goVersion < 1.26.11")
+	}
+	m, err := ParseManifest([]byte("schemaVersion: 2\nname: demo\ngoVersion: go1.26.12\n"))
+	if err != nil {
+		t.Fatalf("unexpected error for goVersion go1.26.12: %v", err)
+	}
+	if m.EffectiveGoVersion() != "go1.26.12" {
+		t.Fatalf("EffectiveGoVersion = %q, want go1.26.12", m.EffectiveGoVersion())
+	}
 }

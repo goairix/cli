@@ -28,15 +28,18 @@ type LocalGoChoice func([]LocalSDK) (string, error)
 // probeURL is the target endpoint used to silently probe local proxies (e.g. 7890/7897) before prompting.
 type ProxyPrompt func(probeURL string) (string, error)
 
-// HasPrivateStackSDK reports whether the stack's private .go/ SDK is already present locally.
+// HasPrivateStackSDK reports whether the stack's private .go/ SDK for its target Go version is present locally.
 func HasPrivateStackSDK(root string) bool {
-	platform := runtime.GOOS + "-" + runtime.GOARCH
-	exe := ""
-	if runtime.GOOS == "windows" {
-		exe = ".exe"
+	return HasPrivateStackSDKVersion(root, WorkspaceTargetGoVersion(root))
+}
+
+// HasPrivateStackSDKVersion reports whether <root>/.go/<goVer>.<os>-<arch> is present locally.
+func HasPrivateStackSDKVersion(root, goVer string) bool {
+	if goVer == "" {
+		goVer = minimumGo
 	}
-	_, err := os.Stat(filepath.Join(root, ".go", minimumGo+"."+platform, "bin", "go"+exe))
-	return err == nil
+	platform := runtime.GOOS + "-" + runtime.GOARCH
+	return hasGoBinary(filepath.Join(root, ".go", goVer+"."+platform))
 }
 
 func resolveProxyContext(ctx context.Context, askProxy ProxyPrompt, probeURL string) (context.Context, error) {
@@ -63,12 +66,19 @@ func stackGo(ctx context.Context, root string, choose LocalGoChoice) (string, er
 }
 
 func stackGoWithProxy(ctx context.Context, root string, choose LocalGoChoice, askProxy ProxyPrompt) (context.Context, string, error) {
+	return stackGoVersionWithProxy(ctx, root, WorkspaceTargetGoVersion(root), choose, askProxy)
+}
+
+func stackGoVersionWithProxy(ctx context.Context, root, targetVer string, choose LocalGoChoice, askProxy ProxyPrompt) (context.Context, string, error) {
 	root, err := canonicalPath(root)
 	if err != nil {
 		return ctx, "", err
 	}
+	if targetVer == "" {
+		targetVer = minimumGo
+	}
 	if choose != nil {
-		installed := localGo(ctx, root)
+		installed := DiscoverLocalGo(ctx, root, targetVer)
 		if err := ctx.Err(); err != nil {
 			return ctx, "", err
 		}
@@ -77,14 +87,16 @@ func stackGoWithProxy(ctx context.Context, root string, choose LocalGoChoice, as
 			return ctx, "", err
 		}
 		if sdk != "" {
+			if info, inspectErr := InspectGoSDK(ctx, sdk); inspectErr == nil {
+				_ = SaveWorkspaceGoConfig(root, WorkspaceGoConfig{Mode: GoModeLocal, Version: info.Version, GoRoot: info.Root})
+			} else {
+				_ = SaveWorkspaceGoConfig(root, WorkspaceGoConfig{Mode: GoModeLocal, GoRoot: sdk})
+			}
 			return ctx, sdk, nil
 		}
+		_ = SaveWorkspaceGoConfig(root, WorkspaceGoConfig{Mode: GoModeStack, Version: targetVer})
 	}
 	platform := runtime.GOOS + "-" + runtime.GOARCH
-	release, ok := goReleases[platform]
-	if !ok {
-		return ctx, "", locale.Errorf("no stack Go SDK for %s", "没有适用于 %s 的 stack Go 工具链", platform)
-	}
 	r, err := os.OpenRoot(root)
 	if err != nil {
 		return ctx, "", err
@@ -103,7 +115,7 @@ func stackGoWithProxy(ctx context.Context, root string, choose LocalGoChoice, as
 	if !info.IsDir() {
 		return ctx, "", locale.Errorf("%s must be a directory", "%s 必须是目录", filepath.Join(root, ".go"))
 	}
-	name := minimumGo + "." + platform
+	name := targetVer + "." + platform
 	ext := ".tar.gz"
 	if runtime.GOOS == "windows" {
 		ext = ".zip"
@@ -111,7 +123,7 @@ func stackGoWithProxy(ctx context.Context, root string, choose LocalGoChoice, as
 	officialURL := "https://dl.google.com/go/" + name + ext
 	mirrorURL := "https://mirrors.aliyun.com/golang/" + name + ext
 	urls := []string{officialURL, mirrorURL}
-	if !HasPrivateStackSDK(root) && scaffold.ProxyFromContext(ctx) == "" {
+	if !HasPrivateStackSDKVersion(root, targetVer) && scaffold.ProxyFromContext(ctx) == "" {
 		ordered, ok := orderURLsByDirectSpeed(ctx, urls)
 		if ok {
 			urls = ordered
@@ -122,6 +134,10 @@ func stackGoWithProxy(ctx context.Context, root string, choose LocalGoChoice, as
 			}
 		}
 	}
+	release, err := resolveGoRelease(ctx, targetVer, platform)
+	if err != nil {
+		return ctx, "", err
+	}
 	sdk, err := release.installFromURLs(ctx, filepath.Join(root, ".go"), name, urls)
 	if err != nil {
 		return ctx, "", locale.Errorf("prepare stack SDK %s: %w", "准备 stack 工具链 %s 失败：%w", name, err)
@@ -131,6 +147,13 @@ func stackGoWithProxy(ctx context.Context, root string, choose LocalGoChoice, as
 
 // Check local installations with switching disabled so discovery itself never downloads Go.
 func localGo(ctx context.Context, stack string) []LocalSDK {
+	return localGoWithMin(ctx, stack, minimumGo)
+}
+
+func localGoWithMin(ctx context.Context, stack, minVer string) []LocalSDK {
+	if minVer == "" {
+		minVer = minimumGo
+	}
 	var installed []LocalSDK
 	exe := ""
 	if runtime.GOOS == "windows" {
@@ -186,7 +209,7 @@ func localGo(ctx context.Context, stack string) []LocalSDK {
 			continue
 		}
 		if sdk, err := filepath.EvalSymlinks(env.GOROOT); err == nil && filepath.IsAbs(sdk) && !containsPath(stack, sdk) &&
-			version.IsValid(env.GOVERSION) && version.Compare(env.GOVERSION, minimumGo) >= 0 {
+			version.IsValid(env.GOVERSION) && version.Compare(env.GOVERSION, minVer) >= 0 {
 			candidate := LocalSDK{env.GOVERSION, sdk}
 			if !slices.Contains(installed, candidate) {
 				installed = append(installed, candidate)

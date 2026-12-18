@@ -6,6 +6,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"go/version"
 	"io"
 	"net"
 	"net/url"
@@ -40,6 +41,7 @@ const stackHelpZH = `用法：goairix stack <命令>
   test [别名...]         对工作区全部或指定服务运行测试
   lint [别名...]         对工作区全部或指定服务运行 Lint
   gen [别名...]          对工作区全部或指定服务运行 Wire / Proto 代码生成
+  go [status|list|use|install|env|clean] 管理工作区 Go SDK 版本与本地绑定
   check [--json]         巡检工作区各服务的 DDD 分层、模板版本与 goairix/* 依赖漂移
   upgrade [--dry-run]    批量对工作区服务执行三方安全模板升级
   deps sync [--dry-run]  统一对齐工作区各服务的 goairix/* 框架依赖版本
@@ -47,7 +49,7 @@ const stackHelpZH = `用法：goairix stack <命令>
   proto status|sync      查看全工作区 Proto 契约版本状态并同步调用方 go.mod
   down [--clean]         停止工作区进程与本地底座（--clean 同时清理本地数据）`
 
-const stackUsage = "goairix stack init <name> | service add|new|remove | sync | up [alias...] [--exclude <list>] [--watch] | restart <alias|gateway> | logs [target] | status [--json] | routes [--json] | context [--json] | dash [alias...] | ide <vscode|goland|all> [--open] | open [target] | shell <postgres|mysql|redis> [alias] | env <alias|gateway> | test|lint|gen [alias...] | check [--json] | upgrade [--dry-run] [alias...] | deps sync [--dry-run] [alias...] | link [<caller> <peer>] [--static] [--unlink] | proto status|sync | down [--clean]"
+const stackUsage = "goairix stack init <name> | service add|new|remove | sync | up [alias...] [--exclude <list>] [--watch] | restart <alias|gateway> | logs [target] | status [--json] | routes [--json] | context [--json] | dash [alias...] | ide <vscode|goland|all> [--open] | open [target] | shell <postgres|mysql|redis> [alias] | env <alias|gateway> | test|lint|gen [alias...] | go [status|list|use|install|env|clean] | check [--json] | upgrade [--dry-run] [alias...] | deps sync [--dry-run] [alias...] | link [<caller> <peer>] [--static] [--unlink] | proto status|sync | down [--clean]"
 
 func stackCommand(ctx context.Context, lang locale.Language, root string, args []string, in io.Reader, out io.Writer, tty bool) error {
 	help := lang.Text(stackUsage, stackHelpZH)
@@ -65,8 +67,10 @@ func stackCommand(ctx context.Context, lang locale.Language, root string, args [
 		}
 		m := stack.Manifest{SchemaVersion: stack.CurrentSchemaVersion, Name: args[1]}
 		f := flag.NewFlagSet("stack init", flag.ContinueOnError)
+		f.StringVar(&m.GoVersion, "go-version", "", lang.Text("target Go version for workspace (e.g. 1.26.11)", "工作区目标 Go 版本（如 1.26.11）"))
 		f.StringVar(&m.GoModulePrefix, "go-module-prefix", "", lang.Text("default Go module prefix for new services", "新服务的默认 Go 模块前缀"))
 		f.StringVar(&m.GoProxy, "go-proxy", "", lang.Text("workspace GOPROXY (e.g. https://goproxy.cn,direct)", "工作区 GOPROXY（如 https://goproxy.cn,direct）"))
+		goFlag := f.String("go", "", lang.Text("local Go SDK selection: stack (.go/), system, or /path/to/goroot", "本机 Go SDK 选择：stack（工作区 .go/）、system 或本机 GOROOT 路径"))
 		infraFlag := f.String("infra", "", lang.Text("comma-separated local middlewares to enable (etcd,postgres,mysql,redis,rabbitmq,minio)", "要启用的本地中间件列表，逗号分隔（etcd,postgres,mysql,redis,rabbitmq,minio）"))
 		databaseFlag := f.String("database", "", lang.Text("optional workspace-wide shared SQL database name (default: isolated DB per service)", "可选：全工作区共享的默认数据库名（留空则按服务名自动建独立库）"))
 		if err := parseFlags(f, args[2:], lang, out); err != nil {
@@ -74,6 +78,19 @@ func stackCommand(ctx context.Context, lang locale.Language, root string, args [
 		}
 		if f.NArg() != 0 {
 			return errors.New(commandUsage(lang, "stack init"))
+		}
+		if gv, err := stack.NormalizeGoVersion(m.GoVersion); err != nil {
+			return err
+		} else {
+			m.GoVersion = gv
+		}
+		var initGoCfg *stack.WorkspaceGoConfig
+		if rawGo := strings.TrimSpace(*goFlag); rawGo != "" {
+			cfg, err := parseInitGoSelection(ctx, rawGo, m.EffectiveGoVersion())
+			if err != nil {
+				return err
+			}
+			initGoCfg = &cfg
 		}
 		sharedDB := strings.TrimSpace(*databaseFlag)
 		if sharedDB != "" {
@@ -95,8 +112,12 @@ func stackCommand(ctx context.Context, lang locale.Language, root string, args [
 			}
 		}
 		if tty {
-			if err := prompts.initStack(&m, *infraFlag != ""); err != nil {
+			chosenGo, err := prompts.initStack(&m, *infraFlag != "", initGoCfg != nil)
+			if err != nil {
 				return err
+			}
+			if chosenGo != nil {
+				initGoCfg = chosenGo
 			}
 		}
 		if sharedDB != "" {
@@ -113,8 +134,38 @@ func stackCommand(ctx context.Context, lang locale.Language, root string, args [
 		if err := stack.Init(root, m); err != nil {
 			return err
 		}
-		_, err := fmt.Fprintln(out, lang.Text("Created workspace", "已创建本地开发工作区"), filepath.Join(root, m.Name))
-		return err
+		wsDir := filepath.Join(root, m.Name)
+		if initGoCfg != nil {
+			if err := stack.SaveWorkspaceGoConfig(wsDir, *initGoCfg); err != nil {
+				return err
+			}
+		}
+		if _, err := fmt.Fprintln(out, lang.Text("Created workspace", "已创建本地开发工作区"), wsDir); err != nil {
+			return err
+		}
+		if initGoCfg != nil {
+			switch initGoCfg.Mode {
+			case stack.GoModeStack:
+				_, err := fmt.Fprintf(out, lang.Text(
+					"Workspace Go toolchain: stack private .go/ (%s) — run `goairix stack go install` now or auto-download on first `service new` / `stack up`.\n",
+					"工作区 Go 工具链：私有 .go/（%s）——可运行 `goairix stack go install` 预先下载，或在首次 `service new` / `stack up` 时自动准备。\n",
+				), m.EffectiveGoVersion())
+				return err
+			case stack.GoModeLocal:
+				_, err := fmt.Fprintf(out, lang.Text(
+					"Workspace Go toolchain: %s (%s) — `service new` will reuse it automatically.\n",
+					"工作区 Go 工具链：%s（%s）——后续 `service new` 将自动沿用，无需重复选择。\n",
+				), initGoCfg.Version, initGoCfg.GoRoot)
+				return err
+			case stack.GoModeSystem:
+				_, err := fmt.Fprintln(out, lang.Text(
+					"Workspace Go toolchain: system PATH — `service new` will reuse it automatically.",
+					"工作区 Go 工具链：系统 PATH——后续 `service new` 将自动沿用，无需重复选择。",
+				))
+				return err
+			}
+		}
+		return nil
 	case "service":
 		if len(args) < 3 {
 			return errors.New(commandUsage(lang, "stack service"))
@@ -204,7 +255,9 @@ func stackCommand(ctx context.Context, lang locale.Language, root string, args [
 			var chooseGo stack.LocalGoChoice
 			var askProxy stack.ProxyPrompt
 			if tty {
-				chooseGo = prompts.selectGoForStack(root)
+				if !stack.HasConfiguredWorkspaceGo(root) {
+					chooseGo = prompts.selectGoForStack(root)
+				}
 				askProxy = prompts.askProxy
 			}
 			runCtx := stack.WithProgressOutput(ctx, out, lang, tty)
@@ -359,6 +412,8 @@ func stackCommand(ctx context.Context, lang locale.Language, root string, args [
 			}
 		}
 		return stack.WorkspaceRun(ctx, root, args[0], args[1:], lang, out)
+	case "go":
+		return runStackGo(ctx, lang, root, args[1:], out, &prompts, tty)
 	case "check":
 		var asJSON bool
 		if len(args) > 2 {
@@ -784,7 +839,29 @@ func applyInfraSelection(m *stack.Manifest, raw string, allowEtcd bool) error {
 	return nil
 }
 
-func (p *stackPrompts) initStack(m *stack.Manifest, infraFromFlag bool) error {
+func parseInitGoSelection(ctx context.Context, raw, targetVer string) (stack.WorkspaceGoConfig, error) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case stack.GoModeStack:
+		return stack.WorkspaceGoConfig{Mode: stack.GoModeStack, Version: targetVer}, nil
+	case stack.GoModeSystem:
+		return stack.WorkspaceGoConfig{Mode: stack.GoModeSystem}, nil
+	default:
+		sdk, err := stack.InspectGoSDK(ctx, raw)
+		if err != nil {
+			return stack.WorkspaceGoConfig{}, err
+		}
+		if version.Compare(sdk.Version, targetVer) < 0 {
+			return stack.WorkspaceGoConfig{}, locale.Errorf(
+				"Go SDK %s (%s) is below workspace goVersion %s",
+				"Go SDK %s（%s）低于工作区要求的版本 %s",
+				sdk.Root, sdk.Version, targetVer,
+			)
+		}
+		return stack.WorkspaceGoConfig{Mode: stack.GoModeLocal, Version: sdk.Version, GoRoot: sdk.Root}, nil
+	}
+}
+
+func (p *stackPrompts) initStack(m *stack.Manifest, infraFromFlag, goFromFlag bool) (*stack.WorkspaceGoConfig, error) {
 	if p.yes(p.lang.Text("Enable local HTTP gateway?", "启用本地托管 HTTP 网关？"), true) {
 		g := &stack.Gateway{
 			Enabled: true,
@@ -874,10 +951,37 @@ func (p *stackPrompts) initStack(m *stack.Manifest, infraFromFlag bool) error {
 	if m.GoProxy == "" {
 		m.GoProxy = p.askValidated(p.lang.Text("GOPROXY for this workspace (optional, e.g. https://goproxy.cn,direct)", "工作区 GOPROXY（可选，如 https://goproxy.cn,direct）"), "", stack.NormalizeGoProxy)
 	}
-	if p.err != nil {
-		return p.err
+	if m.GoVersion == "" {
+		m.GoVersion = p.askValidated(p.lang.Text("Workspace Go version (optional, default 1.26.11)", "工作区目标 Go 版本（可选，默认 1.26.11）"), "", stack.NormalizeGoVersion)
 	}
-	return m.Validate()
+	if p.err != nil {
+		return nil, p.err
+	}
+	if err := m.Validate(); err != nil {
+		return nil, err
+	}
+	var chosenGo *stack.WorkspaceGoConfig
+	if !goFromFlag {
+		targetVer := m.EffectiveGoVersion()
+		installed := stack.DiscoverLocalGo(p.ctx, "", targetVer)
+		selectedRoot, err := p.selectGoWithDefault(installed, false)
+		if err != nil {
+			return nil, err
+		}
+		if selectedRoot == "" {
+			chosenGo = &stack.WorkspaceGoConfig{Mode: stack.GoModeStack, Version: targetVer}
+		} else {
+			ver := targetVer
+			for _, sdk := range installed {
+				if sdk.Root == selectedRoot {
+					ver = sdk.Version
+					break
+				}
+			}
+			chosenGo = &stack.WorkspaceGoConfig{Mode: stack.GoModeLocal, Version: ver, GoRoot: selectedRoot}
+		}
+	}
+	return chosenGo, p.err
 }
 
 func (p *stackPrompts) askOptionalPort(label string, fallback int) int {

@@ -11,6 +11,10 @@ schemaVersion: 2
 # 必填：工作区名称（小写字母、数字、短横线，最长 63 字符）
 name: mall
 
+# 可选：工作区统一的目标 Go 版本（需 >= 1.26.11，例如 1.26.11 / 1.26.12）；留空默认 1.26.11
+# 配合 `goairix stack go status|list|use|install|env|clean` 管理本机或工作区私有 .go/ SDK
+goVersion: "1.26.11"
+
 # 可选：stack service new 未传 --go-module 时的默认模块前缀
 # 例：新服务名为 order 时自动推导为 github.com/acme/mall/order
 goModulePrefix: github.com/acme/mall

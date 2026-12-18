@@ -51,7 +51,7 @@ func TestStackGoModulePrefix(t *testing.T) {
 			initArgs := []string{"stack", "init", "demo"}
 			var answers string
 			if tc.wizard {
-				answers = "no\nno\n\n" + tc.prefix + "\n\n"
+				answers = "no\nno\n\n" + tc.prefix + "\n\n\n0\n"
 			} else {
 				initArgs = append(initArgs, "--go-module-prefix", tc.prefix)
 			}
@@ -108,8 +108,8 @@ func TestStackInitPortableGatewayPath(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			var out bytes.Buffer
-			// yes (gateway) -> path -> default listen -> no (etcd) -> empty middlewares -> empty prefix -> empty goproxy
-			answers := "yes\n" + input + "\n\nno\n\n\n\n"
+			// yes (gateway) -> path -> default listen -> no (etcd) -> empty middlewares -> empty prefix -> empty goproxy -> empty goVersion -> stack Go
+			answers := "yes\n" + input + "\n\nno\n\n\n\n\n0\n"
 			if err := Run(t.Context(), parent, []string{"stack", "init", name}, strings.NewReader(answers), &out, true); err != nil {
 				t.Fatal(err)
 			}
@@ -141,8 +141,8 @@ func TestStackInitWizardSetsGatewayConfigMode(t *testing.T) {
 			var out bytes.Buffer
 			// gateway: yes -> default path -> default listen
 			// etcd: yes -> ui: no
-			// gateway discovery: registry -> configMode: tc.answer -> middlewares: empty -> prefix: empty -> goproxy: empty
-			answers := "yes\n\n\nyes\nno\nregistry\n" + tc.answer + "\n\n\n\n"
+			// gateway discovery: registry -> configMode: tc.answer -> middlewares: empty -> prefix: empty -> goproxy: empty -> goVersion: empty -> stack Go
+			answers := "yes\n\n\nyes\nno\nregistry\n" + tc.answer + "\n\n\n\n\n0\n"
 			if err := Run(t.Context(), parent, []string{"stack", "init", "shop"}, strings.NewReader(answers), &out, true); err != nil {
 				t.Fatal(err)
 			}
@@ -173,8 +173,8 @@ func TestStackInitGoProxyFlagAndWizard(t *testing.T) {
 	t.Run("wizard", func(t *testing.T) {
 		parent := t.TempDir()
 		var out bytes.Buffer
-		// gateway: no -> etcd: no -> middlewares: empty -> prefix: empty -> goproxy: gp
-		answers := "no\nno\n\n\n" + gp + "\n"
+		// gateway: no -> etcd: no -> middlewares: empty -> prefix: empty -> goproxy: gp -> goVersion: empty -> stack Go
+		answers := "no\nno\n\n\n" + gp + "\n\n0\n"
 		if err := Run(t.Context(), parent, []string{"stack", "init", "shop"}, strings.NewReader(answers), &out, true); err != nil {
 			t.Fatal(err)
 		}
@@ -521,7 +521,8 @@ func TestInteractivePromptsRetryInvalidInputs(t *testing.T) {
 		// etcd: yes -> ui: no
 		// discovery: nope (invalid) -> registry -> configMode: nope (invalid) -> etcd
 		// middlewares: badmw (invalid) -> postgres,redis -> customize: no -> prefix: "" -> goproxy: ftp://bad (invalid) -> https://goproxy.cn,direct
-		answers := "maybe\nyes\n\nbad\n127.0.0.1:8080\nyes\nno\nnope\nregistry\nnope\netcd\nbadmw\npostgres,redis\nno\n\nftp://bad\nhttps://goproxy.cn,direct\n"
+		// goVersion: 1.25.0 (invalid) -> 1.26.12 -> selectGo: 0 (stack .go/)
+		answers := "maybe\nyes\n\nbad\n127.0.0.1:8080\nyes\nno\nnope\nregistry\nnope\netcd\nbadmw\npostgres,redis\nno\n\nftp://bad\nhttps://goproxy.cn,direct\n1.25.0\n1.26.12\n0\n"
 		if err := Run(t.Context(), parent, []string{"stack", "init", "shop", "--lang=zh"}, strings.NewReader(answers), &out, true); err != nil {
 			t.Fatalf("expected recovery in stack init, got err=%v\nout=%s", err, out.String())
 		}
@@ -529,8 +530,11 @@ func TestInteractivePromptsRetryInvalidInputs(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if m.Gateway == nil || m.Gateway.Listen != "127.0.0.1:8080" || m.Gateway.Discovery != "registry" || m.Gateway.ConfigMode != "etcd" || m.GoProxy != "https://goproxy.cn,direct" || !m.PostgresLocal() || !m.RedisLocal() {
+		if m.Gateway == nil || m.Gateway.Listen != "127.0.0.1:8080" || m.Gateway.Discovery != "registry" || m.Gateway.ConfigMode != "etcd" || m.GoProxy != "https://goproxy.cn,direct" || m.GoVersion != "1.26.12" || !m.PostgresLocal() || !m.RedisLocal() {
 			t.Fatalf("unexpected manifest: %+v", m)
+		}
+		if !stack.HasConfiguredWorkspaceGo(filepath.Join(parent, "shop")) {
+			t.Fatalf("expected interactive stack init to persist workspace Go selection")
 		}
 	})
 
@@ -541,13 +545,13 @@ func TestInteractivePromptsRetryInvalidInputs(t *testing.T) {
 		// postgres: local (no), custom image, invalid port 99999 -> 15432, user dev, pass devpw, shared DB shared_app
 		// redis: external (yes), host 10.0.0.8, port 6379, pass rpw
 		// rabbitmq: local (no), default image, port 15672, uiPort 25672, user rmq, pass mqpw, vhost /dev
-		// prefix: "", goproxy: ""
+		// prefix: "", goproxy: "", goVersion: "", selectGo: 0 (stack .go/)
 		answers := strings.Join([]string{
 			"no", "no", "postgres,redis,rabbitmq", "yes",
 			"no", "mirror.example.com/postgres:17", "99999", "15432", "dev", "devpw", "shared_app",
 			"yes", "10.0.0.8", "6379", "rpw",
 			"no", "", "15672", "25672", "rmq", "mqpw", "/dev",
-			"", "",
+			"", "", "", "0",
 		}, "\n") + "\n"
 		if err := Run(t.Context(), parent, []string{"stack", "init", "custom", "--lang=zh"}, strings.NewReader(answers), &out, true); err != nil {
 			t.Fatalf("customize middlewares failed: %v\nout=%s", err, out.String())
@@ -640,6 +644,92 @@ func TestInteractivePromptsRetryInvalidInputs(t *testing.T) {
 		// Reject --database on service without database component.
 		if err := Run(t.Context(), ws, []string{"stack", "service", "add", "ping", "--database", "mall_shared"}, nil, &out, false); err == nil {
 			t.Fatal("expected --database to fail on service without database component")
+		}
+	})
+
+	t.Run("stack-go-management-and-init-flags", func(t *testing.T) {
+		parent := t.TempDir()
+		var out bytes.Buffer
+		// Reject goVersion below minimum.
+		if err := Run(t.Context(), parent, []string{"stack", "init", "oldgo", "--go-version", "1.25.0"}, nil, &out, false); err == nil {
+			t.Fatal("expected --go-version 1.25.0 to fail")
+		}
+		// Valid --go-version and --go stack.
+		if err := Run(t.Context(), parent, []string{"stack", "init", "gows", "--go-version", "go1.26.11", "--go", "stack"}, nil, &out, false); err != nil {
+			t.Fatalf("stack init --go-version --go failed: %v\n%s", err, out.String())
+		}
+		ws := filepath.Join(parent, "gows")
+		m, err := stack.Load(ws)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if m.GoVersion != "1.26.11" {
+			t.Fatalf("manifest goVersion = %q, want 1.26.11", m.GoVersion)
+		}
+		if !stack.HasConfiguredWorkspaceGo(ws) {
+			t.Fatal("expected workspace Go config to be saved during stack init --go stack")
+		}
+
+		// stack go status --json
+		out.Reset()
+		if err := Run(t.Context(), ws, []string{"stack", "go", "status", "--json"}, nil, &out, false); err != nil {
+			t.Fatalf("stack go status --json: %v\n%s", err, out.String())
+		}
+		var statusRep stack.GoStatusReport
+		if err := json.Unmarshal(out.Bytes(), &statusRep); err != nil {
+			t.Fatalf("invalid go status JSON: %v\n%s", err, out.String())
+		}
+		if statusRep.TargetVersion != "go1.26.11" || statusRep.Mode != stack.GoModeStack {
+			t.Fatalf("unexpected go status: %+v", statusRep)
+		}
+
+		// stack go list --json
+		out.Reset()
+		if err := Run(t.Context(), ws, []string{"stack", "go", "list", "--json"}, nil, &out, false); err != nil {
+			t.Fatalf("stack go list --json: %v\n%s", err, out.String())
+		}
+		var listRep stack.GoListReport
+		if err := json.Unmarshal(out.Bytes(), &listRep); err != nil {
+			t.Fatalf("invalid go list JSON: %v\n%s", err, out.String())
+		}
+		if listRep.TargetVersion != "go1.26.11" {
+			t.Fatalf("unexpected go list: %+v", listRep)
+		}
+
+		// stack go use <local SDK> (reuse current Go SDK running tests)
+		if len(listRep.LocalSDKs) > 0 {
+			sdkRoot := listRep.LocalSDKs[0].Root
+			out.Reset()
+			if err := Run(t.Context(), ws, []string{"stack", "go", "use", sdkRoot}, nil, &out, false); err != nil {
+				t.Fatalf("stack go use %s: %v\n%s", sdkRoot, err, out.String())
+			}
+			out.Reset()
+			if err := Run(t.Context(), ws, []string{"stack", "go", "env", "--format", "json"}, nil, &out, false); err != nil {
+				t.Fatalf("stack go env --format json: %v\n%s", err, out.String())
+			}
+			var envRep stack.GoEnvReport
+			if err := json.Unmarshal(out.Bytes(), &envRep); err != nil {
+				t.Fatalf("invalid go env JSON: %v\n%s", err, out.String())
+			}
+			if envRep.GoRoot != sdkRoot || envRep.GoToolchain != "local" {
+				t.Fatalf("unexpected go env: %+v", envRep)
+			}
+		}
+
+		// stack go use system
+		out.Reset()
+		if err := Run(t.Context(), ws, []string{"stack", "go", "use", "system"}, nil, &out, false); err != nil {
+			t.Fatalf("stack go use system: %v\n%s", err, out.String())
+		}
+		cfg, ok, err := stack.LoadWorkspaceGoConfig(ws)
+		if err != nil || !ok || cfg.Mode != stack.GoModeSystem {
+			t.Fatalf("expected system mode in go.json, got %+v ok=%v err=%v", cfg, ok, err)
+		}
+
+		// stack go clean (no-op on empty .go/)
+		out.Reset()
+		if err := Run(t.Context(), ws, []string{"stack", "go", "clean"}, nil, &out, false); err != nil {
+			t.Fatalf("stack go clean: %v\n%s", err, out.String())
 		}
 	})
 }

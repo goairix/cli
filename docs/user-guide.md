@@ -239,6 +239,7 @@ cd shop-dev
 ```yaml
 schemaVersion: 2
 name: shop-dev
+goVersion: "1.26.11"                # 可选：工作区目标 Go 版本（>= 1.26.11），配合 `goairix stack go` 管理
 goModulePrefix: example.com/team
 goProxy: https://goproxy.cn,direct # 可选：工作区统一 GOPROXY（创建服务、编译、测试、构建镜像时自动生效）
 

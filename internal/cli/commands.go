@@ -149,9 +149,11 @@ var commandSpecs = map[string]commandSpec{
 		},
 	},
 	"stack init": {
-		usage:           locale.Message{En: "goairix stack init <name> [--go-module-prefix <prefix>] [--go-proxy <goproxy>] [--infra <list>] [--database <name>]", Zh: "goairix stack init <名称> [--go-module-prefix <前缀>] [--go-proxy <GOPROXY>] [--infra <中间件列表>] [--database <共享库名>]"},
+		usage:           locale.Message{En: "goairix stack init <name> [--go-version <ver>] [--go <stack|system|path>] [--go-module-prefix <prefix>] [--go-proxy <goproxy>] [--infra <list>] [--database <name>]", Zh: "goairix stack init <名称> [--go-version <版本>] [--go <stack|system|路径>] [--go-module-prefix <前缀>] [--go-proxy <GOPROXY>] [--infra <中间件列表>] [--database <共享库名>]"},
 		optionsAfterPos: true,
 		options: []optionSpec{
+			{name: "-go-version", takesVal: true},
+			{name: "-go", takesVal: true},
 			{name: "-go-module-prefix", takesVal: true},
 			{name: "-go-proxy", takesVal: true},
 			{name: "-infra", takesVal: true},
@@ -247,6 +249,45 @@ var commandSpecs = map[string]commandSpec{
 	"stack gen": {
 		usage:        locale.Message{En: "goairix stack gen [alias...]", Zh: "goairix stack gen [服务别名...]"},
 		trailingHelp: true,
+	},
+	"stack go": {
+		usage: locale.Message{En: "goairix stack go [status [--json] | list [--json] | use <version|stack|system|path> | install [version] | env [--format shell|env|json] | clean [--all]]", Zh: "goairix stack go [status [--json] | list [--json] | use <版本|stack|system|路径> | install [版本] | env [--format shell|env|json] | clean [--all]]"},
+	},
+	"stack go status": {
+		usage:        locale.Message{En: "goairix stack go status [--json]", Zh: "goairix stack go status [--json]"},
+		trailingHelp: true,
+		options: []optionSpec{
+			{name: "--json"},
+		},
+	},
+	"stack go list": {
+		usage:        locale.Message{En: "goairix stack go list [--json]", Zh: "goairix stack go list [--json]"},
+		trailingHelp: true,
+		options: []optionSpec{
+			{name: "--json"},
+		},
+	},
+	"stack go use": {
+		usage:        locale.Message{En: "goairix stack go use <version|stack|system|path>", Zh: "goairix stack go use <版本号|stack|system|路径>"},
+		trailingHelp: true,
+	},
+	"stack go install": {
+		usage:        locale.Message{En: "goairix stack go install [version]", Zh: "goairix stack go install [版本号]"},
+		trailingHelp: true,
+	},
+	"stack go env": {
+		usage:        locale.Message{En: "goairix stack go env [--format shell|env|json]", Zh: "goairix stack go env [--format shell|env|json]"},
+		trailingHelp: true,
+		options: []optionSpec{
+			{name: "-format", takesVal: true},
+		},
+	},
+	"stack go clean": {
+		usage:        locale.Message{En: "goairix stack go clean [--all]", Zh: "goairix stack go clean [--all]"},
+		trailingHelp: true,
+		options: []optionSpec{
+			{name: "--all"},
+		},
 	},
 	"stack check": {
 		usage:        locale.Message{En: "goairix stack check [--json]", Zh: "goairix stack check [--json]"},

@@ -158,6 +158,8 @@ func writeCompletions(root string, words []string, out io.Writer) error {
 			candidates = []string{":files"}
 		case "--format":
 			candidates = []string{"shell", "env", "json"}
+		case "--go":
+			candidates = []string{"stack", "system"}
 		case "--infra":
 			parts := strings.Split(current, ",")
 			last := strings.LastIndex(current, ",") + 1
@@ -211,6 +213,10 @@ func writeCompletions(root string, words []string, out io.Writer) error {
 		case "stack restart", "stack logs", "stack env":
 			if len(c.positional) == 0 {
 				candidates = serviceChoices(root, c.path)
+			}
+		case "stack go use":
+			if len(c.positional) == 0 {
+				candidates = []string{"stack", "system"}
 			}
 		case "stack ide":
 			if len(c.positional) == 0 {

@@ -374,38 +374,43 @@ func RunSingleDev(ctx context.Context, serviceDir string, opts DevOptions, lang 
 }
 
 // ResolveServiceGo finds a compatible Go SDK for a standalone or stack-managed service:
-// 1) .goairix.local.mk (GO_ROOT), 2) ../.go/ or .go/ private SDK, 3) local Go >= 1.26.11, 4) current go in PATH.
+// 1) .goairix.local.mk (GO_ROOT), 2) workspace .goairix/go.json, 3) .go/ or ../.go/ private SDK,
+// 4) local Go >= workspace target version, 5) current go in PATH.
 func ResolveServiceGo(ctx context.Context, serviceDir string) (string, error) {
-	exe := ""
-	if runtime.GOOS == "windows" {
-		exe = ".exe"
-	}
-	hasGo := func(root string) bool {
-		if root == "" {
-			return false
-		}
-		_, err := os.Stat(filepath.Join(root, "bin", "go"+exe))
-		return err == nil
-	}
-	if b, err := os.ReadFile(filepath.Join(serviceDir, ".goairix.local.mk")); err == nil {
-		for line := range strings.SplitSeq(string(b), "\n") {
-			line = strings.TrimSpace(line)
-			if rest, ok := strings.CutPrefix(line, "GO_ROOT"); ok {
-				rest = strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(rest), ":?="))
-				if hasGo(rest) {
-					return rest, nil
-				}
-			}
-		}
+	if goRoot := readLocalToolchainGoRoot(serviceDir); hasGoBinary(goRoot) {
+		return goRoot, nil
 	}
 	platform := runtime.GOOS + "-" + runtime.GOARCH
+	targetVer := minimumGo
 	for _, base := range []string{serviceDir, filepath.Dir(serviceDir)} {
-		candidate := filepath.Join(base, ".go", minimumGo+"."+platform)
-		if hasGo(candidate) {
-			return candidate, nil
+		if m, err := Load(base); err == nil {
+			targetVer = m.EffectiveGoVersion()
+			if cfg, ok, err := LoadWorkspaceGoConfig(base); err == nil && ok {
+				switch cfg.Mode {
+				case GoModeLocal:
+					if hasGoBinary(cfg.GoRoot) {
+						return cfg.GoRoot, nil
+					}
+				case GoModeStack:
+					candidate := filepath.Join(base, ".go", targetVer+"."+platform)
+					if hasGoBinary(candidate) {
+						return candidate, nil
+					}
+				}
+			}
+			break
 		}
 	}
-	if installed := localGo(ctx, serviceDir); len(installed) > 0 {
+	for _, base := range []string{serviceDir, filepath.Dir(serviceDir)} {
+		candidate := filepath.Join(base, ".go", targetVer+"."+platform)
+		if hasGoBinary(candidate) {
+			return candidate, nil
+		}
+		if sdks := ListPrivateStackSDKs(ctx, base); len(sdks) > 0 && hasGoBinary(sdks[0].Root) {
+			return sdks[0].Root, nil
+		}
+	}
+	if installed := DiscoverLocalGo(ctx, serviceDir, targetVer); len(installed) > 0 {
 		return installed[0].Root, nil
 	}
 	goBin, err := exec.LookPath("go")
@@ -417,7 +422,7 @@ func ResolveServiceGo(ctx context.Context, serviceDir string) (string, error) {
 		return "", err
 	}
 	root := strings.TrimSpace(string(out))
-	if !hasGo(root) {
+	if !hasGoBinary(root) {
 		return "", fmt.Errorf("invalid GOROOT %q", root)
 	}
 	return root, nil

@@ -715,19 +715,30 @@ func resolveBuildGo(ctx context.Context, root string) (string, error) {
 }
 
 func resolveBuildGoWithProxy(ctx context.Context, root string, askProxy ProxyPrompt) (context.Context, string, error) {
+	targetVer := WorkspaceTargetGoVersion(root)
 	platform := runtime.GOOS + "-" + runtime.GOARCH
-	exe := ""
-	if runtime.GOOS == "windows" {
-		exe = ".exe"
+	if cfg, ok, err := LoadWorkspaceGoConfig(root); err == nil && ok {
+		switch cfg.Mode {
+		case GoModeLocal:
+			if hasGoBinary(cfg.GoRoot) {
+				return ctx, cfg.GoRoot, nil
+			}
+		case GoModeStack:
+			return stackGoVersionWithProxy(ctx, root, targetVer, nil, askProxy)
+		case GoModeSystem:
+			if installed := DiscoverLocalGo(ctx, root, targetVer); len(installed) > 0 {
+				return ctx, installed[0].Root, nil
+			}
+		}
 	}
-	privateRoot := filepath.Join(root, ".go", minimumGo+"."+platform)
-	if _, err := os.Stat(filepath.Join(privateRoot, "bin", "go"+exe)); err == nil {
+	privateRoot := filepath.Join(root, ".go", targetVer+"."+platform)
+	if hasGoBinary(privateRoot) {
 		return ctx, privateRoot, nil
 	}
-	if installed := localGo(ctx, root); len(installed) > 0 {
+	if installed := DiscoverLocalGo(ctx, root, targetVer); len(installed) > 0 {
 		return ctx, installed[0].Root, nil
 	}
-	return stackGoWithProxy(ctx, root, nil, askProxy)
+	return stackGoVersionWithProxy(ctx, root, targetVer, nil, askProxy)
 }
 
 func buildGoBinary(ctx context.Context, goRoot, workDir, pkg, outPath string) error {

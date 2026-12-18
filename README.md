@@ -128,8 +128,9 @@ goairix stack dash            # 进入交互式全屏控制台（日志/路由/�
 
 | 命令 | 用途 |
 | --- | --- |
-| `stack init <name> [--go-module-prefix] [--go-proxy] [--infra]` | 初始化 `schemaVersion: 2` 本地多微服务开发工作区 |
-| `stack service add\|new\|remove` / `stack sync` | 登记/新建/移除服务，或拉齐缺失仓库并同步 `go.work` 与 `AGENTS.md` |
+| `stack init <name> [--go-version] [--go] [--go-module-prefix] [--go-proxy] [--infra] [--database]` | 初始化 `schemaVersion: 2` 本地多微服务开发工作区（支持指定 Go 版本与共享库） |
+| `stack go [status\|list\|use\|install\|env\|clean]` | 查看、下载、切换或清理工作区 Go SDK（`.go/` 私有或本机路径），同步各服务绑定 |
+| `stack service add\|new\|remove` / `stack sync` | 登记/新建/移除服务（自动沿用工作区 Go 配置），或拉齐缺失仓库并同步 `go.work` 与 `AGENTS.md` |
 | `stack up [alias...] [--exclude] [--watch]` / `stack down [--clean]` | 启动/热重载/停止工作区与本地中间件（`--clean` 同时清理本地数据卷） |
 | `stack restart <alias\|gateway>` / `stack logs [target] [--tail N]` | 秒级重编重启单个目标 / 查看服务、网关或中间件日志 |
 | `stack dash [alias...]` | 进入交互式全屏分栏控制台（搜索、折行、水平滚动、`v` 分页、快捷启停） |

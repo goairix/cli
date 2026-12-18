@@ -6,6 +6,7 @@ import (
 	"compress/gzip"
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -37,10 +38,10 @@ var goReleases = map[string]goRelease{
 	"windows-amd64": {"71ae086f0137e665f855a811cc119152b6a783e0bbc1b906e709f46d80141eb0", "h1:jQ7TCAvuL+1WA5M5PkAofjIalut6slRkyuLpDT7RvzI="},
 }
 
-func (r goRelease) verifyTree(ctx context.Context, dir string) error {
+func computeTreeHash(ctx context.Context, dir string) (string, error) {
 	root, err := os.OpenRoot(dir)
 	if err != nil {
-		return err
+		return "", err
 	}
 	defer func() { _ = root.Close() }()
 	var files []string
@@ -55,21 +56,105 @@ func (r goRelease) verifyTree(ctx context.Context, dir string) error {
 		return ctx.Err()
 	})
 	if err != nil {
-		return err
+		return "", err
 	}
-	sum, err := dirhash.Hash1(files, func(name string) (io.ReadCloser, error) {
+	return dirhash.Hash1(files, func(name string) (io.ReadCloser, error) {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
 		return root.Open(strings.TrimPrefix(name, "go/"))
 	})
+}
+
+func (r goRelease) verifyTree(ctx context.Context, dir string) error {
+	expected := r.tree
+	if expected == "" {
+		if b, err := os.ReadFile(dir + ".dirhash"); err == nil {
+			expected = strings.TrimSpace(string(b))
+		} else {
+			// Dynamic SDK directory without a recorded tree hash: fall back to verifying bin/go exists.
+			return nil
+		}
+	}
+	sum, err := computeTreeHash(ctx, dir)
 	if err != nil {
 		return err
 	}
-	if sum != r.tree {
+	if sum != expected {
 		return locale.Errorf("Go SDK checksum mismatch: %s", "Go 工具链校验失败：%s", dir)
 	}
 	return nil
+}
+
+// resolveGoRelease returns the pinned release metadata for minimumGo, or queries the official Go
+// download index for any other version >= minimumGo to obtain its authenticated archive SHA-256.
+func resolveGoRelease(ctx context.Context, goVer, platform string) (goRelease, error) {
+	if goVer == minimumGo {
+		if r, ok := goReleases[platform]; ok {
+			return r, nil
+		}
+		return goRelease{}, locale.Errorf("no stack Go SDK for %s", "没有适用于 %s 的 stack Go 工具链", platform)
+	}
+	ext := ".tar.gz"
+	if strings.HasPrefix(platform, "windows-") {
+		ext = ".zip"
+	}
+	wantFile := goVer + "." + platform + ext
+	client, err := downloadClient(ctx)
+	if err != nil {
+		return goRelease{}, err
+	}
+	indexURLs := []string{
+		"https://go.dev/dl/?mode=json&include=all",
+		"https://golang.google.cn/dl/?mode=json&include=all",
+	}
+	var errs []error
+	for _, idxURL := range indexURLs {
+		reqCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
+		req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, idxURL, nil)
+		if err != nil {
+			cancel()
+			errs = append(errs, err)
+			continue
+		}
+		res, err := client.Do(req)
+		if err != nil {
+			cancel()
+			errs = append(errs, err)
+			continue
+		}
+		var releases []struct {
+			Version string `json:"version"`
+			Files   []struct {
+				Filename string `json:"filename"`
+				SHA256   string `json:"sha256"`
+				Kind     string `json:"kind"`
+			} `json:"files"`
+		}
+		decErr := json.NewDecoder(io.LimitReader(res.Body, 16<<20)).Decode(&releases)
+		_ = res.Body.Close()
+		cancel()
+		if res.StatusCode != http.StatusOK {
+			errs = append(errs, fmt.Errorf("%s: %s", idxURL, res.Status))
+			continue
+		}
+		if decErr != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", idxURL, decErr))
+			continue
+		}
+		for _, rel := range releases {
+			if rel.Version != goVer {
+				continue
+			}
+			for _, f := range rel.Files {
+				if f.Filename == wantFile && f.Kind == "archive" && f.SHA256 != "" {
+					return goRelease{archive: strings.ToLower(strings.TrimSpace(f.SHA256))}, nil
+				}
+			}
+		}
+		return goRelease{}, locale.Errorf("official Go release %s (%s) not found", "未找到官方 Go 版本 %s（%s）", goVer, platform)
+	}
+	return goRelease{}, locale.Errorf("query Go release metadata for %s: %w", "查询 Go %s 发布元数据失败：%w", goVer, errors.Join(errs...))
 }
 
 type progressContextKey struct{}
@@ -420,8 +505,14 @@ func (r goRelease) installAttempt(ctx context.Context, cache, name, rawURL strin
 		}
 	}
 	sdk := filepath.Join(stage, "go")
-	if err := r.verifyTree(dlCtx, sdk); err != nil {
-		return "", err
+	if r.tree != "" {
+		if err := r.verifyTree(dlCtx, sdk); err != nil {
+			return "", err
+		}
+	} else {
+		if sum, err := computeTreeHash(dlCtx, sdk); err == nil {
+			_ = os.WriteFile(dest+".dirhash", []byte(sum+"\n"), 0600)
+		}
 	}
 	if err := os.Rename(sdk, dest); err != nil {
 		return "", err
