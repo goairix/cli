@@ -327,7 +327,8 @@ func renderTopologyBlock(m Manifest, rows []agentServiceRow, edges []agentGRPCEd
 				if i == len(routed)-1 {
 					branch = "└──"
 				}
-				fmt.Fprintf(&sb, "  %s %s/* -> %s (%s)\n", branch, strings.TrimRight(r.Route, "/"), r.Alias, r.RelPath)
+				fullPrefix := m.Gateway.EffectiveRoutePrefix() + strings.TrimRight(r.Route, "/")
+				fmt.Fprintf(&sb, "  %s %s/* -> %s (%s)\n", branch, fullPrefix, r.Alias, r.RelPath)
 			}
 		}
 	} else {

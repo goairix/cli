@@ -151,4 +151,65 @@ func TestGatewayRoutePrefixSynthesisAndRoutes(t *testing.T) {
 			t.Errorf("routes output missing %q:\n%s", want, buf.String())
 		}
 	}
+
+	// Verify AGENTS.md reflects /v1/api/orders/* in both Markdown table and ASCII topology tree.
+	if err := SyncWorkspaceAgentDocs(root); err != nil {
+		t.Fatal(err)
+	}
+	agentsBytes, err := os.ReadFile(filepath.Join(root, "AGENTS.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	agents := string(agentsBytes)
+	for _, want := range []string{"`/v1/api/orders/*`", "└── /v1/api/orders/* -> orders"} {
+		if !strings.Contains(agents, want) {
+			t.Errorf("AGENTS.md missing %q:\n%s", want, agents)
+		}
+	}
+}
+
+func TestAddGatewayNormalizesPathAndRejectsConflictsBeforeSaving(t *testing.T) {
+	parent := t.TempDir()
+	if err := Init(parent, Manifest{
+		SchemaVersion: CurrentSchemaVersion,
+		Name:          "gwcheck",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	ws := filepath.Join(parent, "gwcheck")
+	writeMinimalService(t, filepath.Join(ws, "orders"), "orders", "example.com/gwcheck/orders", []string{"http"})
+	writeTestFile(t, filepath.Join(ws, ManifestFile), `schemaVersion: 2
+name: gwcheck
+services:
+  orders:
+    path: ./orders
+`)
+
+	// Overlapping an existing service directory must fail without mutating goairix.stack.yaml.
+	if err := AddGateway(ws, Gateway{Path: "./orders", RoutePrefix: "/v1"}); err == nil {
+		t.Fatal("expected AddGateway overlapping service directory to fail")
+	}
+	// Escaping workspace must fail without mutating goairix.stack.yaml.
+	if err := AddGateway(ws, Gateway{Path: "../outside", RoutePrefix: "/v1"}); err == nil {
+		t.Fatal("expected AddGateway outside workspace to fail")
+	}
+	m, err := Load(ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.GatewayEnabled() {
+		t.Fatalf("manifest should remain untouched after failed AddGateway calls: %+v", m.Gateway)
+	}
+
+	// Absolute path inside workspace must be normalized to portable relative path.
+	if err := AddGateway(ws, Gateway{Path: filepath.Join(ws, "src", "edge"), RoutePrefix: "/v1/"}); err != nil {
+		t.Fatalf("AddGateway with portable path failed: %v", err)
+	}
+	m, err = Load(ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.Gateway == nil || m.Gateway.Path != "src/edge" || m.Gateway.RoutePrefix != "/v1" {
+		t.Fatalf("unexpected gateway after AddGateway: %+v", m.Gateway)
+	}
 }

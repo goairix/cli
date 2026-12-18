@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/goairix/cli/internal/locale"
@@ -212,15 +213,28 @@ func AddGateway(root string, g Gateway) error {
 			g.ConfigMode = "local"
 		}
 	}
+	source := g.source().Path
+	checkout, err := canonicalPath(servicePath(root, source))
+	if err != nil {
+		return err
+	}
+	relative, err := serviceRelativePath(root, checkout)
+	if err != nil {
+		return err
+	}
+	if filepath.IsLocal(relative) && !filepath.IsLocal(source) {
+		g.Path = relative
+	}
 	m.Gateway = &g
+	if _, err := PreviewPlan(root, m); err != nil {
+		return err
+	}
 	if err := saveManifest(root, m); err != nil {
 		return err
 	}
 	if sr, err := os.OpenRoot(root); err == nil {
 		defer func() { _ = sr.Close() }()
-		if rel, rerr := cloneDestination(root, g.source().Path); rerr == nil {
-			_ = ignoreNewService(sr, rel, false)
-		}
+		_ = ignoreNewService(sr, relative, true)
 	}
 	_, _, _ = SyncWorkspaceGoWork(root)
 	_ = SyncWorkspaceAgentDocs(root)
