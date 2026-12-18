@@ -198,6 +198,9 @@ func collectWorkspaceContext(ctx context.Context, root string) (WorkspaceContext
 			warnings = append(warnings, fmt.Sprintf("service %q uses %s@%s behind %s (run `goairix stack proto sync`)", c.Caller, c.Module, c.CurrentVersion, c.LatestVersion))
 		}
 	}
+	if goStatus, err := stack.CollectWorkspaceGoStatus(ctx, statusRep.Root); err == nil && !goStatus.Ready && goStatus.Warning != "" {
+		warnings = append(warnings, goStatus.Warning)
+	}
 	if !docs.AgentsMD {
 		warnings = append(warnings, "workspace AGENTS.md is missing (run `goairix stack sync` to generate)")
 	}

@@ -26,7 +26,7 @@ const stackHelpZH = `用法：goairix stack <命令>
   service add <路径>     登记已有服务
   service new <名称>     创建服务并登记
   service remove <别名>  从清单移除服务登记（保留源码目录）
-  sync                   拉齐工作区中缺失的 Git 仓库
+  sync [--no-go]         拉齐缺失的 Git 仓库、Go 工具链（.go/ 或本机绑定）、go.work 与 AGENTS.md
   up [别名...]           启动本地开发工作区（支持 --exclude 跳过服务供 IDE 调试，--watch 开启热重载）
   restart <别名|gateway> 重新编译并重启单个服务或托管网关
   logs [目标]            查看服务、网关或本地中间件日志
@@ -274,8 +274,16 @@ func stackCommand(ctx context.Context, lang locale.Language, root string, args [
 		_, err := fmt.Fprintf(out, lang.Text("Registered service %s in %s\n", "已将服务 %s 登记到 %s\n"), args[2], stack.ManifestFile)
 		return err
 	case "sync":
-		if len(args) != 1 {
-			return errors.New(commandUsage(lang, "stack sync"))
+		noGo := false
+		for _, a := range args[1:] {
+			if ok, v, ferr := matchBoolFlag(a, "no-go"); ok {
+				if ferr != nil {
+					return ferr
+				}
+				noGo = v
+			} else {
+				return errors.New(commandUsage(lang, "stack sync"))
+			}
 		}
 		var askProxy stack.ProxyPrompt
 		if tty {
@@ -288,11 +296,34 @@ func stackCommand(ctx context.Context, lang locale.Language, root string, args [
 		_, _, _ = stack.SyncWorkspaceGoWork(root)
 		_ = stack.SyncWorkspaceAgentDocs(root)
 		if len(cloned) == 0 {
-			_, err = fmt.Fprintln(out, lang.Text("All workspace repositories are already present.", "工作区中的所有仓库均已就绪。"))
-			return err
+			if _, err = fmt.Fprintln(out, lang.Text("All workspace repositories are already present.", "工作区中的所有仓库均已就绪。")); err != nil {
+				return err
+			}
+		} else {
+			if _, err = fmt.Fprintf(out, lang.Text("Cloned: %s\n", "已克隆：%s\n"), strings.Join(cloned, ", ")); err != nil {
+				return err
+			}
 		}
-		_, err = fmt.Fprintf(out, lang.Text("Cloned: %s\n", "已克隆：%s\n"), strings.Join(cloned, ", "))
-		return err
+		if !noGo {
+			var chooseGo stack.LocalGoChoice
+			if tty {
+				chooseGo = prompts.selectGoForStack(root)
+			}
+			runCtx := stack.WithProgressOutput(ctx, out, lang, tty)
+			goStatus, err := stack.EnsureWorkspaceGoSynced(runCtx, root, chooseGo, askProxy)
+			if err != nil {
+				return err
+			}
+			if goStatus.ActiveRoot != "" {
+				if _, err := fmt.Fprintf(out, lang.Text(
+					"Workspace Go toolchain ready: %s (%s)\n",
+					"工作区 Go 工具链已就绪：%s（%s）\n",
+				), goStatus.ActiveVersion, goStatus.ActiveRoot); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
 	case "up":
 		var targets []string
 		var excludeRaw []string

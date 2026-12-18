@@ -243,6 +243,7 @@ func renderTopologyBlock(m Manifest, rows []agentServiceRow, edges []agentGRPCEd
 
 	sb.WriteString("### 基本信息\n\n")
 	fmt.Fprintf(&sb, "- 工作区名称：`%s`\n", m.Name)
+	fmt.Fprintf(&sb, "- 目标 Go 版本：`%s`（首次检出或版本变更后运行 `goairix stack sync` 自动对齐本机 / `.go/` 工具链）\n", m.EffectiveGoVersion())
 	if m.GoModulePrefix != "" {
 		fmt.Fprintf(&sb, "- Go 模块前缀：`%s`\n", m.GoModulePrefix)
 	}

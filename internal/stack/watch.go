@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"go/version"
 	"io"
 	"io/fs"
 	"net"
@@ -377,28 +378,44 @@ func RunSingleDev(ctx context.Context, serviceDir string, opts DevOptions, lang 
 // 1) .goairix.local.mk (GO_ROOT), 2) workspace .goairix/go.json, 3) .go/ or ../.go/ private SDK,
 // 4) local Go >= workspace target version, 5) current go in PATH.
 func ResolveServiceGo(ctx context.Context, serviceDir string) (string, error) {
-	if goRoot := readLocalToolchainGoRoot(serviceDir); hasGoBinary(goRoot) {
-		return goRoot, nil
-	}
 	platform := runtime.GOOS + "-" + runtime.GOARCH
 	targetVer := minimumGo
+	wsRoot := ""
 	for _, base := range []string{serviceDir, filepath.Dir(serviceDir)} {
 		if m, err := Load(base); err == nil {
+			wsRoot = base
 			targetVer = m.EffectiveGoVersion()
-			if cfg, ok, err := LoadWorkspaceGoConfig(base); err == nil && ok {
-				switch cfg.Mode {
-				case GoModeLocal:
-					if hasGoBinary(cfg.GoRoot) {
-						return cfg.GoRoot, nil
-					}
-				case GoModeStack:
-					candidate := filepath.Join(base, ".go", targetVer+"."+platform)
-					if hasGoBinary(candidate) {
-						return candidate, nil
-					}
+			break
+		}
+	}
+	satisfiesTarget := func(goRoot string) bool {
+		if !hasGoBinary(goRoot) {
+			return false
+		}
+		if wsRoot == "" {
+			return true
+		}
+		if sdk, err := InspectGoSDK(ctx, goRoot); err == nil {
+			return version.Compare(sdk.Version, targetVer) >= 0
+		}
+		return true
+	}
+	if goRoot := readLocalToolchainGoRoot(serviceDir); satisfiesTarget(goRoot) {
+		return goRoot, nil
+	}
+	if wsRoot != "" {
+		if cfg, ok, err := LoadWorkspaceGoConfig(wsRoot); err == nil && ok {
+			switch cfg.Mode {
+			case GoModeLocal:
+				if satisfiesTarget(cfg.GoRoot) {
+					return cfg.GoRoot, nil
+				}
+			case GoModeStack:
+				candidate := filepath.Join(wsRoot, ".go", targetVer+"."+platform)
+				if hasGoBinary(candidate) {
+					return candidate, nil
 				}
 			}
-			break
 		}
 	}
 	for _, base := range []string{serviceDir, filepath.Dir(serviceDir)} {
@@ -406,8 +423,10 @@ func ResolveServiceGo(ctx context.Context, serviceDir string) (string, error) {
 		if hasGoBinary(candidate) {
 			return candidate, nil
 		}
-		if sdks := ListPrivateStackSDKs(ctx, base); len(sdks) > 0 && hasGoBinary(sdks[0].Root) {
-			return sdks[0].Root, nil
+		for _, sdk := range ListPrivateStackSDKs(ctx, base) {
+			if sdk.Version == "" || version.Compare(sdk.Version, targetVer) >= 0 {
+				return sdk.Root, nil
+			}
 		}
 	}
 	if installed := DiscoverLocalGo(ctx, serviceDir, targetVer); len(installed) > 0 {

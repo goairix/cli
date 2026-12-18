@@ -56,6 +56,7 @@ type GoStatusReport struct {
 	ActiveVersion string             `json:"active_version,omitempty"`
 	ActiveRoot    string             `json:"active_root,omitempty"`
 	Ready         bool               `json:"ready"`
+	Warning       string             `json:"warning,omitempty"`
 	PrivateSDKs   []PrivateSDK       `json:"private_sdks,omitempty"`
 	Services      []ServiceGoBinding `json:"services,omitempty"`
 }
@@ -129,17 +130,25 @@ func SaveWorkspaceGoConfig(root string, cfg WorkspaceGoConfig) error {
 }
 
 // HasConfiguredWorkspaceGo reports whether the workspace already has an explicit valid Go selection
-// in .goairix/go.json, so interactive `stack service new` does not need to prompt again.
+// in .goairix/go.json that still satisfies goairix.stack.yaml's goVersion, so interactive commands
+// do not need to prompt again unless the team bumped goVersion beyond the saved local SDK.
 func HasConfiguredWorkspaceGo(root string) bool {
 	cfg, ok, err := LoadWorkspaceGoConfig(root)
 	if err != nil || !ok {
 		return false
 	}
+	targetVer := WorkspaceTargetGoVersion(root)
 	switch cfg.Mode {
 	case GoModeStack, GoModeSystem:
 		return true
 	case GoModeLocal:
-		return hasGoBinary(cfg.GoRoot)
+		if !hasGoBinary(cfg.GoRoot) {
+			return false
+		}
+		if cfg.Version != "" && version.IsValid(cfg.Version) && version.Compare(cfg.Version, targetVer) < 0 {
+			return false
+		}
+		return true
 	default:
 		return false
 	}
@@ -523,11 +532,21 @@ func CollectWorkspaceGoStatus(ctx context.Context, root string) (GoStatusReport,
 		if hasGoBinary(privateTarget) {
 			rep.ActiveRoot = privateTarget
 			rep.Ready = true
+		} else {
+			rep.Warning = fmt.Sprintf("workspace private Go SDK (%s) is not downloaded yet; run `goairix stack sync` or `goairix stack go install`", targetVer)
 		}
 	case GoModeLocal:
 		if hasGoBinary(cfg.GoRoot) {
 			rep.ActiveRoot = cfg.GoRoot
-			rep.Ready = true
+			if sdk, err := InspectGoSDK(ctx, cfg.GoRoot); err == nil {
+				rep.ActiveVersion = sdk.Version
+				rep.Ready = version.Compare(sdk.Version, targetVer) >= 0
+				if !rep.Ready {
+					rep.Warning = fmt.Sprintf("configured local Go SDK %s (%s) is below workspace goVersion %s; run `goairix stack sync` or `goairix stack go use %s`", sdk.Version, cfg.GoRoot, targetVer, strings.TrimPrefix(targetVer, "go"))
+				}
+			}
+		} else {
+			rep.Warning = fmt.Sprintf("configured local Go SDK path %q no longer exists; run `goairix stack sync` or `goairix stack go use stack`", cfg.GoRoot)
 		}
 	case GoModeSystem:
 		if goBin, err := exec.LookPath("go"); err == nil {
@@ -536,6 +555,9 @@ func CollectWorkspaceGoStatus(ctx context.Context, root string) (GoStatusReport,
 				rep.ActiveVersion = sdk.Version
 				rep.Ready = version.Compare(sdk.Version, targetVer) >= 0
 			}
+		}
+		if !rep.Ready {
+			rep.Warning = fmt.Sprintf("system Go in PATH does not satisfy workspace goVersion %s; run `goairix stack go use stack`", targetVer)
 		}
 	default:
 		// Auto resolution (read-only, no download).
@@ -546,6 +568,8 @@ func CollectWorkspaceGoStatus(ctx context.Context, root string) (GoStatusReport,
 			rep.ActiveRoot = installed[0].Root
 			rep.ActiveVersion = installed[0].Version
 			rep.Ready = true
+		} else {
+			rep.Warning = fmt.Sprintf("no compatible Go SDK (>= %s) found locally; run `goairix stack sync` or `goairix stack go install`", targetVer)
 		}
 	}
 
@@ -615,6 +639,92 @@ func ResolveWorkspaceGoEnv(ctx context.Context, root string) (GoEnvReport, error
 		BinDir:      filepath.Join(status.ActiveRoot, "bin"),
 		GoToolchain: "local",
 	}, nil
+}
+
+// EnsureWorkspaceGoSynced aligns the machine-local Go SDK and every service's .goairix.local.mk
+// with goairix.stack.yaml's goVersion. Designed for fresh `git clone` onboarding and `git pull`
+// after a team bumps goVersion:
+// - If .goairix/go.json already satisfies goVersion, it only syncs .goairix.local.mk for any newly cloned services.
+// - If unconfigured (fresh clone) or outdated after a goVersion bump, it prompts on TTY (when choose != nil)
+//   or automatically reuses a compatible local SDK / installs .go/<targetVer> non-interactively.
+func EnsureWorkspaceGoSynced(ctx context.Context, root string, choose LocalGoChoice, askProxy ProxyPrompt) (GoStatusReport, error) {
+	root, err := checkStackDirectory(root)
+	if err != nil {
+		return GoStatusReport{}, err
+	}
+	status, err := CollectWorkspaceGoStatus(ctx, root)
+	if err != nil {
+		return GoStatusReport{}, err
+	}
+	cfg, hasCfg, _ := LoadWorkspaceGoConfig(root)
+
+	// Already explicitly configured and satisfies workspace goVersion: only refresh service bindings.
+	if hasCfg && status.Ready {
+		if cfg.Mode == GoModeSystem {
+			if err := SyncServiceLocalGoConfigs(root, ""); err != nil {
+				return GoStatusReport{}, err
+			}
+		} else if status.ActiveRoot != "" {
+			if err := SyncServiceLocalGoConfigs(root, status.ActiveRoot); err != nil {
+				return GoStatusReport{}, err
+			}
+		}
+		return CollectWorkspaceGoStatus(ctx, root)
+	}
+
+	targetVer := status.TargetVersion
+	// Explicitly chose workspace private .go/ SDK (e.g. during stack init --go stack), just ensure downloaded.
+	if hasCfg && cfg.Mode == GoModeStack {
+		_, sdkRoot, err := stackGoVersionWithProxy(ctx, root, targetVer, nil, askProxy)
+		if err != nil {
+			return GoStatusReport{}, err
+		}
+		_ = SaveWorkspaceGoConfig(root, WorkspaceGoConfig{Mode: GoModeStack, Version: targetVer})
+		if err := SyncServiceLocalGoConfigs(root, sdkRoot); err != nil {
+			return GoStatusReport{}, err
+		}
+		return CollectWorkspaceGoStatus(ctx, root)
+	}
+
+	// Interactive fresh clone or outdated local binding: let developer pick local SDK or stack .go/.
+	if choose != nil {
+		_, sdkRoot, err := stackGoVersionWithProxy(ctx, root, targetVer, choose, askProxy)
+		if err != nil {
+			return GoStatusReport{}, err
+		}
+		if err := SyncServiceLocalGoConfigs(root, sdkRoot); err != nil {
+			return GoStatusReport{}, err
+		}
+		return CollectWorkspaceGoStatus(ctx, root)
+	}
+
+	// Non-interactive fresh clone / CI: reuse a compatible local SDK if present, else install private .go/.
+	if installed := DiscoverLocalGo(ctx, root, targetVer); len(installed) > 0 {
+		chosen := installed[0]
+		if err := SaveWorkspaceGoConfig(root, WorkspaceGoConfig{
+			Mode:    GoModeLocal,
+			Version: chosen.Version,
+			GoRoot:  chosen.Root,
+		}); err != nil {
+			return GoStatusReport{}, err
+		}
+		if err := SyncServiceLocalGoConfigs(root, chosen.Root); err != nil {
+			return GoStatusReport{}, err
+		}
+		return CollectWorkspaceGoStatus(ctx, root)
+	}
+
+	_, sdkRoot, err := stackGoVersionWithProxy(ctx, root, targetVer, nil, askProxy)
+	if err != nil {
+		return GoStatusReport{}, err
+	}
+	if err := SaveWorkspaceGoConfig(root, WorkspaceGoConfig{Mode: GoModeStack, Version: targetVer}); err != nil {
+		return GoStatusReport{}, err
+	}
+	if err := SyncServiceLocalGoConfigs(root, sdkRoot); err != nil {
+		return GoStatusReport{}, err
+	}
+	return CollectWorkspaceGoStatus(ctx, root)
 }
 
 func readLocalToolchainGoRoot(serviceDir string) string {

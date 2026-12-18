@@ -192,7 +192,11 @@ var commandSpecs = map[string]commandSpec{
 		trailingHelp: true,
 	},
 	"stack sync": {
-		usage: locale.Message{En: "goairix stack sync", Zh: "goairix stack sync"},
+		usage:        locale.Message{En: "goairix stack sync [--no-go]", Zh: "goairix stack sync [--no-go]"},
+		trailingHelp: true,
+		options: []optionSpec{
+			{name: "--no-go"},
+		},
 	},
 	"stack up": {
 		usage:        locale.Message{En: "goairix stack up [alias...] [--exclude <alias,...>] [--watch]", Zh: "goairix stack up [服务别名...] [--exclude <服务别名,...>] [--watch]"},

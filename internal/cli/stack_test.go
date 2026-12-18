@@ -732,4 +732,75 @@ func TestInteractivePromptsRetryInvalidInputs(t *testing.T) {
 			t.Fatalf("stack go clean: %v\n%s", err, out.String())
 		}
 	})
+
+	t.Run("stack-sync-fresh-clone-and-goversion-bump", func(t *testing.T) {
+		parent := t.TempDir()
+		var out bytes.Buffer
+		if err := Run(t.Context(), parent, []string{"stack", "init", "cloned", "--go-version", "1.26.11"}, nil, &out, false); err != nil {
+			t.Fatal(err)
+		}
+		ws := filepath.Join(parent, "cloned")
+		// Add a minimal service checkout with no .goairix/go.json and no .goairix.local.mk (simulating fresh git clone).
+		pack, err := scaffold.EmbeddedPack()
+		if err != nil {
+			t.Fatal(err)
+		}
+		p, err := scaffold.NewProject(pack, "orders", "example.com/cloned/orders", []string{"http"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		files, err := pack.Render(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		svcDir := filepath.Join(ws, "orders")
+		for _, f := range []string{".goairix.yaml", "go.mod", "configs/config.yaml", "main.go"} {
+			if err := os.MkdirAll(filepath.Dir(filepath.Join(svcDir, f)), 0755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(svcDir, f), files[f].Data, 0644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := Run(t.Context(), ws, []string{"stack", "service", "add", "orders"}, nil, &out, false); err != nil {
+			t.Fatal(err)
+		}
+
+		// Fresh clone has no .goairix/go.json yet.
+		if stack.HasConfiguredWorkspaceGo(ws) {
+			t.Fatal("fresh clone should not have .goairix/go.json yet")
+		}
+
+		// Running `stack sync` aligns Go SDK, persists .goairix/go.json, and writes orders/.goairix.local.mk.
+		out.Reset()
+		if err := Run(t.Context(), ws, []string{"stack", "sync"}, nil, &out, false); err != nil {
+			t.Fatalf("stack sync failed: %v\n%s", err, out.String())
+		}
+		if !stack.HasConfiguredWorkspaceGo(ws) {
+			t.Fatal("expected stack sync to persist workspace Go config")
+		}
+		if _, err := os.Stat(filepath.Join(svcDir, ".goairix.local.mk")); err != nil {
+			t.Fatalf("expected stack sync to write orders/.goairix.local.mk: %v", err)
+		}
+
+		// Simulate `git pull` bumping goVersion in goairix.stack.yaml above the configured local SDK.
+		raw, err := os.ReadFile(filepath.Join(ws, stack.ManifestFile))
+		if err != nil {
+			t.Fatal(err)
+		}
+		bumped := strings.Replace(string(raw), "1.26.11", "1.99.0", 1)
+		if err := os.WriteFile(filepath.Join(ws, stack.ManifestFile), []byte(bumped), 0644); err != nil {
+			t.Fatal(err)
+		}
+		if stack.HasConfiguredWorkspaceGo(ws) {
+			t.Fatal("outdated local Go binding must not be treated as configured after goVersion bump")
+		}
+		goStatus, err := stack.CollectWorkspaceGoStatus(t.Context(), ws)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if goStatus.Ready || !strings.Contains(goStatus.Warning, "go1.99.0") {
+			t.Fatalf("expected not-ready status with go1.99.0 warning, got: %+v", goStatus)
+		}
+	})
 }

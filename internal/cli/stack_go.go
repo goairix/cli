@@ -91,6 +91,11 @@ func writeGoStatusReport(rep stack.GoStatusReport, asJSON bool, lang locale.Lang
 			return err
 		}
 	}
+	if rep.Warning != "" {
+		if _, err := fmt.Fprintf(out, lang.Text("  Warning:          %s\n", "  警告：         %s\n"), rep.Warning); err != nil {
+			return err
+		}
+	}
 	if len(rep.PrivateSDKs) > 0 {
 		if _, err := fmt.Fprintln(out, lang.Text("\nPrivate SDKs (.go/):", "\n工作区私有 SDK（.go/）：")); err != nil {
 			return err

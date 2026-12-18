@@ -114,6 +114,7 @@ services:
 		{"stack go use ", "stack system"},
 		{"stack go env --format ", "env json shell"},
 		{"stack go clean --a", "--all"},
+		{"stack sync --n", "--no-go"},
 		{"stack init demo --da", "--database"},
 		{"stack service new user --da", "--database"},
 		{"stack service add ./user --da", "--database"},

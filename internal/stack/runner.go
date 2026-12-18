@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"go/version"
 	"io"
 	"net"
 	"os"
@@ -721,7 +722,9 @@ func resolveBuildGoWithProxy(ctx context.Context, root string, askProxy ProxyPro
 		switch cfg.Mode {
 		case GoModeLocal:
 			if hasGoBinary(cfg.GoRoot) {
-				return ctx, cfg.GoRoot, nil
+				if sdk, inspectErr := InspectGoSDK(ctx, cfg.GoRoot); inspectErr != nil || version.Compare(sdk.Version, targetVer) >= 0 {
+					return ctx, cfg.GoRoot, nil
+				}
 			}
 		case GoModeStack:
 			return stackGoVersionWithProxy(ctx, root, targetVer, nil, askProxy)

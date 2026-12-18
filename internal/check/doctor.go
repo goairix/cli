@@ -39,7 +39,8 @@ type DoctorReport struct {
 func RunDoctor(ctx context.Context, root string) DoctorReport {
 	var tools []ToolCheck
 
-	// 1. Go SDK (preferring resolved project/workspace SDK >= go1.26.11).
+	// 1. Go SDK (preferring resolved project/workspace SDK >= workspace goVersion or go1.26.11).
+	targetGo := stack.WorkspaceTargetGoVersion(root)
 	goCheck := ToolCheck{Name: "go", Required: true}
 	if sdk, err := stack.ResolveServiceGo(ctx, root); err == nil {
 		goCheck.Path = sdk
@@ -53,12 +54,16 @@ func RunDoctor(ctx context.Context, root string) DoctorReport {
 			fields := strings.Fields(string(out))
 			if len(fields) >= 3 {
 				goCheck.Version = fields[2]
-				goCheck.OK = version.IsValid(goCheck.Version) && version.Compare(goCheck.Version, minGoVersion) >= 0
+				goCheck.OK = version.IsValid(goCheck.Version) && version.Compare(goCheck.Version, targetGo) >= 0
 			}
 		}
 	}
 	if !goCheck.OK {
-		goCheck.Hint = "install Go >= " + minGoVersion + " or use stack private SDK (.go/)"
+		if targetGo != minGoVersion {
+			goCheck.Hint = "workspace requires Go >= " + targetGo + "; run `goairix stack sync` or `goairix stack go install`"
+		} else {
+			goCheck.Hint = "install Go >= " + minGoVersion + " or run `goairix stack go install` for workspace private SDK (.go/)"
+		}
 	}
 	tools = append(tools, goCheck)
 
