@@ -95,7 +95,7 @@
   <text x="192" y="636" font-size="13.5" fill="#83e6d7" class="mono">/&lt;ws&gt;/config/&lt;alias&gt;.yaml</text>
   <path d="M402 630H436" fill="none" stroke="#b8c5f0" stroke-width="2" stroke-dasharray="4 3" marker-end="url(#control)"/>
   <text x="446" y="636" font-size="14" fill="#e7f2f5">服务与网关热加载</text>
-  <text x="64" y="662" font-size="13.5" fill="#b8cbd6">本地文件即真相：改配置后 stack restart &lt;alias&gt; 自动写入 etcd 并生效。</text>
+  <text x="64" y="662" font-size="13.5" fill="#b8cbd6">本地配置做基准：首次自动初始化 etcd，后续仅增量补齐新增配置项，不覆盖已有修改。</text>
 
   <!-- Right card: Postgres / MySQL / Redis / RabbitMQ / MinIO -->
   <rect x="612" y="474" width="366" height="202" rx="10" fill="#2a282b" stroke="#756151"/>

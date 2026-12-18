@@ -49,7 +49,7 @@ description: 用 goairix CLI 创建或扩展 Go 服务（DDD 模块、组件、P
 2. 若环境依赖疑似缺失，运行 `goairix doctor --json` 检查 Go / Git / wire / buf / Docker。
 3. 拉取目标最近日志：`goairix stack logs <服务别名|gateway|中间件名> --tail 100`。
 4. 核对运行时合成配置路径与环境变量：`goairix stack env <别名|gateway> --format json`。
-5. 修改本地配置或代码后秒级重载单个目标：`goairix stack restart <别名|gateway>`（启用 `configMode: etcd` 时自动同步写入 etcd）。
+5. 修改本地配置或代码后秒级重载单个目标：`goairix stack restart <别名|gateway>`（启用 `configMode: etcd` 时：首次无 Key 按本地基准初始化，后续仅增量补齐本地新增配置项，不覆盖 etcd 已有值）。
 
 ### 剧本 E：模板升级与内网/离线镜像
 1. 单服务安全三方升级：`goairix upgrade --dry-run` → `goairix upgrade`；工作区批量升级：`goairix stack upgrade --dry-run` → `goairix stack upgrade`；对齐工作区 `goairix/*` 版本：`goairix stack deps sync --dry-run` → `goairix stack deps sync`。
