@@ -10,9 +10,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/goairix/cli/internal/locale"
 )
@@ -24,8 +26,9 @@ type IDEResult struct {
 	Services []string `json:"services"`
 }
 
-// GenerateIDEConfigs generates or updates VS Code (.vscode/launch.json) and/or GoLand (.run/goairix-*.run.xml)
-// debug configurations for every checked-out service and managed gateway in the workspace.
+// GenerateIDEConfigs generates or updates VS Code (.vscode/launch.json, .vscode/settings.json)
+// and/or GoLand (.run/goairix-*.run.xml, .idea/workspace.xml) debug and Go SDK configurations
+// for every checked-out service and managed gateway in the workspace.
 func GenerateIDEConfigs(root, target string) (IDEResult, error) {
 	target = strings.ToLower(strings.TrimSpace(target))
 	switch target {
@@ -48,6 +51,28 @@ func GenerateIDEConfigs(root, target string) (IDEResult, error) {
 	ports, err := ResolvePorts(root, m, plan.Services, true)
 	if err != nil {
 		return IDEResult{}, err
+	}
+
+	// Resolve workspace Go SDK (read-only) so IDE settings pin GOROOT and GOTOOLCHAIN
+	// and never get hijacked by an older global `go env` GOTOOLCHAIN setting.
+	goCtx, cancelGo := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancelGo()
+	activeGoRoot := ""
+	goToolchain := m.EffectiveGoVersion()
+	if goStatus, gerr := CollectWorkspaceGoStatus(goCtx, root); gerr == nil && goStatus.Ready && goStatus.ActiveRoot != "" {
+		activeGoRoot = goStatus.ActiveRoot
+		if canon, cerr := canonicalPath(activeGoRoot); cerr == nil {
+			activeGoRoot = canon
+		}
+		goToolchain = "local"
+	}
+
+	applyToolchainEnv := func(env map[string]string) map[string]string {
+		if env == nil {
+			env = map[string]string{}
+		}
+		env["GOTOOLCHAIN"] = goToolchain
+		return env
 	}
 
 	type debugEntry struct {
@@ -75,7 +100,7 @@ func GenerateIDEConfigs(root, target string) (IDEResult, error) {
 			workDir:    s.Path,
 			programDir: s.Path,
 			configPath: cfgPath,
-			env:        env,
+			env:        applyToolchainEnv(env),
 		})
 	}
 	if m.GatewayEnabled() && plan.Gateway != nil && !plan.Gateway.PendingClone {
@@ -88,7 +113,7 @@ func GenerateIDEConfigs(root, target string) (IDEResult, error) {
 			workDir:    plan.Gateway.Path,
 			programDir: filepath.Join(plan.Gateway.Path, "cmd", "gateway"),
 			configPath: cfgPath,
-			env:        gatewayProcessEnv(root, m, ports),
+			env:        applyToolchainEnv(gatewayProcessEnv(root, m, ports)),
 		})
 	}
 	if len(entries) == 0 {
@@ -164,10 +189,14 @@ func GenerateIDEConfigs(root, target string) (IDEResult, error) {
 		if err := os.WriteFile(launchPath, append(out, '\n'), 0644); err != nil {
 			return IDEResult{}, err
 		}
-		if err := ensureWorkspaceGitignore(root, ".vscode/launch.json"); err != nil {
+		if err := ensureWorkspaceGitignore(root, ".vscode/launch.json", ".vscode/settings.json"); err != nil {
 			return IDEResult{}, err
 		}
 		res.Files = append(res.Files, filepath.ToSlash(filepath.Join(".vscode", "launch.json")))
+		if err := syncVSCodeSettings(root, activeGoRoot, goToolchain, m.GoProxy, workspacePath); err != nil {
+			return IDEResult{}, err
+		}
+		res.Files = append(res.Files, filepath.ToSlash(filepath.Join(".vscode", "settings.json")))
 	}
 
 	if target == "goland" || target == "all" {
@@ -197,7 +226,11 @@ func GenerateIDEConfigs(root, target string) (IDEResult, error) {
 				}
 			}
 		}
-		if err := ensureWorkspaceGitignore(root, ".run/"); err != nil {
+		if err := syncGoLandWorkspaceXML(root, activeGoRoot, goToolchain, m.GoProxy); err != nil {
+			return IDEResult{}, err
+		}
+		res.Files = append(res.Files, filepath.ToSlash(filepath.Join(".idea", "workspace.xml")))
+		if err := ensureWorkspaceGitignore(root, ".run/", ".idea/workspace.xml"); err != nil {
 			return IDEResult{}, err
 		}
 	}
@@ -401,4 +434,159 @@ func stripJSONLineComments(raw []byte) []byte {
 		out.WriteByte('\n')
 	}
 	return out.Bytes()
+}
+
+func syncVSCodeSettings(root, activeGoRoot, goToolchain, goProxy string, workspacePath func(abs, placeholder string) string) error {
+	settingsPath := filepath.Join(root, ".vscode", "settings.json")
+	if err := os.MkdirAll(filepath.Dir(settingsPath), 0755); err != nil {
+		return err
+	}
+	doc := map[string]any{}
+	if raw, err := os.ReadFile(settingsPath); err == nil && len(bytes.TrimSpace(raw)) > 0 {
+		var existing map[string]any
+		if jerr := json.Unmarshal(stripJSONLineComments(raw), &existing); jerr == nil && existing != nil {
+			doc = existing
+		}
+	} else if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if activeGoRoot != "" {
+		doc["go.goroot"] = filepath.ToSlash(workspacePath(activeGoRoot, "${workspaceFolder}"))
+	}
+	toolsEnv := map[string]any{}
+	if existingEnv, ok := doc["go.toolsEnvVars"].(map[string]any); ok {
+		for k, v := range existingEnv {
+			toolsEnv[k] = v
+		}
+	}
+	if goToolchain != "" {
+		toolsEnv["GOTOOLCHAIN"] = goToolchain
+	}
+	if goProxy != "" {
+		toolsEnv["GOPROXY"] = goProxy
+	}
+	if len(toolsEnv) > 0 {
+		doc["go.toolsEnvVars"] = toolsEnv
+	}
+	out, err := json.MarshalIndent(doc, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(settingsPath, append(out, '\n'), 0644)
+}
+
+var (
+	golandGoRootCompRe = regexp.MustCompile(`(?s)<component\s+name="GOROOT"(?:\s+[a-zA-Z0-9_:-]+="[^"]*")*\s*(?:/>|>.*?</component>)`)
+	golandVgoCompRe    = regexp.MustCompile(`(?s)<component\s+name="VgoProject"(?:\s+[a-zA-Z0-9_:-]+="[^"]*")*\s*(?:/>|>.*?</component>)`)
+	golandVgoEntryRe   = regexp.MustCompile(`<entry\s+key="([^"]*)"\s+value="([^"]*)"\s*/?>`)
+)
+
+func golandFileURL(root, abs string) string {
+	if rel, err := filepath.Rel(root, abs); err == nil && rel != "" && !strings.HasPrefix(rel, "..") {
+		if rel == "." {
+			return "file://$PROJECT_DIR$"
+		}
+		return "file://$PROJECT_DIR$/" + filepath.ToSlash(rel)
+	}
+	slash := filepath.ToSlash(abs)
+	if strings.HasPrefix(slash, "/") {
+		return "file://" + slash
+	}
+	return "file:///" + slash
+}
+
+func escapeXMLAttr(s string) string {
+	var buf bytes.Buffer
+	_ = xml.EscapeText(&buf, []byte(s))
+	return buf.String()
+}
+
+func renderGoLandVgoComponent(entries map[string]string) string {
+	envKeys := make([]string, 0, len(entries))
+	for k := range entries {
+		envKeys = append(envKeys, k)
+	}
+	slices.Sort(envKeys)
+	var sb strings.Builder
+	sb.WriteString("<component name=\"VgoProject\">\n")
+	sb.WriteString("    <environment>\n")
+	sb.WriteString("      <map>\n")
+	for _, k := range envKeys {
+		fmt.Fprintf(&sb, "        <entry key=\"%s\" value=\"%s\" />\n", escapeXMLAttr(k), escapeXMLAttr(entries[k]))
+	}
+	sb.WriteString("      </map>\n")
+	sb.WriteString("    </environment>\n")
+	sb.WriteString("  </component>")
+	return sb.String()
+}
+
+// syncGoLandWorkspaceXML updates or creates .idea/workspace.xml with GoLand's GOROOT and
+// VgoProject (Go Modules environment) components while preserving all other IDE state untouched.
+func syncGoLandWorkspaceXML(root, activeGoRoot, goToolchain, goProxy string) error {
+	wsPath := filepath.Join(root, ".idea", "workspace.xml")
+	if err := os.MkdirAll(filepath.Dir(wsPath), 0755); err != nil {
+		return err
+	}
+	var goRootTag string
+	if activeGoRoot != "" {
+		goRootTag = fmt.Sprintf(`<component name="GOROOT" url="%s" />`, escapeXMLAttr(golandFileURL(root, activeGoRoot)))
+	}
+
+	raw, err := os.ReadFile(wsPath)
+	if errors.Is(err, os.ErrNotExist) || len(bytes.TrimSpace(raw)) == 0 {
+		vgoEntries := map[string]string{}
+		if goToolchain != "" {
+			vgoEntries["GOTOOLCHAIN"] = goToolchain
+		}
+		if goProxy != "" {
+			vgoEntries["GOPROXY"] = goProxy
+		}
+		var sb strings.Builder
+		sb.WriteString("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n")
+		sb.WriteString("<project version=\"4\">\n")
+		if goRootTag != "" {
+			sb.WriteString("  " + goRootTag + "\n")
+		}
+		if len(vgoEntries) > 0 {
+			sb.WriteString("  " + renderGoLandVgoComponent(vgoEntries) + "\n")
+		}
+		sb.WriteString("</project>\n")
+		return os.WriteFile(wsPath, []byte(sb.String()), 0644)
+	}
+	if err != nil {
+		return err
+	}
+
+	content := string(raw)
+	if goRootTag != "" {
+		if golandGoRootCompRe.MatchString(content) {
+			content = golandGoRootCompRe.ReplaceAllStringFunc(content, func(string) string { return goRootTag })
+		} else if idx := strings.LastIndex(content, "</project>"); idx >= 0 {
+			content = content[:idx] + "  " + goRootTag + "\n" + content[idx:]
+		}
+	}
+
+	vgoEntries := map[string]string{}
+	if existingVgo := golandVgoCompRe.FindString(content); existingVgo != "" {
+		for _, m := range golandVgoEntryRe.FindAllStringSubmatch(existingVgo, -1) {
+			if len(m) == 3 {
+				vgoEntries[m[1]] = m[2]
+			}
+		}
+	}
+	if goToolchain != "" {
+		vgoEntries["GOTOOLCHAIN"] = goToolchain
+	}
+	if goProxy != "" {
+		vgoEntries["GOPROXY"] = goProxy
+	}
+	if len(vgoEntries) > 0 {
+		vgoTag := renderGoLandVgoComponent(vgoEntries)
+		if golandVgoCompRe.MatchString(content) {
+			content = golandVgoCompRe.ReplaceAllStringFunc(content, func(string) string { return vgoTag })
+		} else if idx := strings.LastIndex(content, "</project>"); idx >= 0 {
+			content = content[:idx] + "  " + vgoTag + "\n" + content[idx:]
+		}
+	}
+	return os.WriteFile(wsPath, []byte(content), 0644)
 }

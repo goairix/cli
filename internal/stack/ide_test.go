@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -16,6 +17,7 @@ func TestGenerateIDEConfigsVSCodeAndGoLand(t *testing.T) {
 	m := Manifest{
 		SchemaVersion: CurrentSchemaVersion,
 		Name:          "shop",
+		GoProxy:       "https://goproxy.cn,direct",
 		Gateway: &Gateway{
 			Enabled: true,
 			Path:    "./gateway",
@@ -39,9 +41,49 @@ func TestGenerateIDEConfigsVSCodeAndGoLand(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Pre-populate a user VS Code config and a stale GoLand config to verify preservation/cleanup.
+	// Seed a workspace-private Go SDK and explicit stack mode so IDE settings pin GOROOT and GOTOOLCHAIN=local.
+	platform := runtime.GOOS + "-" + runtime.GOARCH
+	sdkName := minimumGo + "." + platform
+	writeTestFile(t, filepath.Join(root, ".go", sdkName, "bin", goExeName()), "stub")
+	if err := SaveWorkspaceGoConfig(root, WorkspaceGoConfig{Mode: GoModeStack, Version: minimumGo}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Pre-populate a user VS Code config, VS Code settings, GoLand workspace.xml, and a stale GoLand run config.
 	vscodeDir := filepath.Join(root, ".vscode")
 	if err := os.MkdirAll(vscodeDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(vscodeDir, "settings.json"), []byte(`{
+  // existing user settings
+  "editor.tabSize": 4,
+  "go.toolsEnvVars": {
+    "GOPRIVATE": "example.com"
+  }
+}
+`), 0644); err != nil {
+		t.Fatal(err)
+	}
+	ideaDir := filepath.Join(root, ".idea")
+	if err := os.MkdirAll(ideaDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(ideaDir, "workspace.xml"), []byte(`<?xml version="1.0" encoding="UTF-8"?>
+<project version="4">
+  <component name="ChangeListManager">
+    <option name="CUSTOM" value="keep" />
+  </component>
+  <component name="GOROOT" url="file:///old/go1.25.6" />
+  <component name="VgoProject">
+    <environment>
+      <map>
+        <entry key="GOPRIVATE" value="example.com" />
+        <entry key="GOTOOLCHAIN" value="go1.25.6" />
+      </map>
+    </environment>
+  </component>
+</project>
+`), 0644); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(vscodeDir, "launch.json"), []byte(`{
@@ -121,11 +163,57 @@ func TestGenerateIDEConfigsVSCodeAndGoLand(t *testing.T) {
 	if !strings.Contains(string(gwXML), `$PROJECT_DIR$/gateway/cmd/gateway`) {
 		t.Fatalf("gateway XML missing cmd/gateway directory:\n%s", string(gwXML))
 	}
+	if !strings.Contains(string(gwXML), `name="GOTOOLCHAIN" value="local"`) {
+		t.Fatalf("gateway XML missing GOTOOLCHAIN=local:\n%s", string(gwXML))
+	}
+
+	// Verify VS Code settings.json preserved user settings and pinned go.goroot + GOTOOLCHAIN=local.
+	settingsBytes, err := os.ReadFile(filepath.Join(vscodeDir, "settings.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var settingsDoc map[string]any
+	if err := json.Unmarshal(settingsBytes, &settingsDoc); err != nil {
+		t.Fatal(err)
+	}
+	if settingsDoc["editor.tabSize"] != float64(4) {
+		t.Fatalf("expected editor.tabSize=4 preserved, got %v", settingsDoc["editor.tabSize"])
+	}
+	wantVSCodeGoRoot := "${workspaceFolder}/.go/" + sdkName
+	if settingsDoc["go.goroot"] != wantVSCodeGoRoot {
+		t.Fatalf("go.goroot = %v, want %q", settingsDoc["go.goroot"], wantVSCodeGoRoot)
+	}
+	toolsEnv, _ := settingsDoc["go.toolsEnvVars"].(map[string]any)
+	if toolsEnv["GOTOOLCHAIN"] != "local" || toolsEnv["GOPROXY"] != "https://goproxy.cn,direct" || toolsEnv["GOPRIVATE"] != "example.com" {
+		t.Fatalf("unexpected go.toolsEnvVars: %+v", toolsEnv)
+	}
+
+	// Verify GoLand .idea/workspace.xml updated GOROOT + GOTOOLCHAIN=local while preserving user state.
+	wsXMLBytes, err := os.ReadFile(filepath.Join(ideaDir, "workspace.xml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	wsXML := string(wsXMLBytes)
+	for _, want := range []string{
+		`<option name="CUSTOM" value="keep" />`,
+		`<component name="GOROOT" url="file://$PROJECT_DIR$/.go/` + sdkName + `" />`,
+		`<entry key="GOTOOLCHAIN" value="local" />`,
+		`<entry key="GOPROXY" value="https://goproxy.cn,direct" />`,
+		`<entry key="GOPRIVATE" value="example.com" />`,
+	} {
+		if !strings.Contains(wsXML, want) {
+			t.Errorf(".idea/workspace.xml missing %q:\n%s", want, wsXML)
+		}
+	}
+	if strings.Contains(wsXML, "go1.25.6") {
+		t.Errorf(".idea/workspace.xml should have replaced old go1.25.6 entries:\n%s", wsXML)
+	}
+
 	gi, err := os.ReadFile(filepath.Join(root, ".gitignore"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{".run/", ".vscode/launch.json"} {
+	for _, want := range []string{".run/", ".vscode/launch.json", ".vscode/settings.json", ".idea/workspace.xml"} {
 		if !strings.Contains(string(gi), want) {
 			t.Errorf(".gitignore missing %q:\n%s", want, string(gi))
 		}
