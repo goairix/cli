@@ -62,6 +62,7 @@ run(["--lang=zh", "stack", "init", "demo"], [
     ("启用本地托管 HTTP 网关".encode(), b"\r"),
     ("网关源码目录".encode(), b"\r"),
     ("网关监听地址".encode(), b"\r"),
+    ("网关全局路由前缀".encode(), b"\r"),
     ("启用本地单节点 etcd".encode(), "是\r".encode()),
     ("etcd-manager".encode(), b"\x03"),
 ], 130)
@@ -70,6 +71,7 @@ run(["stack", "init", "demo"], [
     (b"Enable local HTTP gateway?", b"\r"),
     (b"Gateway source directory", b"\r"),
     (b"Gateway listen address", b"\r"),
+    (b"Gateway global route prefix", b"\r"),
     (b"Enable local single-node etcd?", b"yes\r"),
     (b"Enable optional etcd-manager web UI?", b"no\r"),
     (b"Gateway upstream discovery", b"reg\x03"),
