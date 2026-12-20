@@ -212,7 +212,7 @@ func Run(ctx context.Context, root string, args []string, in io.Reader, out io.W
 	case "context":
 		return runContextCommand(ctx, lang, root, args[1:], false, out)
 	case "add":
-		return add(ctx, lang, root, args[1:], out)
+		return add(ctx, lang, root, args[1:], in, out, tty)
 	case "upgrade":
 		return upgrade(ctx, lang, root, args[1:], out)
 	default:
@@ -284,14 +284,21 @@ func create(ctx context.Context, lang locale.Language, root string, args []strin
 	if err = prompt(module, "--go-module", lang.Text("Go module: ", "Go 模块路径："), ""); err != nil {
 		return err
 	}
-	availableList := slices.AppendSeq(slices.Collect(maps.Keys(pack.Catalog.Components)), maps.Keys(pack.Catalog.Aliases))
-	slices.Sort(availableList)
-	available := strings.Join(availableList, ", ")
-	question := fmt.Sprintf(lang.Text("Components (%s) [%s]: ", "可选组件（%s）[%s]："), available, defaultComponents)
-	if err = prompt(choices, "--components", question, defaultComponents); err != nil {
-		return err
+	var selectedComponents []string
+	if *choices != "" {
+		selectedComponents = newComponents(*choices)
+	} else if tty {
+		selectedComponents, err = selectComponentsInteractive(ctx, lang, pack.Catalog, componentPickerOptions{
+			Defaults:           []string{"http", "health"},
+			AllowEmptyFallback: true,
+		}, in, out, read)
+		if err != nil {
+			return err
+		}
+	} else {
+		selectedComponents = newComponents(defaultComponents)
 	}
-	project, err := scaffold.NewProject(pack, args[0], *module, newComponents(*choices))
+	project, err := scaffold.NewProject(pack, args[0], *module, selectedComponents)
 	if err != nil {
 		return err
 	}
@@ -347,7 +354,7 @@ func create(ctx context.Context, lang locale.Language, root string, args []strin
 	return scaffold.Create(ctx, root, project)
 }
 
-func add(ctx context.Context, lang locale.Language, root string, args []string, out io.Writer) error {
+func add(ctx context.Context, lang locale.Language, root string, args []string, in io.Reader, out io.Writer, tty bool) error {
 	dry := false
 	var requested []string
 	for _, v := range args {
@@ -363,7 +370,36 @@ func add(ctx context.Context, lang locale.Language, root string, args []string, 
 		}
 	}
 	if len(requested) == 0 {
-		return errors.New(lang.Text("goairix add requires at least one component", "goairix add 需要至少一个组件名"))
+		if !tty {
+			return errors.New(lang.Text("goairix add requires at least one component", "goairix add 需要至少一个组件名"))
+		}
+		pack, err := scaffold.EmbeddedPack()
+		if err != nil {
+			return err
+		}
+		projectDir, err := os.OpenRoot(root)
+		if err != nil {
+			return err
+		}
+		proj, readErr := scaffold.ReadProject(projectDir)
+		_ = projectDir.Close()
+		if readErr != nil {
+			return readErr
+		}
+		available := orderedComponentOptions(pack.Catalog, proj.Components)
+		if len(available) == 0 {
+			_, err := fmt.Fprintln(out, lang.Text("All components are already installed.", "所有可用组件均已安装。"))
+			return err
+		}
+		read := newPromptReader(ctx, lang, in, out)
+		picked, pickErr := selectComponentsInteractive(ctx, lang, pack.Catalog, componentPickerOptions{
+			Existing:           proj.Components,
+			AllowEmptyFallback: false,
+		}, in, out, read)
+		if pickErr != nil {
+			return pickErr
+		}
+		requested = picked
 	}
 	if !dry {
 		if err := scaffold.RecoverAdd(ctx, root); err != nil {

@@ -233,6 +233,10 @@ func stackCommand(ctx context.Context, lang locale.Language, root string, args [
 			if f.NArg() != 0 {
 				return errors.New(lang.Text("unexpected service new arguments", "service new 收到了多余的参数"))
 			}
+			var choices []string
+			if *components != "" {
+				choices = newComponents(*components)
+			}
 			if tty {
 				p := &prompts
 				if *module == "" {
@@ -244,14 +248,27 @@ func stackCommand(ctx context.Context, lang locale.Language, root string, args [
 						*module = p.ask(lang.Text("Go module", "Go 模块路径"), "")
 					}
 				}
-				if *components == "" {
-					*components = p.ask(lang.Text("Components", "组件"), defaultComponents)
-				}
 				if p.err != nil {
 					return p.err
 				}
+				if len(choices) == 0 {
+					pack, err := scaffold.EmbeddedPack()
+					if err != nil {
+						return err
+					}
+					picked, err := selectComponentsInteractive(ctx, lang, pack.Catalog, componentPickerOptions{
+						Defaults:           []string{"http", "health"},
+						AllowEmptyFallback: true,
+					}, in, out, p.read)
+					if err != nil {
+						return err
+					}
+					choices = picked
+				}
 			}
-			choices := newComponents(*components)
+			if len(choices) == 0 {
+				choices = newComponents(*components)
+			}
 			if *dry {
 				message, err := stack.PreviewNewService(ctx, root, args[2], *module, *dir, choices, choose)
 				if err != nil {
