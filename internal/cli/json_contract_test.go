@@ -112,7 +112,7 @@ services:
 	return wsDir, userDir, orderDir
 }
 
-// TestJSONContracts locks the public JSON schema of all 14 JSON-producing commands
+// TestJSONContracts locks the public JSON schema of all 16 JSON-producing commands
 // documented in docs/compatibility.md.
 func TestJSONContracts(t *testing.T) {
 	wsDir, userDir, _ := setupContractWorkspace(t)
@@ -397,6 +397,50 @@ func TestJSONContracts(t *testing.T) {
 			t.Fatalf("expected mode=empty, got %v", top["mode"])
 		}
 	})
+
+	t.Run("build", func(t *testing.T) {
+		var out bytes.Buffer
+		if err := Run(t.Context(), userDir, []string{"build", "--dry-run", "--json"}, nil, &out, false); err != nil {
+			t.Fatalf("build --dry-run --json: %v\n%s", err, out.String())
+		}
+		top := assertJSONKeys(t, out.Bytes(),
+			[]string{"mode", "dry_run", "targets"},
+			[]string{"workspace"},
+		)
+		if top["mode"] != "service" {
+			t.Fatalf("expected mode=service, got %v", top["mode"])
+		}
+		targets, ok := top["targets"].([]any)
+		if !ok || len(targets) != 1 {
+			t.Fatalf("expected 1 target, got %#v", top["targets"])
+		}
+		assertSubObjectKeys(t, targets[0], "targets[0]",
+			[]string{"alias", "dir", "dockerfile", "image", "tag", "platforms", "command", "built"},
+			[]string{"app_name", "push", "output_path", "build_args", "duration_ms"},
+		)
+	})
+
+	t.Run("stack build", func(t *testing.T) {
+		var out bytes.Buffer
+		if err := Run(t.Context(), wsDir, []string{"stack", "build", "--dry-run", "--json"}, nil, &out, false); err != nil {
+			t.Fatalf("stack build --dry-run --json: %v\n%s", err, out.String())
+		}
+		top := assertJSONKeys(t, out.Bytes(),
+			[]string{"mode", "workspace", "dry_run", "targets"},
+			nil,
+		)
+		if top["mode"] != "workspace" {
+			t.Fatalf("expected mode=workspace, got %v", top["mode"])
+		}
+		targets, ok := top["targets"].([]any)
+		if !ok || len(targets) < 2 {
+			t.Fatalf("expected >= 2 targets, got %#v", top["targets"])
+		}
+		assertSubObjectKeys(t, targets[0], "targets[0]",
+			[]string{"alias", "dir", "dockerfile", "image", "tag", "platforms", "command", "built"},
+			[]string{"app_name", "push", "output_path", "build_args", "duration_ms"},
+		)
+	})
 }
 
 func TestUnifiedBoolFlagParsing(t *testing.T) {
@@ -419,6 +463,8 @@ func TestUnifiedBoolFlagParsing(t *testing.T) {
 		{"stack go status", wsDir, []string{"stack", "go", "status"}},
 		{"stack go list", wsDir, []string{"stack", "go", "list"}},
 		{"stack proto status", wsDir, []string{"stack", "proto", "status"}},
+		{"build", userDir, []string{"build", "--dry-run"}},
+		{"stack build", wsDir, []string{"stack", "build", "--dry-run"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var trueOut bytes.Buffer

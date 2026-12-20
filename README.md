@@ -14,7 +14,7 @@
 - **安全演进的 DDD 服务脚手架**：`new` 一键生成可运行的 DDD 服务（内置 Hello 业务与完整测试）；`add` / `upgrade` 基于 `.goairix.yaml` 模板锁执行**三方安全合并**，持续追加组件或升级框架层而不覆盖业务改动；`module add` 自动生成分层代码、仓储与 Wire 装配。
 - **本机原生多微服务工作区（`stack`，`schemaVersion: 2`）**：托管网关与业务服务均直接在本机编译运行，秒级热重载并天然支持 VS Code / GoLand 断点调试。纯静态联调**零 Docker 依赖**；按需开启单节点本地开发中间件（`etcd`、`postgres`、`mysql`、`redis`、`rabbitmq`、`minio`，亦支持 `external: true` 连接团队实例），自动建库、注入连接配置与同步配置中心。
 - **架构红线与契约版本闭环**：`stack link` 通过工作区 `go.work` 接管跨服务 `api/` 本地联调（**绝不污染服务 `go.mod`**）；`goairix check [--staged]` 守卫 DDD 分层边界与本地 `replace` 红线；`proto new|status|release` + `stack proto sync` 打通 `buf lint` / `buf breaking` / `api/vX.Y.Z` 发版与消费方升级。
-- **为 AI Agent 而生**：内置单次聚合上下文快照（`goairix context --json`）、自动维护拓扑的工作区 `AGENTS.md` / `CLAUDE.md` / `GEMINI.md`、任务剧本型 [AI 技能](skills/goairix-cli/SKILL.md) 以及 11 个契约锁定的 `--json` 输出命令。
+- **为 AI Agent 而生**：内置单次聚合上下文快照（`goairix context --json`）、自动维护拓扑的工作区 `AGENTS.md` / `CLAUDE.md` / `GEMINI.md`、任务剧本型 [AI 技能](skills/goairix-cli/SKILL.md) 以及 16 个契约锁定的 `--json` 输出命令。
 
 ---
 
@@ -101,8 +101,8 @@ goairix stack web             # 启动内置本地 Web 管理控制台（浏览�
 
 - **单次全局只读快照**：在工作区或单服务目录运行 `goairix context --json`（或 `goairix stack context --json`），一次工具调用即可拿到运行状态、端口、HTTP 路由、gRPC 调用边、各服务组件清单、Proto 契约版本、DDD/依赖漂移告警与 Agent 文档状态。
 - **自动维护的上下文文档**：`stack init` 自动生成工作区级 `AGENTS.md`（内置自动刷新的服务拓扑块，绝不覆盖自定义内容）与 `CLAUDE.md` / `GEMINI.md`（`@./AGENTS.md`），并在 `service new/add/remove`、`link`、`sync` 时持续同步。
-- **开箱即用的 Agent 技能**：新建服务与工作区自动安装 [.agents/skills/goairix-cli/SKILL.md](skills/goairix-cli/SKILL.md)，内置非交互防阻塞红线与 5 套高频任务剧本；已有项目可执行 `goairix skill install --update` 同步最新技能。
-- **稳定机器可读契约**：全部 11 个 `--json` 命令受 `json_contract_test.go` 契约锁保护；变更类命令均支持 `--dry-run` 预检与统一的 `--flag=true|false` 布尔解析。
+- **开箱即用的 Agent 技能**：新建服务与工作区自动安装 [.agents/skills/goairix-cli/SKILL.md](skills/goairix-cli/SKILL.md)，内置非交互防阻塞红线与 6 套高频任务剧本；已有项目可执行 `goairix skill install --update` 同步最新技能。
+- **稳定机器可读契约**：全部 16 个 `--json` 命令受 `json_contract_test.go` 契约锁保护；变更类命令均支持 `--dry-run` 预检与统一的 `--flag=true|false` 布尔解析。
 
 ---
 
@@ -119,7 +119,7 @@ goairix stack web             # 启动内置本地 Web 管理控制台（浏览�
 | `goairix module add <name> [--with-repo] [--dry-run]` | 生成 DDD 业务模块与仓储层，并自动注册到 Wire DI |
 | `goairix proto new\|status\|release` | 创建 Proto 契约、查看未发布改动、`buf breaking` 校验并打 `api/vX.Y.Z` 标签 |
 | `goairix dev` / `goairix gen` | 本机热重载运行当前服务 / 统一执行 Buf Proto 与 Wire 代码生成 |
-| `goairix build [--tag] [--platform] [--push] [--output] [--dry-run]` | 构建当前服务的 Docker / OCI 镜像（默认本机架构，支持单/多架构与 Buildx） |
+| `goairix build [--tag] [--platform] [--builder-image] [--runtime-image] [--alpine-mirror] [--push] [--output] [--dry-run] [--json]` | 构建当前服务的 Docker / OCI 镜像（默认本机架构，支持单/多架构 Buildx 与私有仓库基础镜像覆盖） |
 | `goairix check [--staged] [--json]` | 检查 DDD 分层依赖红线、禁止跨仓库 `replace` 与模板状态 |
 | `goairix doctor [--json]` / `goairix context [--json]` | 诊断工具链环境 / 输出当前服务或工作区聚合只读上下文快照 |
 
@@ -143,7 +143,7 @@ goairix stack web             # 启动内置本地 Web 管理控制台（浏览�
 | `stack link [<caller> <peer>] [--static] [--unlink]` | 通过工作区 `go.work` 关联/解绑跨服务 `api/` 契约 |
 | `stack proto status\|sync [--dry-run]` | 查看全工作区 Proto 契约状态并同步调用方 `go.mod` 版本 |
 | `stack test\|lint\|gen\|check\|upgrade\|deps sync` | 跨服务批量测试、Lint、代码生成、巡检、模板升级与 `goairix/*` 依赖对齐 |
-| `stack build [alias...] [--tag] [--platform] [--push] [--output] [--dry-run]` | 批量或按服务构建容器镜像（读取 `goairix.stack.yaml` 的 `image` 格式与架构配置） |
+| `stack build [alias...] [--tag] [--platform] [--builder-image] [--runtime-image] [--alpine-mirror] [--push] [--output] [--dry-run] [--json]` | 批量或按服务/网关构建容器镜像（读取 `goairix.stack.yaml` 的 `image` 格式、架构与私有基础镜像配置） |
 
 </details>
 
@@ -151,10 +151,10 @@ goairix stack web             # 启动内置本地 Web 管理控制台（浏览�
 
 ## 文档与示例
 
-- [CLI 使用手册](docs/user-guide.md) · 组件详解、DDD 模块扩展、多微服务工作区、本地中间件、IDE 断点调试与 [Shell 命令补全](docs/user-guide.md#命令补全)。
-- [工作区完整配置参考](docs/goairix.stack.example.yaml) · `goairix.stack.yaml`（`schemaVersion: 2`）全字段注释示例（本地/外部中间件、共享库与单服务覆盖、网关与 gRPC 绑定）。
-- [兼容性与版本契约](docs/compatibility.md) · SemVer 1.x 承诺、退出码、14 个 `--json` 字段契约、清单 `v1 -> v2` 迁移与模板升级保障。
-- [AI Agent CLI 技能](skills/goairix-cli/SKILL.md) · 非交互安全红线与 5 套端到端任务剧本（`goairix skill install --update` 安装/更新）。
+- [CLI 使用手册](docs/user-guide.md) · 组件详解、DDD 模块扩展、多微服务工作区、容器镜像构建、本地中间件、IDE 断点调试与 [Shell 命令补全](docs/user-guide.md#命令补全)。
+- [工作区完整配置参考](docs/goairix.stack.example.yaml) · `goairix.stack.yaml`（`schemaVersion: 2`）全字段注释示例（容器镜像格式与私有基础镜像、本地/外部中间件、共享库与单服务覆盖、网关与 gRPC 绑定）。
+- [兼容性与版本契约](docs/compatibility.md) · SemVer 1.x 承诺、退出码、16 个 `--json` 字段契约、清单 `v1 -> v2` 迁移与模板升级保障。
+- [AI Agent CLI 技能](skills/goairix-cli/SKILL.md) · 非交互安全红线与 6 套端到端任务剧本（`goairix skill install --update` 安装/更新）。
 - [变更日志](CHANGELOG.md) · 各版本功能演进与缺陷修复记录。
 - [安全政策](SECURITY.md) · 私密漏洞报告渠道、SHA-256 与 GitHub 构建溯源校验指南。
 - [example-order](https://github.com/goairix/example-order) & [example-user](https://github.com/goairix/example-user) · 跨服务 HTTP → gRPC 联调参考仓库。

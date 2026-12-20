@@ -2,7 +2,7 @@
 
 从零开始可以先创建一个 HTTP 服务，再为它添加组件和业务模块。需要在本机联调多个微服务时，新建一个独立的 stack 工作区目录，统一管理多仓库源码、本地端口、本机托管网关与可选的单节点 etcd 底座。
 
-[安装与命令速查](#安装与命令速查) · [命令补全](#命令补全) · [创建服务](#创建服务) · [选择和追加组件](#选择和追加组件) · [添加业务模块](#添加业务模块) · [本地多微服务工作区](#本地多微服务工作区) · [IDE 断点调试与日常排查](#ide-断点调试与日常排查)
+[安装与命令速查](#安装与命令速查) · [命令补全](#命令补全) · [创建服务](#创建服务) · [选择和追加组件](#选择和追加组件) · [添加业务模块](#添加业务模块) · [本地多微服务工作区](#本地多微服务工作区) · [容器镜像构建](#容器镜像构建) · [IDE 断点调试与日常排查](#ide-断点调试与日常排查)
 
 ## 安装与命令速查
 
@@ -32,10 +32,12 @@ goairix help
 | 服务根目录 | `goairix proto new <name> [--dry-run] [--no-gen]` | 创建符合 Buf 规范的 gRPC Proto 契约并自动生成代码 |
 | 服务根目录 | `goairix proto status [--json]` / `release [patch\|minor\|major\|vX.Y.Z]` | 查看契约版本状态；自动 `buf lint` + `buf breaking` 检查并打 `api/vX.Y.Z` 标签 |
 | 服务根目录 | `goairix dev [--config <path>] [--no-watch]` | 本机热重载运行当前服务 |
-| 服务根目录 | `goairix build [--tag <tag>] [--platform <list>] [--registry <prefix>] [--format <tpl>] [--push] [--output <dir>] [--dry-run] [--json]` | 构建当前服务容器镜像（默认本机架构，支持指定架构与多架构 Buildx） |
+| 服务根目录 | `goairix build [--tag <tag>] [--platform <list>] [--registry <prefix>] [--format <tpl>] [--builder-image <img>] [--runtime-image <img>] [--alpine-mirror <host>] [--push] [--output <dir>] [--dry-run] [--json]` | 构建当前服务容器镜像（默认本机架构，支持单/多架构 Buildx 与私有基础镜像覆盖） |
 | 服务根目录 | `goairix gen` | 统一执行 Buf Proto（若启用 `grpc-server`）与 Wire 代码生成 |
 | 服务根目录 | `goairix check [--staged] [--json]` | 检查 DDD 分层红线、禁止跨仓库 `go.mod replace`（`--staged` 已接入 `pre-commit`）、模板与规范状态 |
-| stack 的父目录 | `goairix stack init <name> [--go-module-prefix <prefix>] [--go-proxy <url>] [--infra <list>]` | 创建本地多微服务开发工作区清单（`schemaVersion: 2`）与工作区 `AGENTS.md`/`GEMINI.md`/`CLAUDE.md` |
+| stack 的父目录 | `goairix stack init <name> [--go-version <ver>] [--go-module-prefix <prefix>] [--go-proxy <url>] [--infra <list>] [--database <name>]` | 创建本地多微服务开发工作区清单（`schemaVersion: 2`）与工作区 `AGENTS.md`/`GEMINI.md`/`CLAUDE.md` |
+| stack 根目录 | `goairix stack go [status\|list\|use\|install\|env\|clean]` | 查看、安装、切换或清理工作区 Go 工具链（本机 SDK 或 `.go/` 私有 SDK）并同步服务绑定 |
+| stack 根目录 | `goairix stack gateway add\|remove` | 在已有工作区启用（默认前缀 `/v1`）或移除本地托管 HTTP 网关 |
 | stack 根目录 | `goairix stack service add <path> [--as <alias>] [--repo ... --branch ...] [--dry-run]` | 登记已有服务并同步工作区拓扑 |
 | stack 根目录 | `goairix stack service new <name> [--go-module <path>] [--components <list>] [--dir <path>] [--dry-run]` | 生成服务、完成首次提交、登记并同步工作区拓扑 |
 | stack 根目录 | `goairix stack service remove <alias>` | 从清单移除服务登记（保留源码目录）并同步工作区拓扑 |
@@ -55,7 +57,7 @@ goairix help
 | stack 根目录 | `goairix stack shell <postgres\|mysql\|redis> [alias]` | 直接进入本地中间件交互终端（自动选库） |
 | stack 根目录 | `goairix stack env <alias\|gateway> [--format shell\|env\|json]` | 输出供本机独立运行或 IDE 断点调试使用的参数和环境变量 |
 | stack 根目录 | `goairix stack test\|lint\|gen [alias...]` | 批量对工作区全部或指定服务运行测试、Lint 或代码生成 |
-| stack 根目录 | `goairix stack build [alias...] [--tag <tag>] [--platform <list>] [--push] [--output <dir>] [--dry-run] [--json]` | 构建工作区全部或指定服务的容器镜像（支持 `goairix.stack.yaml` 中 `image` 命名格式与默认架构配置） |
+| stack 根目录 | `goairix stack build [alias...] [--tag <tag>] [--platform <list>] [--builder-image <img>] [--runtime-image <img>] [--alpine-mirror <host>] [--push] [--output <dir>] [--dry-run] [--json]` | 构建工作区全部或指定服务/网关容器镜像（支持 `goairix.stack.yaml` 中 `image` 命名格式、架构与私有基础镜像配置） |
 | stack 根目录 | `goairix stack check [--json]` | 全工作区巡检 DDD 分层合规性、模板版本与 `goairix/*` 依赖漂移 |
 | stack 根目录 | `goairix stack upgrade [alias...] [--dry-run]` | 批量将工作区内服务安全升级到最新对齐 `app` 的模板 |
 | stack 根目录 | `goairix stack deps sync [alias...] [--dry-run]` | 统一对齐工作区内全部服务的 `github.com/goairix/*` 依赖版本 |
@@ -106,7 +108,7 @@ bind 'set show-all-if-ambiguous on'
 goairix completion powershell | Out-String | Invoke-Expression
 ```
 
-输入完整命令后留一个空格再按 **Tab**，可补全子命令、组件名、`stack up / restart / logs / env / service remove` 中的服务别名以及 `--exclude` / `--format` 选项值。
+输入完整命令后留一个空格再按 **Tab**，可补全子命令、组件名、`stack up / restart / logs / env / build / service remove` 中的服务别名（含 `gateway`）以及 `--exclude` / `--format` / `--platform` 等选项值。
 
 ### 让 AI agent 使用 CLI 与理解工作区
 
@@ -269,8 +271,17 @@ infra:
 gateway:
   enabled: true
   listen: "127.0.0.1:8080"
+  routePrefix: /v1       # 可选：全局入口前缀（匹配业务路由前剥离）
   discovery: registry    # registry | static（开启 etcd 时推荐 registry）
   configMode: etcd       # etcd | local（开启 etcd 时默认 etcd）
+
+image:                   # 可选：用于 `goairix stack build` 的镜像命名、架构与私有基础镜像配置
+  registry: harbor.corp.internal/shop
+  format: "{registry}/{workspace}-{service}:{tag}"
+  tag: latest            # 支持字面量 / latest / git-sha / git-tag
+  builderImage: harbor.corp.internal/base/golang:1.26.11-alpine
+  runtimeImage: harbor.corp.internal/base/alpine:3.21
+  alpineMirror: mirrors.aliyun.com
 
 services:
   order:
@@ -386,6 +397,69 @@ goairix stack down --clean
 - **端口稳定分配**：未显式声明 `ports` 时，CLI 自动分配互不冲突的 `127.0.0.1` 端口并持久化在 `.goairix/ports.json`，重启工作区端口保持不变。
 - **本地基准 + 增量补齐（不覆盖 etcd 已有配置）**：业务服务的本地运行期基准配置合成在 `.goairix/run/<alias>.yaml`（由服务 `configs/config.yaml` + 可选 `overrideFile` + 工作区端口和发现地址合并生成）。启用 `configMode: etcd` 时：首次 etcd 中无对应 Key 用本地基准初始化；后续启动/重启仅递归比对配置项，**只把本地新增且 etcd 中尚不存在的配置项补齐到 etcd，绝不覆盖你在 etcd / etcd-manager 中已修改的既有值**（如需重置，在 etcd-manager 删除对应 Key 后重启即可）。
 - **可选 `etcd-manager`**：如需可视化查看本地 etcd 中的键值和服务注册，将 `infra.etcd.ui` 设为 `true` 后重新运行 `goairix stack up`，再通过 `goairix stack status` 查看访问地址（初始管理员密码位于 `.goairix/etcd-manager/admin-password`）。可通过 `infra.etcd.uiImages.backend` / `infra.etcd.uiImages.frontend` 指定现成镜像；未指定时 CLI 自动从官方仓库拉取源码构建本地镜像并复用。
+
+## 容器镜像构建
+
+新建服务（及最新模板升级后的已有服务）与 `goairix/gateway` 均自带多阶段生产 `Dockerfile`（默认非 root 运行、内置健康检查，并支持自定义基础镜像与 Alpine 源）。单体服务和 Stack 工作区均可通过 `goairix` 统一构建单架构或多架构容器镜像。
+
+### 单体服务构建（`goairix build`）
+
+```sh
+# 1. 默认按当前构建机架构（linux/<GOARCH>）构建并加载到本地 Docker
+goairix build
+
+# 2. 预览最终镜像名与完整 docker 命令（支持 --json 输出供 CI 编排）
+goairix build --tag git-sha --registry harbor.corp.internal/team --dry-run
+
+# 3. 覆盖私有仓库基础镜像与 Alpine 软件源
+goairix build --tag v1.0.0 \
+  --builder-image harbor.corp.internal/base/golang:1.26.11-alpine \
+  --runtime-image harbor.corp.internal/base/alpine:3.21 \
+  --alpine-mirror mirrors.aliyun.com
+
+# 4. 指定其他单架构或多架构（多架构通过 Buildx 构建，必须配合 --push 或 --output）
+goairix build --platform linux/amd64 --tag v1.0.0
+goairix build --platform linux/amd64,linux/arm64 --registry harbor.corp.internal/team --tag v1.0.0 --push
+goairix build --platform all --tag v1.0.0 --output ./dist/images
+```
+
+> 架构支持简写：`amd64` → `linux/amd64`、`arm64` → `linux/arm64`、`all` → `linux/amd64,linux/arm64`。`--tag` 支持字面量、`latest`、`git-sha`（短提交哈希）和 `git-tag`（最近 Git 标签）。
+
+### 工作区批量 / 按服务构建（`goairix stack build`）
+
+在 `goairix.stack.yaml` 中统一定义镜像命名格式、默认架构与私有仓库基础镜像（全字段参考 [docs/goairix.stack.example.yaml](goairix.stack.example.yaml)）：
+
+```yaml
+image:
+  registry: harbor.corp.internal/shop
+  format: "{registry}/{workspace}-{service}:{tag}" # 占位符：{registry}/{workspace}/{service}/{app}/{tag}
+  tag: git-sha
+  platforms:
+    - linux/amd64
+  builderImage: harbor.corp.internal/base/golang:1.26.11-alpine
+  runtimeImage: harbor.corp.internal/base/alpine:3.21
+  alpineMirror: mirrors.aliyun.com
+  buildArgs:
+    APP_ENV: production
+```
+
+单个服务或网关可通过 `services.<alias>.image` / `gateway.image` 覆盖 `name`、`tag`、`dockerfile`、`platforms`、`builderImage`、`runtimeImage`、`alpineMirror` 与 `buildArgs`。未显式指定 `gateway.image.dockerfile` 且根目录暂无 `Dockerfile` 时，CLI 会自动回退到旧版网关的 `deploy/docker/gateway.Dockerfile` 并同时注入 `GO_IMAGE` 与 `BUILDER_IMAGE`。
+
+```sh
+# 构建工作区全部服务（若网关已检出且包含 Dockerfile，也会自动纳入）
+goairix stack build
+
+# 仅构建指定一个或多个目标（支持服务别名与 gateway）
+goairix stack build gateway user order
+
+# 临时切换多架构并推送到仓库（或 --output ./dist 导出 OCI tar 包）
+goairix stack build user --platform linux/amd64,linux/arm64 --tag v1.3.0 --push
+
+# 仅预览最终执行计划（不调用 docker）
+goairix stack build --dry-run --json
+```
+
+**构建参数优先级（从低到高）**：工作区 `image` 基础镜像字段 → 工作区 `image.buildArgs` → 服务/网关 `image` 基础镜像字段 → 服务/网关 `image.buildArgs` → 命令行 `--builder-image` / `--runtime-image` / `--alpine-mirror` → 命令行 `--build-arg`。工作区 `goProxy`（或宿主机 `GOPROXY`）会在未显式传 `--build-arg GOPROXY=...` 时自动透传。
 
 ## IDE 断点调试与日常排查
 

@@ -229,6 +229,7 @@ func renderWorkspaceAgentDoc(m Manifest, rows []agentServiceRow, edges []agentGR
 	sb.WriteString("goairix stack link <from> <to>   # 关联跨服务 api 契约用于本地联调\n")
 	sb.WriteString("goairix stack test               # 运行工作区全部服务测试\n")
 	sb.WriteString("goairix stack check --json       # 运行工作区架构与规范体检\n")
+	sb.WriteString("goairix stack build --dry-run --json  # 预览工作区全部或指定服务的容器镜像构建计划\n")
 	sb.WriteString("goairix stack ide goland --open  # 生成 IDE 调试配置并打开工作区\n")
 	sb.WriteString("```\n\n")
 	sb.WriteString("## 自定义工作区说明\n\n")
@@ -250,6 +251,27 @@ func renderTopologyBlock(m Manifest, rows []agentServiceRow, edges []agentGRPCEd
 	}
 	if m.GoProxy != "" {
 		fmt.Fprintf(&sb, "- Go 代理：`%s`\n", m.GoProxy)
+	}
+	if m.Image != nil {
+		var imgParts []string
+		if m.Image.Registry != "" {
+			imgParts = append(imgParts, "registry=`"+m.Image.Registry+"`")
+		}
+		if m.Image.Format != "" {
+			imgParts = append(imgParts, "format=`"+m.Image.Format+"`")
+		}
+		if len(m.Image.Platforms) > 0 {
+			imgParts = append(imgParts, "platforms=`"+strings.Join(m.Image.Platforms, ",")+"`")
+		}
+		if m.Image.BuilderImage != "" {
+			imgParts = append(imgParts, "builderImage=`"+m.Image.BuilderImage+"`")
+		}
+		if m.Image.RuntimeImage != "" {
+			imgParts = append(imgParts, "runtimeImage=`"+m.Image.RuntimeImage+"`")
+		}
+		if len(imgParts) > 0 {
+			fmt.Fprintf(&sb, "- 镜像构建（`goairix stack build`）：%s\n", strings.Join(imgParts, "，"))
+		}
 	}
 	if m.GatewayEnabled() {
 		prefixNote := ""

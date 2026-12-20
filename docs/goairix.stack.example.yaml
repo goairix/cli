@@ -24,7 +24,8 @@ goProxy: https://goproxy.cn,direct
 
 # =============================================================================
 # 0. 容器镜像构建配置（可选，用于 `goairix stack build [alias...]`）
-#    - 支持按服务覆盖：services.<alias>.image.{name, tag, dockerfile, platforms, buildArgs}
+#    - 支持按服务或网关覆盖：services.<alias>.image / gateway.image
+#      可覆盖字段：{name, tag, dockerfile, platforms, builderImage, runtimeImage, alpineMirror, buildArgs}
 #    - 占位符支持：{registry}、{workspace}、{service}、{app}、{tag}
 #    - tag 支持字面量（如 v1.2.0）、latest、git-sha、git-tag
 #    - platforms 留空默认使用构建机架构；支持 amd64/arm64/all 或 linux/amd64,linux/arm64
@@ -128,6 +129,12 @@ gateway:
   routePrefix: /v1                    # 可选，全局入口前缀（匹配业务路由前剥离，如 /v1；留空不启用）
   discovery: registry                 # 可选：static（默认）| registry（需 infra.etcd.enabled: true）
   configMode: etcd                    # 可选：local | etcd（省略时：开 etcd 自动用 etcd，否则 local）
+  # image:                            # 可选：覆盖工作区 image 默认配置（未发现根目录 Dockerfile 时自动兼容 deploy/docker/gateway.Dockerfile）
+  #   name: registry.example.com/acme/mall-gateway
+  #   dockerfile: Dockerfile
+  #   builderImage: registry.example.com/library/golang:1.26.11-alpine
+  #   runtimeImage: registry.example.com/library/alpine:3.21
+  #   alpineMirror: mirrors.aliyun.com
 
 # =============================================================================
 # 3. 业务服务列表
@@ -151,6 +158,16 @@ services:
       health: 15001
     envFile: local/product.env        # 可选：工作区内相对路径，启动时注入进程环境变量
     overrideFile: local/product.override.yaml # 可选：深度合并覆盖服务 configs/config.yaml（优先级最高）
+    # image:                          # 可选：覆盖工作区 image 默认配置（支持单独指定镜像名、Dockerfile、基础镜像或构建参数）
+    #   name: registry.example.com/acme/custom-product
+    #   tag: git-sha
+    #   dockerfile: Dockerfile
+    #   platforms: [linux/amd64, linux/arm64]
+    #   builderImage: registry.example.com/library/golang:1.26.11-alpine
+    #   runtimeImage: registry.example.com/library/alpine:3.21
+    #   alpineMirror: mirrors.aliyun.com
+    #   buildArgs:
+    #     CGO_ENABLED: "0"
 
   # 示例 B：调用方服务（完整 route 写法 + overrideFile 关闭从属迁移 + gRPC 目标配置示例）
   order:

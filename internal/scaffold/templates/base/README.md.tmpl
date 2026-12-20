@@ -170,12 +170,36 @@ GOWORK=off go test -race ./...
 
 ## 部署
 
+### 二进制部署
+
 在项目根目录构建二进制，将它与 `configs/config.yaml` 一起部署。从部署目录启动，并给运行用户授予 `var/logs/` 的写权限。{{if .Has "storage"}}使用本地存储时，`storage.local.root_path` 也需可写。{{end}}
 
 ```sh
 mkdir -p bin
 GOWORK=off go build -o bin/{{.Name}} .
 APP_ENV=prod APP_DEBUG=false ./bin/{{.Name}} -config configs/config.yaml
+```
+
+### 容器镜像部署
+
+项目自带多阶段生产 `Dockerfile`（非 root 用户运行，支持自定义私有仓库基础镜像与 Alpine 源），可使用 `goairix build` 或 `docker build` 构建镜像：
+
+```sh
+# 使用 goairix CLI 构建（默认本机架构；支持多架构 --platform linux/amd64,linux/arm64 --push）
+goairix build --tag v1.0.0
+
+# 自定义私有仓库基础镜像、Alpine 源与 GOPROXY
+goairix build --tag v1.0.0 \
+  --builder-image harbor.corp.internal/base/golang:1.26.11-alpine \
+  --runtime-image harbor.corp.internal/base/alpine:3.21 \
+  --alpine-mirror mirrors.aliyun.com
+
+# 或直接使用 docker build
+docker build \
+  --build-arg BUILDER_IMAGE=harbor.corp.internal/base/golang:1.26.11-alpine \
+  --build-arg RUNTIME_IMAGE=harbor.corp.internal/base/alpine:3.21 \
+  --build-arg ALPINE_MIRROR=mirrors.aliyun.com \
+  -t {{.Name}}:latest .
 ```
 
 服务收到 SIGTERM 或 SIGINT 时{{if or (.Has "gateway") (and (.Has "grpc-server") (.Has "registry"))}}先撤销注册，再{{end}}关闭监听并释放已打开的资源。进程管理器或容器编排平台可为这一过程预留 45 秒的退出时间。

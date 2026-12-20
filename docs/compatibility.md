@@ -29,7 +29,7 @@
 
 ## 3. `--json` 输出契约
 
-以下 14 个命令提供稳定机器可读 JSON 输出，且均由 `internal/cli/json_contract_test.go` 进行契约回归保护：
+以下 16 个命令提供稳定机器可读 JSON 输出，且均由 `internal/cli/json_contract_test.go` 进行契约回归保护：
 
 | 命令 | 顶层核心字段 |
 | --- | --- |
@@ -38,6 +38,7 @@
 | `goairix context --json` | `mode`, `root`, `workspace_root`, `cli`, `workspace`, `service`, `warnings` |
 | `goairix check --json` | `name`, `path`, `module`, `template_version`, `latest_template`, `template_up_to_date`, `skill_status`, `hooks_configured`, `golangci_present`, `goairix_deps`, `ddd_violations`, `local_replace_violations`, `placeholder_deps` |
 | `goairix proto status --json` | `alias`, `service_dir`, `api_module`, `latest_tag`, `latest_version`, `unreleased_commits`, `dirty` |
+| `goairix build --json` | `mode`, `dry_run`, `targets[].{alias,app_name,dir,dockerfile,image,tag,platforms,push,output_path,build_args,command,built,duration_ms}` |
 | `goairix stack context --json` | `mode`, `root`, `workspace_root`, `cli`, `workspace.{status,routes,check,proto,components,agent_docs}`, `warnings` |
 | `goairix stack status --json` | `name`, `root`, `infra`, `gateway`, `services[]` |
 | `goairix stack routes --json` | `workspace`, `gateway_enabled`, `gateway_listen`, `gateway_route_prefix`, `gateway_discovery`, `gateway_config_mode`, `http_routes[]`, `endpoints[]`, `grpc_edges[]` |
@@ -47,6 +48,7 @@
 | `goairix stack go list --json` | `target_version`, `active_root`, `private_sdks[]`, `local_sdks[]` |
 | `goairix stack go env --format json` | `version`, `goroot`, `bin_dir`, `gotoolchain` |
 | `goairix stack env <alias\|gateway> --format json` | `alias`, `work_dir`, `config_path`, `args`, `ports`, `listen`, `env` |
+| `goairix stack build --json` | `mode`, `workspace`, `dry_run`, `targets[].{alias,app_name,dir,dockerfile,image,tag,platforms,push,output_path,build_args,command,built,duration_ms}` |
 
 **兼容保证**：在 `v1.x` 内绝不删除或修改既有字段名称与数据类型；仅允许以向后兼容方式追加新字段（调用方应忽略未知字段）。
 
@@ -60,9 +62,9 @@
 ### 多微服务工作区清单：`goairix.stack.yaml`
 - 当前版本：`schemaVersion: 2`（本机原生开发工作区模式）。
 - **从 `schemaVersion: 1`（容器化编排旧版）迁移至 `schemaVersion: 2`**：
-  1. `v2` 不再将业务服务或网关构建为 Docker 镜像，而是直接在本机编译运行；原有 `registry` / `image` / `build` / `deploy` 字段已废弃。
+  1. `v2` 本地开发（`stack up`）不再将业务服务或网关构建为 Docker 容器运行，而是直接在本机原生编译启动；旧版 `v1` 顶层 `registry` / `build` / `deploy` 字段已废弃。需要构建发布镜像时，使用 `v2` 的顶层 `image`（及可选的 `services.<alias>.image` / `gateway.image`）配合 `goairix stack build`。
   2. 将工作区 `schemaVersion` 更新为 `2`，按需在 `infra` 下声明本地单节点开发中间件（`etcd` / `postgres` / `mysql` / `redis` / `rabbitmq` / `minio`），或配置 `external: true` 连接团队共享实例。
-  3. 业务服务在 `services.<alias>` 下仅保留 `path`（及可选 `repo`/`branch`）、`ports`、`route`、`configMode`、`overrideFile` 与静态模式下的 `grpcClients`。
+  3. 业务服务在 `services.<alias>` 下保留 `path`（及可选 `repo`/`branch`）、`ports`、`route`、`configMode`、`database`、`overrideFile`、`image`（镜像构建覆盖）与静态模式下的 `grpcClients`。
   4. 推荐使用 `goairix stack init` 生成标准 `v2` 清单后，通过 `goairix stack service add <path>` 重新登记已有服务。
 
 ## 5. 模板升级与离线镜像保障
