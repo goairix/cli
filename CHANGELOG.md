@@ -2,6 +2,27 @@
 
 本项目遵循 [Semantic Versioning 2.0.0](https://semver.org/)，版本兼容承诺见 [docs/compatibility.md](docs/compatibility.md)。
 
+## [v1.3.0] - 2026-12-20
+
+聚焦**单体与多微服务工作区容器镜像构建（含多架构 Buildx 与私有仓库基础镜像配置）**、**生产级多阶段 Dockerfile 模板**与 **`stack web` 实时基础设施拓扑连线**的功能版本。
+
+### Added
+- **单体与工作区容器镜像构建（`goairix build` & `goairix stack build`）**：
+  - 新增单体命令 `goairix build` 与工作区命令 `goairix stack build [alias...]`（支持构建全部服务、指定单个或多个服务及 `gateway`），完整接入中英文帮助、Shell Tab 补全、`--dry-run` 预检与 `--json` 结构化输出（纳入 16 个稳定 JSON 契约回归锁，见 [docs/compatibility.md](docs/compatibility.md)）。
+  - 支持灵活的镜像架构选择：默认按构建机当前架构（`linux/<GOARCH>`）构建并加载到本地 Docker（`--load`）；支持 `--platform` 指定单架构或逗号分隔多架构（含 `amd64` / `arm64` / `all` 简写），多架构自动切换 Docker Buildx 并要求配合 `--push` 推送或 `--output <dir>` 导出 OCI tar 归档，未指定时提前给出清晰错误。
+  - `goairix.stack.yaml` 新增顶层 `image` 区块及每服务/网关覆盖（`services.<alias>.image` / `gateway.image`），支持配置 `registry`、镜像命名 `format` 模板（占位符 `{registry}` / `{workspace}` / `{service}` / `{app}` / `{tag}`）、`tag`（字面量 / `latest` / `git-sha` / `git-tag`）、`platforms`、`push`、`dockerfile` 与 `buildArgs`。
+  - **私有仓库基础镜像与 Alpine 源可配置**：`image` 配置块与命令行均支持 `builderImage`（`--builder-image`）、`runtimeImage`（`--runtime-image`）与 `alpineMirror`（`--alpine-mirror`），按「工作区 → 服务/网关覆盖 → 命令行参数 → `--build-arg`」逐层覆盖并自动注入 `BUILDER_IMAGE`、`RUNTIME_IMAGE`、`ALPINE_MIRROR`（同时自动透传工作区 `goProxy` / 宿主机 `GOPROXY`）。
+  - **兼容旧版网关检出**：未发现 `gateway/Dockerfile` 时自动回退到 `deploy/docker/gateway.Dockerfile` 并同时注入 `GO_IMAGE` 与 `BUILDER_IMAGE`；默认托管网关钉选升级至 `goairix/gateway v0.4.1`（内置根目录生产 `Dockerfile`）。
+- **服务模板内置多阶段生产 `Dockerfile`（对齐 `app@7be34ef`）**：
+  - 新建服务与 `goairix upgrade` 升级后的项目默认包含多阶段生产 `Dockerfile`（非 root `app` 用户、TCP 健康检查 `SERVER_HEALTH_PORT`、支持 `BUILDER_IMAGE` / `RUNTIME_IMAGE` / `ALPINE_MIRROR` / `GOPROXY` 构建参数）与精简 `.dockerignore`，并同步上游 `cmd/app/app.go` 的 `sync.WaitGroup.Go` 优雅关闭重构。
+- **`stack web` 架构拓扑补全服务到中间件真实连线**：
+  - 后端基于各服务 `.goairix.yaml` 组件清单与实际配置推导 `infra_edges`（覆盖 `etcd`、`postgres`、`mysql`、`redis`、`rabbitmq`、`minio`），前端 SVG 拓扑图按真实依赖绘制服务到中间件连线，支持节点悬浮高亮关联路径与带背景胶囊的路由前缀标签。
+- **文档、AI Skill 与配置示例全面对齐**：
+  - 更新 [docs/goairix.stack.example.yaml](docs/goairix.stack.example.yaml)、[docs/user-guide.md](docs/user-guide.md)、[skills/goairix-cli/SKILL.md](skills/goairix-cli/SKILL.md)（新增「剧本 F：构建容器镜像与私有仓库基础镜像」）、工作区 `AGENTS.md` 生成模板与服务 `README.md.tmpl`。
+
+### Fixed
+- **修复 Windows CI 热重载恢复测试偶发超时**：`TestRunSingleDevHotReloadAndBuildFailureRecovery` 改用并发安全 `syncBuffer` 明确等待 `"Build failed"` 日志后再写入修复版本，并将热重载等待超时提高至 30 秒，消除高负载 Runner 下的时序竞争。
+
 ## [v1.2.0] - 2026-12-20
 
 聚焦**交互式命令行体验升级**、**内置单二进制本地 Web 管理台（`stack web`）**与 **GoLand IDE 调试体验修复**的功能版本。
