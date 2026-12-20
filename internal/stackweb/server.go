@@ -51,12 +51,19 @@ type consoleServer struct {
 	activeOps map[string]string
 }
 
+type infraEdge struct {
+	From   string `json:"from"`
+	To     string `json:"to"`
+	Reason string `json:"reason"`
+}
+
 type overviewResponse struct {
-	Timestamp string                `json:"timestamp"`
-	Status    stack.WorkspaceStatus `json:"status"`
-	Routes    stack.RoutesReport    `json:"routes"`
-	Consoles  []stack.OpenTarget    `json:"consoles"`
-	ActiveOps map[string]string     `json:"active_ops"`
+	Timestamp  string                `json:"timestamp"`
+	Status     stack.WorkspaceStatus `json:"status"`
+	Routes     stack.RoutesReport    `json:"routes"`
+	Consoles   []stack.OpenTarget    `json:"consoles"`
+	InfraEdges []infraEdge           `json:"infra_edges"`
+	ActiveOps  map[string]string     `json:"active_ops"`
 }
 
 type goToolchainResponse struct {
@@ -367,13 +374,75 @@ func (s *consoleServer) handleOverview(w http.ResponseWriter, r *http.Request) {
 	if consoles == nil {
 		consoles = []stack.OpenTarget{}
 	}
+	infraEdges := collectInfraEdges(s.root)
 	writeJSON(w, http.StatusOK, overviewResponse{
-		Timestamp: time.Now().Format(time.RFC3339),
-		Status:    status,
-		Routes:    routes,
-		Consoles:  consoles,
-		ActiveOps: s.snapshotOps(),
+		Timestamp:  time.Now().Format(time.RFC3339),
+		Status:     status,
+		Routes:     routes,
+		Consoles:   consoles,
+		InfraEdges: infraEdges,
+		ActiveOps:  s.snapshotOps(),
 	})
+}
+
+func collectInfraEdges(root string) []infraEdge {
+	m, err := stack.Load(root)
+	if err != nil {
+		return []infraEdge{}
+	}
+	plan, err := stack.PreviewPlan(root, m)
+	if err != nil {
+		return []infraEdge{}
+	}
+	edges := make([]infraEdge, 0)
+	seen := map[string]bool{}
+	add := func(from, to, reason string) {
+		key := from + "->" + to
+		if seen[key] {
+			return
+		}
+		seen[key] = true
+		edges = append(edges, infraEdge{From: from, To: to, Reason: reason})
+	}
+	if m.GatewayEnabled() && m.EtcdEnabled() {
+		if m.EffectiveGatewayConfigMode() == "etcd" || m.Gateway.EffectiveDiscovery() == "registry" {
+			add("gateway", "etcd", "config/discovery")
+		}
+	}
+	for _, svc := range plan.Services {
+		if m.EtcdEnabled() {
+			usesEtcd := svc.Binding.EffectiveConfigMode() == "etcd" ||
+				svc.HasComponent("config-center") ||
+				svc.HasComponent("registry") ||
+				(m.GatewayEnabled() && m.Gateway.EffectiveDiscovery() == "registry" && svc.HasComponent("gateway"))
+			if usesEtcd {
+				add(svc.Alias, "etcd", "etcd")
+			}
+		}
+		if svc.HasComponent("database") {
+			driver := svc.EffectiveDatabaseDriver()
+			switch {
+			case driver == "mysql" && m.MySQLEnabled():
+				add(svc.Alias, "mysql", "database")
+			case driver == "postgres" && m.PostgresEnabled():
+				add(svc.Alias, "postgres", "database")
+			case m.PostgresEnabled():
+				add(svc.Alias, "postgres", "database")
+			case m.MySQLEnabled():
+				add(svc.Alias, "mysql", "database")
+			}
+		}
+		if m.RedisEnabled() && svc.HasComponent("redis") {
+			add(svc.Alias, "redis", "redis")
+		}
+		if m.RabbitMQEnabled() && svc.HasComponent("mq") {
+			add(svc.Alias, "rabbitmq", "mq")
+		}
+		if m.MinIOEnabled() && svc.HasComponent("storage") {
+			add(svc.Alias, "minio", "storage")
+		}
+	}
+	return edges
 }
 
 func (s *consoleServer) handleEnv(w http.ResponseWriter, r *http.Request) {

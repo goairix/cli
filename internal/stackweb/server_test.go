@@ -134,6 +134,15 @@ func TestStackWebAPIsAndStaticAssets(t *testing.T) {
 	if len(ov.Consoles) < 2 {
 		t.Fatalf("expected gateway + etcd consoles, got %+v", ov.Consoles)
 	}
+	edgeSet := map[string]bool{}
+	for _, e := range ov.InfraEdges {
+		edgeSet[e.From+"->"+e.To] = true
+	}
+	for _, want := range []string{"gateway->etcd", "billing->etcd", "billing->redis"} {
+		if !edgeSet[want] {
+			t.Errorf("overview infra_edges missing %q: %+v", want, ov.InfraEdges)
+		}
+	}
 
 	// 4. Env
 	rec = httptest.NewRecorder()

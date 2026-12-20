@@ -775,6 +775,7 @@ html, body {
 
 .legend-swatch.http { background: #38bdf8; }
 .legend-swatch.grpc { background: #a78bfa; }
+.legend-swatch.infra { background: #64748b; }
 .legend-swatch.ready { background: #22c55e; border-radius: 50%; }
 
 .topology-canvas {
@@ -788,6 +789,25 @@ html, body {
   margin: 0 auto;
   max-width: 100%;
   height: auto;
+}
+
+.topo-edge {
+  transition: stroke 0.16s ease, stroke-width 0.16s ease, opacity 0.16s ease;
+}
+
+.topo-edge.dim {
+  opacity: 0.14 !important;
+}
+
+.topo-infra-edge.hl {
+  stroke: #38bdf8 !important;
+  stroke-width: 2 !important;
+  opacity: 1 !important;
+}
+
+.topo-http-edge.hl {
+  stroke-width: 2.4 !important;
+  opacity: 1 !important;
 }
 
 .topo-node {

@@ -761,16 +761,16 @@
     const infCount = infras.length;
     const maxRows = Math.max(svcCount, infCount, 1);
     const rowH = 74;
-    const svgH = Math.max(220, maxRows * rowH + 64);
-    const svgW = 940;
+    const svgH = Math.max(240, maxRows * rowH + 84);
+    const svgW = 960;
 
-    const colClientX = 24;
-    const colGwX = 185;
-    const colSvcX = 430;
-    const colInfX = 720;
+    const colClientX = 20;
+    const colGwX = 172;
+    const colSvcX = 450;
+    const colInfX = 742;
 
-    const nodeW = 165;
-    const svcW = 195;
+    const nodeW = 160;
+    const svcW = 192;
     const nodeH = 48;
 
     const centerY = svgH / 2 - nodeH / 2;
@@ -808,10 +808,10 @@
       const x1 = colClientX + 108;
       const y1 = centerY + nodeH / 2;
       const x2 = colGwX - 2;
-      parts.push(`<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y1}" stroke="#38bdf8" stroke-width="1.8" marker-end="url(#arrow-http)" />`);
+      parts.push(`<line class="topo-edge topo-http-edge" data-from="client" data-to="gateway" x1="${x1}" y1="${y1}" x2="${x2}" y2="${y1}" stroke="#38bdf8" stroke-width="1.8" marker-end="url(#arrow-http)" />`);
     }
 
-    // Edges: Gateway -> Services (HTTP routes)
+    // Edges: Gateway -> Services (HTTP routes) with clean pill labels
     const httpRoutes = routes.http_routes || [];
     for (const r of httpRoutes) {
       const pos = svcPos[r.service];
@@ -821,11 +821,20 @@
       const x2 = pos.x - 2;
       const y2 = pos.y + nodeH / 2;
       const cx = (x1 + x2) / 2;
-      parts.push(`<path d="M ${x1} ${y1} C ${cx} ${y1}, ${cx} ${y2}, ${x2} ${y2}" fill="none" stroke="#38bdf8" stroke-width="1.7" marker-end="url(#arrow-http)" />`);
-      parts.push(`<text x="${cx}" y="${(y1 + y2) / 2 - 5}" text-anchor="middle" fill="#38bdf8" font-size="10.5" font-family="ui-monospace,monospace">${esc(r.prefix)}</text>`);
+      parts.push(`<path class="topo-edge topo-http-edge" data-from="gateway" data-to="${esc(r.service)}" d="M ${x1} ${y1} C ${cx} ${y1}, ${cx} ${y2}, ${x2} ${y2}" fill="none" stroke="#38bdf8" stroke-width="1.7" marker-end="url(#arrow-http)" />`);
+      const label = r.prefix || "/";
+      const lx = cx;
+      const ly = (y1 + y2) / 2;
+      const pillW = Math.max(46, label.length * 6.8 + 14);
+      parts.push(`
+        <g class="topo-edge topo-http-edge" data-from="gateway" data-to="${esc(r.service)}">
+          <rect x="${(lx - pillW / 2).toFixed(1)}" y="${(ly - 10).toFixed(1)}" width="${pillW.toFixed(1)}" height="18" rx="9" fill="var(--bg-elevated)" stroke="rgba(56,189,248,0.45)" stroke-width="1" />
+          <text x="${lx.toFixed(1)}" y="${(ly + 3).toFixed(1)}" text-anchor="middle" fill="#38bdf8" font-size="10.5" font-family="ui-monospace,monospace">${esc(label)}</text>
+        </g>
+      `);
     }
 
-    // Edges: gRPC service-to-service (curved arcs on right/left side of service column)
+    // Edges: gRPC service-to-service (curved arcs on right side of service column)
     const grpcEdges = routes.grpc_edges || [];
     grpcEdges.forEach((e, idx) => {
       const from = svcPos[e.from];
@@ -836,19 +845,42 @@
       const x2 = to.x + svcW;
       const y2 = to.y + nodeH / 2 - 6;
       const bulge = 38 + idx * 16;
-      parts.push(`<path d="M ${x1} ${y1} C ${x1 + bulge} ${y1}, ${x2 + bulge} ${y2}, ${x2 + 2} ${y2}" fill="none" stroke="#a78bfa" stroke-width="1.7" stroke-dasharray="4 3" marker-end="url(#arrow-grpc)" />`);
-      parts.push(`<text x="${x1 + bulge - 4}" y="${(y1 + y2) / 2}" fill="#a78bfa" font-size="10" font-family="ui-monospace,monospace">gRPC:${esc(e.key)}</text>`);
+      parts.push(`<path class="topo-edge" data-from="${esc(e.from)}" data-to="${esc(e.to)}" d="M ${x1} ${y1} C ${x1 + bulge} ${y1}, ${x2 + bulge} ${y2}, ${x2 + 2} ${y2}" fill="none" stroke="#a78bfa" stroke-width="1.7" stroke-dasharray="4 3" marker-end="url(#arrow-grpc)" />`);
+      parts.push(`<text class="topo-edge" data-from="${esc(e.from)}" data-to="${esc(e.to)}" x="${x1 + bulge - 4}" y="${(y1 + y2) / 2}" fill="#a78bfa" font-size="10" font-family="ui-monospace,monospace">gRPC:${esc(e.key)}</text>`);
     });
 
-    // Subtle lines from Services to etcd if etcd enabled
-    if (infPos.etcd && services.length > 0) {
-      const ex = infPos.etcd.x - 2;
-      const ey = infPos.etcd.y + nodeH / 2;
-      for (const s of services) {
-        const p = svcPos[s.alias];
-        if (!p) continue;
-        parts.push(`<path d="M ${p.x + svcW} ${p.y + nodeH / 2} C ${p.x + svcW + 45} ${p.y + nodeH / 2}, ${ex - 45} ${ey}, ${ex} ${ey}" fill="none" stroke="rgba(148,163,184,0.28)" stroke-width="1" stroke-dasharray="3 3" />`);
+    // Real component-derived middleware dependency edges (Services & Gateway -> Middlewares)
+    const infraEdges = ov.infra_edges || [];
+    const infraEdgeColors = {
+      etcd: "rgba(148,163,184,0.42)",
+      postgres: "rgba(56,189,248,0.40)",
+      mysql: "rgba(56,189,248,0.40)",
+      redis: "rgba(248,113,113,0.42)",
+      rabbitmq: "rgba(251,146,60,0.42)",
+      minio: "rgba(167,139,250,0.42)"
+    };
+    for (const edge of infraEdges) {
+      const targetPos = infPos[edge.to];
+      if (!targetPos) continue;
+      const stroke = infraEdgeColors[edge.to] || "rgba(148,163,184,0.38)";
+      if (edge.from === "gateway" && gw) {
+        // Draw a clean top arch from gateway to etcd so it doesn't cross service boxes
+        const gx = colGwX + nodeW / 2;
+        const gy = centerY;
+        const tx = targetPos.x - 2;
+        const ty = targetPos.y + nodeH / 2 - 6;
+        const topY = Math.max(12, Math.min(svcStartY, infStartY) - 24);
+        parts.push(`<path class="topo-edge topo-infra-edge" data-from="gateway" data-to="${esc(edge.to)}" d="M ${gx} ${gy} C ${gx} ${topY}, ${tx - 90} ${topY}, ${tx} ${ty}" fill="none" stroke="${stroke}" stroke-width="1.2" stroke-dasharray="3 3" marker-end="url(#arrow-inf)" />`);
+        continue;
       }
+      const fromPos = svcPos[edge.from];
+      if (!fromPos) continue;
+      const x1 = fromPos.x + svcW;
+      const y1 = fromPos.y + nodeH / 2;
+      const x2 = targetPos.x - 2;
+      const y2 = targetPos.y + nodeH / 2;
+      const dx = Math.max(40, (x2 - x1) * 0.48);
+      parts.push(`<path class="topo-edge topo-infra-edge" data-from="${esc(edge.from)}" data-to="${esc(edge.to)}" d="M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}" fill="none" stroke="${stroke}" stroke-width="1.25" stroke-dasharray="3 3" marker-end="url(#arrow-inf)" />`);
     }
 
     // Node: Client
@@ -864,7 +896,7 @@
     if (gw) {
       const dotColor = gw.running && gw.ready ? "#22c55e" : gw.running ? "#f59e0b" : "#64748b";
       parts.push(`
-        <g class="topo-node" data-open-logs="gateway">
+        <g class="topo-node" data-topo-id="gateway" data-open-logs="gateway">
           <rect x="${colGwX}" y="${centerY}" width="${nodeW}" height="${nodeH}" rx="8" fill="var(--bg-elevated)" stroke="#38bdf8" stroke-width="1.4" />
           <circle cx="${colGwX + 14}" cy="${centerY + 18}" r="4.5" fill="${dotColor}" />
           <text x="${colGwX + 26}" y="${centerY + 22}" fill="var(--text)" font-size="12.5" font-weight="700">gateway</text>
@@ -882,7 +914,7 @@
         s.ports && s.ports.grpc ? `gRPC:${s.ports.grpc}` : ""
       ].filter(Boolean).join(" · ") || s.path;
       parts.push(`
-        <g class="topo-node" data-open-logs="${esc(s.alias)}">
+        <g class="topo-node" data-topo-id="${esc(s.alias)}" data-open-logs="${esc(s.alias)}">
           <rect x="${p.x}" y="${p.y}" width="${svcW}" height="${nodeH}" rx="8" fill="var(--bg-elevated)" stroke="var(--border-strong)" stroke-width="1.2" />
           <circle cx="${p.x + 14}" cy="${p.y + 18}" r="4.5" fill="${dotColor}" />
           <text x="${p.x + 26}" y="${p.y + 22}" fill="var(--text)" font-size="12.5" font-weight="600">${esc(s.alias)}</text>
@@ -896,7 +928,7 @@
       const p = infPos[inf.key];
       const dotColor = inf.ready ? "#22c55e" : "#64748b";
       parts.push(`
-        <g class="topo-node" data-jump="middlewares">
+        <g class="topo-node" data-topo-id="${esc(inf.key)}" data-jump="middlewares">
           <rect x="${p.x}" y="${p.y}" width="192" height="${nodeH}" rx="8" fill="var(--bg-elevated)" stroke="var(--border-strong)" stroke-dasharray="${inf.external ? "4 3" : "none"}" />
           <circle cx="${p.x + 14}" cy="${p.y + 18}" r="4.5" fill="${dotColor}" />
           <text x="${p.x + 26}" y="${p.y + 22}" fill="var(--text)" font-size="12" font-weight="600">${esc(inf.label)}${inf.external ? " (ext)" : ""}</text>
@@ -907,6 +939,23 @@
 
     parts.push("</svg>");
     wrap.innerHTML = parts.join("");
+
+    // Interactive hover highlighting for connected edges
+    wrap.querySelectorAll(".topo-node[data-topo-id]").forEach((node) => {
+      const id = node.getAttribute("data-topo-id");
+      node.addEventListener("mouseenter", () => {
+        wrap.querySelectorAll(".topo-edge").forEach((edge) => {
+          const match = edge.getAttribute("data-from") === id || edge.getAttribute("data-to") === id;
+          edge.classList.toggle("hl", match);
+          edge.classList.toggle("dim", !match);
+        });
+      });
+      node.addEventListener("mouseleave", () => {
+        wrap.querySelectorAll(".topo-edge").forEach((edge) => {
+          edge.classList.remove("hl", "dim");
+        });
+      });
+    });
 
     // HTTP routes table
     $("routes-http-tbody").innerHTML = httpRoutes.length
