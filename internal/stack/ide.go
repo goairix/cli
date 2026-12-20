@@ -205,10 +205,14 @@ func GenerateIDEConfigs(root, target string) (IDEResult, error) {
 			return IDEResult{}, err
 		}
 		expectedFiles := map[string]bool{}
+		golandModule := filepath.Base(root)
+		if golandModule == "" || golandModule == "." || golandModule == string(filepath.Separator) {
+			golandModule = m.Name
+		}
 		for _, e := range entries {
 			fileName := fmt.Sprintf("goairix-%s.run.xml", e.alias)
 			expectedFiles[fileName] = true
-			xmlBytes, err := renderGoLandRunXML(m.Name, e.alias, workspacePath(e.workDir, "$PROJECT_DIR$"), workspacePath(e.programDir, "$PROJECT_DIR$"), workspacePath(e.configPath, "$PROJECT_DIR$"), e.env)
+			xmlBytes, err := renderGoLandRunXML(golandModule, e.alias, workspacePath(e.workDir, "$PROJECT_DIR$"), workspacePath(e.programDir, "$PROJECT_DIR$"), e.configPath, e.env)
 			if err != nil {
 				return IDEResult{}, err
 			}
@@ -406,6 +410,18 @@ type golandMethod struct {
 	V string `xml:"v,attr"`
 }
 
+func formatGoLandConfigParam(cfgPath string) string {
+	// GoLand does not expand IntelliJ XML path macros ($PROJECT_DIR$) inside <parameters>,
+	// and its argument splitter treats backslashes as escapes on Windows. Pass a clean
+	// slash-normalized absolute path (machine-local; .run/ is gitignored) and quote only
+	// when needed.
+	p := filepath.ToSlash(cfgPath)
+	if strings.ContainsAny(p, " \t\"'") {
+		return fmt.Sprintf(`-config "%s"`, strings.ReplaceAll(p, `"`, `\"`))
+	}
+	return "-config " + p
+}
+
 func renderGoLandRunXML(moduleName, alias, workDir, programDir, cfgPath string, env map[string]string) ([]byte, error) {
 	envKeys := make([]string, 0, len(env))
 	for k := range env {
@@ -425,7 +441,7 @@ func renderGoLandRunXML(moduleName, alias, workDir, programDir, cfgPath string, 
 			FactoryName: "Go Application",
 			Module:      golandNameAttr{Name: moduleName},
 			WorkDir:     golandValAttr{Value: workDir},
-			Parameters:  golandValAttr{Value: fmt.Sprintf(`-config "%s"`, cfgPath)},
+			Parameters:  golandValAttr{Value: formatGoLandConfigParam(cfgPath)},
 			Envs:        golandEnvs{Items: items},
 			Kind:        golandValAttr{Value: "DIRECTORY"},
 			Directory:   golandValAttr{Value: programDir},

@@ -166,6 +166,23 @@ func TestGenerateIDEConfigsVSCodeAndGoLand(t *testing.T) {
 	if !strings.Contains(string(gwXML), `name="GOTOOLCHAIN" value="local"`) {
 		t.Fatalf("gateway XML missing GOTOOLCHAIN=local:\n%s", string(gwXML))
 	}
+	if strings.Contains(string(gwXML), `<parameters value="-config &#34;$PROJECT_DIR$`) || strings.Contains(string(gwXML), `<parameters value="-config $PROJECT_DIR$`) {
+		t.Fatalf("gateway XML parameters must not rely on unexpanded $PROJECT_DIR$ macro:\n%s", string(gwXML))
+	}
+	canonRoot, err := canonicalPath(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantCfgParam := `value="-config ` + filepath.ToSlash(filepath.Join(canonRoot, ".goairix", "run", "gateway.yaml")) + `"`
+	if !strings.Contains(string(gwXML), wantCfgParam) {
+		t.Fatalf("gateway XML missing concrete -config path %q:\n%s", wantCfgParam, string(gwXML))
+	}
+	if !strings.Contains(string(gwXML), `<module name="`+filepath.Base(canonRoot)+`"`) {
+		t.Fatalf("gateway XML module should match workspace directory basename %q:\n%s", filepath.Base(canonRoot), string(gwXML))
+	}
+	if got := formatGoLandConfigParam(`/Users/dev/my stack/.goairix/run/orders.yaml`); got != `-config "/Users/dev/my stack/.goairix/run/orders.yaml"` {
+		t.Fatalf("formatGoLandConfigParam(spaces) = %q", got)
+	}
 
 	// Verify VS Code settings.json preserved user settings and pinned go.goroot + GOTOOLCHAIN=local.
 	settingsBytes, err := os.ReadFile(filepath.Join(vscodeDir, "settings.json"))
