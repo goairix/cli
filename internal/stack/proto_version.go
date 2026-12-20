@@ -105,7 +105,7 @@ func InspectProtoStatus(ctx context.Context, serviceDir string) (ProtoStatusRepo
 	}
 	rep.LatestTag, rep.LatestVersion, _ = LatestProtoAPIVersion(abs)
 
-	if stOut, err := exec.CommandContext(ctx, "git", "-C", abs, "status", "--porcelain", "--", "api").Output(); err == nil {
+	if stOut, err := exec.CommandContext(ctx, "git", "--no-optional-locks", "-C", abs, "status", "--porcelain", "--", "api").Output(); err == nil {
 		rep.Dirty = strings.TrimSpace(string(stOut)) != ""
 	}
 	revRange := "HEAD"

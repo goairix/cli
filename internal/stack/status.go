@@ -399,7 +399,7 @@ func gitStatusSummary(ctx context.Context, dir string) (branch string, dirty boo
 		return "", false
 	}
 	branch = strings.TrimSpace(string(out))
-	st, err := exec.CommandContext(c, "git", "-C", dir, "status", "--porcelain").Output()
+	st, err := exec.CommandContext(c, "git", "--no-optional-locks", "-C", dir, "status", "--porcelain").Output()
 	if err == nil && len(strings.TrimSpace(string(st))) > 0 {
 		dirty = true
 	}

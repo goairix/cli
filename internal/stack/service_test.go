@@ -99,7 +99,13 @@ func TestStackServiceAdd(t *testing.T) {
 	path := filepath.Join(base, "existing service")
 	writeTestFile(t, filepath.Join(root, "goairix.stack.yaml"), "# local configuration\nschemaVersion: 2\nname: test-dev\n")
 	serviceFixture(t, path, "orders", "example.com/orders")
-	for _, args := range [][]string{{"init", "-q"}, {"add", "main.go"}, {"-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qm", "initial"}} {
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	for _, args := range [][]string{
+		{"init", "-q"},
+		{"add", "main.go"},
+		{"-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "gc.auto=0", "-c", "maintenance.auto=false", "-c", "commit.gpgsign=false", "commit", "-qm", "initial"},
+	} {
 		cmd := exec.Command("git", args...)
 		cmd.Dir = path
 		if b, err := cmd.CombinedOutput(); err != nil {
@@ -136,8 +142,21 @@ func TestStackServiceAdd(t *testing.T) {
 	if !os.SameFile(info, now) {
 		t.Fatal("repeat replaced manifest")
 	}
-	if !maps.Equal(before, snapshotService(t, path)) {
-		t.Fatal("attach changed business files or Git metadata")
+	if after := snapshotService(t, path); !maps.Equal(before, after) {
+		var diffs []string
+		for k, v := range before {
+			if av, ok := after[k]; !ok {
+				diffs = append(diffs, "removed: "+k)
+			} else if av != v {
+				diffs = append(diffs, "changed: "+k)
+			}
+		}
+		for k := range after {
+			if _, ok := before[k]; !ok {
+				diffs = append(diffs, "added: "+k)
+			}
+		}
+		t.Fatalf("attach changed business files or Git metadata: %s", strings.Join(diffs, "; "))
 	}
 	other := filepath.Join(base, "other")
 	serviceFixture(t, other, "other", "example.com/orders")
