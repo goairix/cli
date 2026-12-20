@@ -42,6 +42,7 @@ const stackHelpZH = `用法：goairix stack <命令>
   shell <中间件> [别名]  一键进入本地或外部 postgres/mysql/redis 交互终端
   env <别名|gateway>     输出本机独立运行或 IDE 断点调试所需的参数和环境变量
   test [别名...]         对工作区全部或指定服务运行测试
+  build [别名...]        构建工作区全部或指定服务的容器镜像（支持指定架构/多架构与 image 格式配置）
   lint [别名...]         对工作区全部或指定服务运行 Lint
   gen [别名...]          对工作区全部或指定服务运行 Wire / Proto 代码生成
   go [status|list|use|install|env|clean] 管理工作区 Go SDK 版本与本地绑定
@@ -52,7 +53,7 @@ const stackHelpZH = `用法：goairix stack <命令>
   proto status|sync      查看全工作区 Proto 契约版本状态并同步调用方 go.mod
   down [--clean]         停止工作区进程与本地底座（--clean 同时清理本地数据）`
 
-const stackUsage = "goairix stack init <name> | service add|new|remove | gateway add|remove | sync | up [alias...] [--exclude <list>] [--watch] | restart <alias|gateway> | logs [target] | status [--json] | routes [--json] | context [--json] | dash [alias...] | web [--listen <addr>] [--no-browser] | ide <vscode|goland|all> [--open] | open [target] | shell <postgres|mysql|redis> [alias] | env <alias|gateway> | test|lint|gen [alias...] | go [status|list|use|install|env|clean] | check [--json] | upgrade [--dry-run] [alias...] | deps sync [--dry-run] [alias...] | link [<caller> <peer>] [--static] [--unlink] | proto status|sync | down [--clean]"
+const stackUsage = "goairix stack init <name> | service add|new|remove | gateway add|remove | sync | up [alias...] [--exclude <list>] [--watch] | restart <alias|gateway> | logs [target] | status [--json] | routes [--json] | context [--json] | dash [alias...] | web [--listen <addr>] [--no-browser] | ide <vscode|goland|all> [--open] | open [target] | shell <postgres|mysql|redis> [alias] | env <alias|gateway> | build [alias...] [--tag <tag>] [--platform <list>] [--push] [--output <dir>] [--dry-run] [--json] | test|lint|gen [alias...] | go [status|list|use|install|env|clean] | check [--json] | upgrade [--dry-run] [alias...] | deps sync [--dry-run] [alias...] | link [<caller> <peer>] [--static] [--unlink] | proto status|sync | down [--clean]"
 
 func stackCommand(ctx context.Context, lang locale.Language, root string, args []string, in io.Reader, out io.Writer, tty bool) error {
 	help := lang.Text(stackUsage, stackHelpZH)
@@ -593,6 +594,8 @@ func stackCommand(ctx context.Context, lang locale.Language, root string, args [
 			return err
 		}
 		return writeServiceEnv(info, *format, out)
+	case "build":
+		return runBuildCommand(ctx, lang, root, args[1:], true, out)
 	case "test", "lint", "gen":
 		for _, a := range args[1:] {
 			if strings.HasPrefix(a, "-") {

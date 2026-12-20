@@ -30,6 +30,7 @@ const helpZH = `用法：goairix [--lang=zh] <命令>
   module add <名称>  添加 DDD 业务模块（自动注册 DI 与仓储层）
   proto new|status|release  创建、查看或发布符合规范的 gRPC Proto 契约
   dev                本机热重载运行当前服务
+  build              构建当前服务的 Docker / OCI 容器镜像（支持多架构）
   gen                统一执行当前服务的 Wire 与 Proto 代码生成
   check [--staged]   检查当前服务的 DDD 分层红线、模板与规范状态（支持 --json）
   doctor [--json]    诊断本机开发环境工具链（Go/Git/wire/lint/buf/Docker）
@@ -47,7 +48,7 @@ const protoUsage = "goairix proto new <name> [--dry-run] [--no-gen]"
 
 const protoAllUsage = "goairix proto new <name> [--dry-run] [--no-gen] | status [--json] | release [patch|minor|major|vX.Y.Z] [--dry-run] [--skip-breaking]"
 
-const usage = "goairix new <name> --go-module <path> [--components <list>] [--dry-run]\ngoairix add <component...> [--dry-run]\ngoairix upgrade [--dry-run]\n" + moduleUsage + "\n" + protoAllUsage + "\ngoairix dev [--config <path>] [--no-watch]\ngoairix gen\ngoairix check [--staged] [--json]\ngoairix doctor [--json]\ngoairix context [--json]\n" + stackUsage + "\n" + skillUsage + "\n" + completionUsage + "\ngoairix version [--json]"
+const usage = "goairix new <name> --go-module <path> [--components <list>] [--dry-run]\ngoairix add <component...> [--dry-run]\ngoairix upgrade [--dry-run]\n" + moduleUsage + "\n" + protoAllUsage + "\ngoairix dev [--config <path>] [--no-watch]\ngoairix build [--tag <tag>] [--platform <list>] [--registry <prefix>] [--format <tpl>] [--image <ref>] [--file <path>] [--build-arg K=V] [--push] [--output <dir>] [--no-cache] [--dry-run] [--json]\ngoairix gen\ngoairix check [--staged] [--json]\ngoairix doctor [--json]\ngoairix context [--json]\n" + stackUsage + "\n" + skillUsage + "\n" + completionUsage + "\ngoairix version [--json]"
 
 // Run executes one command in root. Interactive prompts share flag validation.
 func Run(ctx context.Context, root string, args []string, in io.Reader, out io.Writer, tty bool) (result error) {
@@ -144,6 +145,8 @@ func Run(ctx context.Context, root string, args []string, in io.Reader, out io.W
 		return addProto(ctx, lang, root, args[1:], out)
 	case "dev":
 		return runDev(ctx, lang, root, args[1:], out)
+	case "build":
+		return runBuildCommand(ctx, lang, root, args[1:], false, out)
 	case "gen":
 		if len(args) != 1 {
 			return errors.New(commandUsage(lang, "gen"))

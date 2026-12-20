@@ -74,6 +74,7 @@ description: 用 goairix CLI 创建或扩展 Go 服务（DDD 模块、组件、P
 | 查看控制台地址与默认凭证 | `goairix stack open --no-browser` |
 | 跨服务 `api` 契约关联/解绑与 Proto 版本同步 | `goairix stack link [<调用方> <目标服务>] [--static] [--unlink]`、`goairix stack proto status --json`、`goairix stack proto sync [--dry-run]` |
 | 跨服务批量测试、Lint、代码生成、体检、升级与依赖对齐 | `goairix stack test\|lint\|gen [别名...]`、`goairix stack check --json`、`goairix stack upgrade [--dry-run]`、`goairix stack deps sync [--dry-run]` |
+| 构建单服务或工作区容器镜像（默认本机架构，支持多架构） | `goairix build [--tag] [--platform] [--push] [--output] [--dry-run] [--json]`、`goairix stack build [别名...] [--platform] [--dry-run]` |
 
 - **本机原生运行与可选单节点中间件**：托管网关与业务服务均在本机编译运行并绑定 `127.0.0.1` 自动分配的稳定端口（纯静态联调无需 Docker）。`infra` 下按需开启 `etcd`（可选 `ui: true`）、`postgres`、`mysql`、`redis`、`rabbitmq`、`minio`（均支持自定义 `image`、`port` 及 `external: true` 连接外部实例；PostgreSQL / MySQL 自动按服务名建库并注入连接配置）。
 - **人工交互控制台**：开发者在交互式终端中可使用 `goairix stack web`（内置本地 Web 管理台，含启停/实时 SSE 日志/拓扑图/中间件/巡检）、`goairix stack dash`（全屏分栏 TUI，支持 `/` 搜索、`E` 仅看错误、`r`/`u`/`x` 启停、`w` 折行、`v` 分页器）或 `goairix stack up --watch`（热重载控制台）。

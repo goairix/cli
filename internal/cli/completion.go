@@ -157,7 +157,15 @@ func writeCompletions(root string, words []string, out io.Writer) error {
 		case "--config":
 			candidates = []string{":files"}
 		case "--format":
-			candidates = []string{"shell", "env", "json"}
+			if c.path != "build" && c.path != "stack build" {
+				candidates = []string{"shell", "env", "json"}
+			}
+		case "--platform":
+			candidates = []string{"all", "amd64", "arm64", "linux/amd64", "linux/amd64,linux/arm64", "linux/arm64"}
+		case "--file":
+			candidates = []string{":files"}
+		case "--output":
+			candidates = []string{":directories"}
 		case "--discovery":
 			candidates = []string{"static", "registry"}
 		case "--config-mode":
@@ -208,7 +216,7 @@ func writeCompletions(root string, words []string, out io.Writer) error {
 			if len(c.positional) == 0 {
 				candidates = serviceChoices(root, c.path)
 			}
-		case "stack up", "stack dash":
+		case "stack up", "stack dash", "stack build":
 			candidates = slices.DeleteFunc(serviceChoices(root, c.path), func(s string) bool { return slices.Contains(c.positional, s) })
 		case "proto release":
 			if len(c.positional) == 0 {

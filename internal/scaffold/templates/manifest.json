@@ -1,7 +1,7 @@
 {
   "format": 3,
   "version": "v1.2.0",
-  "app_commit": "ec7898a8ec45ca4e4bc6333c4aaa3e715dd7850c",
+  "app_commit": "e9fdb8f4b58a7d74ff69a3bd9e6fae41ee93361d",
   "catalog": {
     "components": {
       "config-center": {
@@ -230,6 +230,12 @@
     {
       "source": "base/AGENTS.md.tmpl",
       "target": "AGENTS.md",
+      "component": "base",
+      "mode": 420
+    },
+    {
+      "source": "base/Dockerfile.tmpl",
+      "target": "Dockerfile",
       "component": "base",
       "mode": 420
     },

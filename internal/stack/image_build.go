@@ -1,0 +1,829 @@
+package stack
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"maps"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/goairix/cli/internal/locale"
+	"github.com/goairix/cli/internal/scaffold"
+)
+
+var (
+	platformRe    = regexp.MustCompile(`^[a-z0-9]+/[a-z0-9]+(/[a-z0-9]+)?$`)
+	placeholderRe = regexp.MustCompile(`\{([^}]*)\}`)
+)
+
+// ImageBuildOptions configures `goairix build` (standalone) and `goairix stack build` (workspace).
+type ImageBuildOptions struct {
+	Targets        []string          // workspace service aliases (and/or "gateway"); empty = all buildable services
+	Image          string            // explicit repository/image override (standalone or single target)
+	Registry       string            // overrides workspace image.registry
+	Format         string            // overrides workspace image.format
+	Tag            string            // overrides tag (literal, git-sha, git-tag)
+	Platforms      []string          // overrides platforms (empty = manifest default or host arch)
+	Dockerfile     string            // overrides Dockerfile path relative to service directory
+	BuildArgs      map[string]string // extra --build-arg KEY=VAL overrides
+	Push           bool              // push built image(s) to registry
+	PushExplicit   bool              // true when user explicitly passed --push or --push=false
+	OutputDir      string            // optional directory to export OCI tar archive(s)
+	NoCache        bool              // pass --no-cache to docker
+	DryRun         bool              // resolve plan and print commands without executing docker
+	JSON           bool              // render structured JSON output
+}
+
+// ImageBuildTarget describes one planned or completed container image build.
+type ImageBuildTarget struct {
+	Alias      string            `json:"alias"`
+	AppName    string            `json:"app_name,omitempty"`
+	Dir        string            `json:"dir"`
+	Dockerfile string            `json:"dockerfile"`
+	Image      string            `json:"image"`
+	Tag        string            `json:"tag"`
+	Platforms  []string          `json:"platforms"`
+	Push       bool              `json:"push,omitempty"`
+	OutputPath string            `json:"output_path,omitempty"`
+	BuildArgs  map[string]string `json:"build_args,omitempty"`
+	Command    []string          `json:"command"`
+	Built      bool              `json:"built"`
+	DurationMS int64             `json:"duration_ms,omitempty"`
+}
+
+// ImageBuildReport summarizes a standalone or workspace image build invocation.
+type ImageBuildReport struct {
+	Mode      string             `json:"mode"` // service | workspace
+	Workspace string             `json:"workspace,omitempty"`
+	DryRun    bool               `json:"dry_run,omitempty"`
+	Targets   []ImageBuildTarget `json:"targets"`
+}
+
+// HostLinuxPlatform returns the default Linux container platform matching the build host's CPU architecture.
+func HostLinuxPlatform() string {
+	arch := runtime.GOARCH
+	if arch == "" {
+		arch = "amd64"
+	}
+	return "linux/" + arch
+}
+
+// NormalizeImagePlatforms expands shorthands (amd64, arm64, all, host) and comma-separated lists into canonical os/arch values.
+func NormalizeImagePlatforms(raw []string) ([]string, error) {
+	var out []string
+	seen := map[string]bool{}
+	add := func(p string) {
+		if !seen[p] {
+			seen[p] = true
+			out = append(out, p)
+		}
+	}
+	for _, entry := range raw {
+		for tok := range strings.SplitSeq(entry, ",") {
+			v := strings.ToLower(strings.TrimSpace(tok))
+			if v == "" {
+				continue
+			}
+			switch v {
+			case "host", "local":
+				add(HostLinuxPlatform())
+			case "amd64", "x86_64":
+				add("linux/amd64")
+			case "arm64", "aarch64":
+				add("linux/arm64")
+			case "all":
+				add("linux/amd64")
+				add("linux/arm64")
+			default:
+				if !platformRe.MatchString(v) {
+					return nil, locale.Errorf(
+						"invalid image platform %q (use e.g. linux/amd64, linux/arm64, amd64, arm64, or all)",
+						"无效的镜像架构 %q（示例：linux/amd64、linux/arm64、amd64、arm64 或 all）",
+						tok,
+					)
+				}
+				add(v)
+			}
+		}
+	}
+	return out, nil
+}
+
+// ValidateImageFormat validates placeholder syntax in image.format / --format.
+func ValidateImageFormat(format string) error {
+	f := strings.TrimSpace(format)
+	if f == "" {
+		return nil
+	}
+	if strings.ContainsAny(f, " \t\r\n") {
+		return locale.Errorf("image format %q must not contain whitespace", "镜像格式 %q 不能包含空白字符", f)
+	}
+	if strings.Count(f, "{") != strings.Count(f, "}") {
+		return locale.Errorf("image format %q has unbalanced braces", "镜像格式 %q 花括号不匹配", f)
+	}
+	for _, m := range placeholderRe.FindAllStringSubmatch(f, -1) {
+		switch m[1] {
+		case "registry", "workspace", "service", "app", "tag":
+		default:
+			return locale.Errorf(
+				"unknown placeholder {%s} in image format %q (supported: {registry}, {workspace}, {service}, {app}, {tag})",
+				"镜像格式 %q 包含未知占位符 {%s}（支持：{registry}、{workspace}、{service}、{app}、{tag}）",
+				m[1], f,
+			)
+		}
+	}
+	return nil
+}
+
+func validateWorkspaceImageConfig(cfg *ImageConfig) error {
+	if cfg == nil {
+		return nil
+	}
+	if strings.ContainsAny(strings.TrimSpace(cfg.Registry), " \t\r\n") {
+		return locale.Errorf("image.registry %q must not contain whitespace", "image.registry %q 不能包含空白字符", cfg.Registry)
+	}
+	if err := ValidateImageFormat(cfg.Format); err != nil {
+		return err
+	}
+	if strings.ContainsAny(strings.TrimSpace(cfg.Tag), " \t\r\n") {
+		return locale.Errorf("image.tag %q must not contain whitespace", "image.tag %q 不能包含空白字符", cfg.Tag)
+	}
+	if _, err := NormalizeImagePlatforms(cfg.Platforms); err != nil {
+		return err
+	}
+	if err := validateDockerfileRelPath("image.dockerfile", cfg.Dockerfile); err != nil {
+		return err
+	}
+	return nil
+}
+
+func validateServiceImageOverride(field string, cfg *ServiceImageOverride) error {
+	if cfg == nil {
+		return nil
+	}
+	if strings.ContainsAny(strings.TrimSpace(cfg.Name), " \t\r\n") {
+		return locale.Errorf("%s.name %q must not contain whitespace", "%s.name %q 不能包含空白字符", field, cfg.Name)
+	}
+	if strings.ContainsAny(strings.TrimSpace(cfg.Tag), " \t\r\n") {
+		return locale.Errorf("%s.tag %q must not contain whitespace", "%s.tag %q 不能包含空白字符", field, cfg.Tag)
+	}
+	if _, err := NormalizeImagePlatforms(cfg.Platforms); err != nil {
+		return err
+	}
+	if err := validateDockerfileRelPath(field+".dockerfile", cfg.Dockerfile); err != nil {
+		return err
+	}
+	return nil
+}
+
+func validateDockerfileRelPath(field, raw string) error {
+	p := strings.TrimSpace(raw)
+	if p == "" {
+		return nil
+	}
+	if strings.ContainsAny(p, "\r\n") {
+		return locale.Errorf("%s %q is invalid", "%s %q 无效", field, p)
+	}
+	if !filepath.IsLocal(p) {
+		return locale.Errorf("%s %q must be a relative path inside the service directory", "%s %q 必须是服务目录内的相对路径", field, p)
+	}
+	return nil
+}
+
+// ResolveImageReference formats the final container image reference (<repo>:<tag>).
+func ResolveImageReference(registry, format, explicitName, workspace, service, appName, tag string) string {
+	reg := strings.Trim(strings.TrimSpace(registry), "/")
+	tag = strings.TrimSpace(tag)
+	if tag == "" {
+		tag = "latest"
+	}
+	if appName == "" {
+		appName = service
+	}
+
+	if explicit := strings.TrimSpace(explicitName); explicit != "" {
+		if hasExplicitTag(explicit) {
+			return normalizeImageRepoCase(explicit)
+		}
+		return normalizeImageRepoCase(explicit) + ":" + tag
+	}
+
+	var ref string
+	if f := strings.TrimSpace(format); f != "" {
+		replacer := strings.NewReplacer(
+			"{registry}", reg,
+			"{workspace}", workspace,
+			"{service}", service,
+			"{app}", appName,
+			"{tag}", tag,
+		)
+		ref = replacer.Replace(f)
+		// Collapse accidental leading or duplicate slashes when {registry} is empty.
+		for strings.Contains(ref, "//") {
+			ref = strings.ReplaceAll(ref, "//", "/")
+		}
+		ref = strings.TrimPrefix(ref, "/")
+		if !hasExplicitTag(ref) {
+			ref = ref + ":" + tag
+		}
+	} else {
+		switch {
+		case reg != "":
+			ref = reg + "/" + service + ":" + tag
+		case workspace != "":
+			ref = workspace + "-" + service + ":" + tag
+		default:
+			ref = service + ":" + tag
+		}
+	}
+	return normalizeImageRepoCase(ref)
+}
+
+func hasExplicitTag(ref string) bool {
+	lastSlash := strings.LastIndex(ref, "/")
+	lastColon := strings.LastIndex(ref, ":")
+	return lastColon > lastSlash
+}
+
+func normalizeImageRepoCase(ref string) string {
+	if hasExplicitTag(ref) {
+		idx := strings.LastIndex(ref, ":")
+		return strings.ToLower(ref[:idx]) + ref[idx:]
+	}
+	return strings.ToLower(ref)
+}
+
+func resolveImageTag(ctx context.Context, dir, raw string) (string, error) {
+	t := strings.TrimSpace(raw)
+	if t == "" {
+		return "latest", nil
+	}
+	if strings.ContainsAny(t, " \t\r\n") {
+		return "", locale.Errorf("invalid image tag %q", "无效的镜像标签 %q", t)
+	}
+	switch strings.ToLower(t) {
+	case "git-sha":
+		if sha := gitShortSHA(ctx, dir); sha != "" {
+			return sha, nil
+		}
+		return "dev", nil
+	case "git-tag":
+		if tag := gitNearestTag(ctx, dir); tag != "" {
+			return tag, nil
+		}
+		if sha := gitShortSHA(ctx, dir); sha != "" {
+			return sha, nil
+		}
+		return "dev", nil
+	default:
+		return t, nil
+	}
+}
+
+func gitShortSHA(ctx context.Context, dir string) string {
+	c, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(c, "git", "--no-optional-locks", "-C", dir, "rev-parse", "--short=7", "HEAD").Output()
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(out))
+}
+
+func gitNearestTag(ctx context.Context, dir string) string {
+	c, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	if out, err := exec.CommandContext(c, "git", "--no-optional-locks", "-C", dir, "describe", "--tags", "--exact-match").Output(); err == nil {
+		if s := strings.TrimSpace(string(out)); s != "" {
+			return s
+		}
+	}
+	if out, err := exec.CommandContext(c, "git", "--no-optional-locks", "-C", dir, "describe", "--tags", "--abbrev=0").Output(); err == nil {
+		if s := strings.TrimSpace(string(out)); s != "" {
+			return s
+		}
+	}
+	return ""
+}
+
+func buildDockerCommand(target ImageBuildTarget) ([]string, error) {
+	platforms := target.Platforms
+	if len(platforms) == 0 {
+		platforms = []string{HostLinuxPlatform()}
+	}
+	multiArch := len(platforms) > 1
+	hostPlatform := HostLinuxPlatform()
+
+	var args []string
+	switch {
+	case multiArch:
+		if !target.Push && target.OutputPath == "" {
+			return nil, locale.Errorf(
+				"multi-platform build (%s) cannot --load directly into classic Docker daemon; pass --push to push to a registry or --output <dir> to export an OCI tar archive",
+				"多架构镜像构建（%s）无法直接 --load 到本地 Docker 引擎；请传入 --push 推送到镜像仓库，或传入 --output <目录> 导出本地 OCI tar 包",
+				strings.Join(platforms, ","),
+			)
+		}
+		args = append(args, "buildx", "build", "--platform", strings.Join(platforms, ","))
+		if target.Push {
+			args = append(args, "--push")
+		} else {
+			args = append(args, "--output", "type=oci,dest="+filepath.ToSlash(target.OutputPath))
+		}
+	case target.Push:
+		args = append(args, "buildx", "build", "--platform", platforms[0], "--push")
+	case target.OutputPath != "":
+		args = append(args, "buildx", "build", "--platform", platforms[0], "--output", "type=oci,dest="+filepath.ToSlash(target.OutputPath))
+	case platforms[0] != hostPlatform:
+		args = append(args, "buildx", "build", "--platform", platforms[0], "--load")
+	default:
+		args = append(args, "build", "--platform", platforms[0])
+	}
+
+	args = append(args, "-f", filepath.ToSlash(target.Dockerfile), "-t", target.Image)
+	if target.NoCacheFlag() {
+		args = append(args, "--no-cache")
+	}
+	if len(target.BuildArgs) > 0 {
+		argKeys := slices.Sorted(maps.Keys(target.BuildArgs))
+		for _, k := range argKeys {
+			args = append(args, "--build-arg", k+"="+target.BuildArgs[k])
+		}
+	}
+	args = append(args, ".")
+	return args, nil
+}
+
+// noCacheMarker is encoded inside buildDockerCommandWithOptions to keep ImageBuildTarget JSON clean.
+func (t ImageBuildTarget) NoCacheFlag() bool { return false }
+
+func buildDockerCommandWithOptions(target ImageBuildTarget, noCache bool) ([]string, error) {
+	args, err := buildDockerCommand(target)
+	if err != nil {
+		return nil, err
+	}
+	if noCache {
+		// Insert --no-cache right before the final build context ".".
+		args = append(args[:len(args)-1], "--no-cache", ".")
+	}
+	return append([]string{"docker"}, args...), nil
+}
+
+func resolveDockerfilePath(serviceDir, candidate string) (string, error) {
+	df := strings.TrimSpace(candidate)
+	if df == "" {
+		df = "Dockerfile"
+	}
+	abs := df
+	if !filepath.IsAbs(abs) {
+		abs = filepath.Join(serviceDir, df)
+	}
+	info, err := os.Stat(abs)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return "", locale.Errorf(
+				"Dockerfile not found at %s (run `goairix upgrade` / `goairix stack upgrade` to generate one, or specify --file <path>)",
+				"未找到 Dockerfile（%s）；可运行 `goairix upgrade` / `goairix stack upgrade` 生成，或通过 --file 指定路径",
+				abs,
+			)
+		}
+		return "", err
+	}
+	if info.IsDir() {
+		return "", locale.Errorf("Dockerfile path %s is a directory", "Dockerfile 路径 %s 是一个目录", abs)
+	}
+	return df, nil
+}
+
+func safeArchiveFileName(alias, tag string) string {
+	clean := func(s string) string {
+		var b strings.Builder
+		for _, r := range s {
+			if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '-' || r == '_' || r == '.' {
+				b.WriteRune(r)
+			} else {
+				b.WriteByte('_')
+			}
+		}
+		return b.String()
+	}
+	return clean(alias) + "-" + clean(tag) + ".tar"
+}
+
+func mergeBuildArgs(goProxy string, layers ...map[string]string) map[string]string {
+	merged := map[string]string{}
+	for _, layer := range layers {
+		for k, v := range layer {
+			k = strings.TrimSpace(k)
+			if k == "" {
+				continue
+			}
+			merged[k] = v
+		}
+	}
+	if _, has := merged["GOPROXY"]; !has {
+		proxy := strings.TrimSpace(goProxy)
+		if proxy == "" {
+			proxy = strings.TrimSpace(os.Getenv("GOPROXY"))
+		}
+		if proxy != "" && proxy != "off" {
+			merged["GOPROXY"] = proxy
+		}
+	}
+	if len(merged) == 0 {
+		return nil
+	}
+	return merged
+}
+
+// BuildServiceImage builds a container image for a standalone Goairix service directory.
+func BuildServiceImage(ctx context.Context, serviceDir string, opts ImageBuildOptions, lang locale.Language, out io.Writer) (ImageBuildReport, error) {
+	if err := ValidateImageFormat(opts.Format); err != nil {
+		return ImageBuildReport{}, err
+	}
+	absDir, err := canonicalPath(serviceDir)
+	if err != nil {
+		return ImageBuildReport{}, err
+	}
+	rootFS, err := os.OpenRoot(absDir)
+	if err != nil {
+		return ImageBuildReport{}, err
+	}
+	proj, projErr := scaffold.ReadProject(rootFS)
+	_ = rootFS.Close()
+
+	svcName := filepath.Base(absDir)
+	if projErr == nil && proj.Name != "" {
+		svcName = proj.Name
+	}
+
+	df, err := resolveDockerfilePath(absDir, opts.Dockerfile)
+	if err != nil {
+		return ImageBuildReport{}, err
+	}
+
+	platforms, err := NormalizeImagePlatforms(opts.Platforms)
+	if err != nil {
+		return ImageBuildReport{}, err
+	}
+	if len(platforms) == 0 {
+		platforms = []string{HostLinuxPlatform()}
+	}
+
+	tag, err := resolveImageTag(ctx, absDir, opts.Tag)
+	if err != nil {
+		return ImageBuildReport{}, err
+	}
+	imageRef := ResolveImageReference(opts.Registry, opts.Format, opts.Image, "", svcName, svcName, tag)
+
+	var outPath string
+	if strings.TrimSpace(opts.OutputDir) != "" {
+		absOut, err := filepath.Abs(opts.OutputDir)
+		if err != nil {
+			return ImageBuildReport{}, err
+		}
+		outPath = filepath.Join(absOut, safeArchiveFileName(svcName, tag))
+	}
+
+	target := ImageBuildTarget{
+		Alias:      svcName,
+		AppName:    svcName,
+		Dir:        absDir,
+		Dockerfile: df,
+		Image:      imageRef,
+		Tag:        tag,
+		Platforms:  platforms,
+		Push:       opts.Push,
+		OutputPath: outPath,
+		BuildArgs:  mergeBuildArgs("", opts.BuildArgs),
+	}
+	cmdArgs, err := buildDockerCommandWithOptions(target, opts.NoCache)
+	if err != nil {
+		return ImageBuildReport{}, err
+	}
+	target.Command = cmdArgs
+
+	report := ImageBuildReport{
+		Mode:    "service",
+		DryRun:  opts.DryRun,
+		Targets: []ImageBuildTarget{target},
+	}
+	if opts.DryRun {
+		return report, WriteImageBuildReport(report, opts.JSON, lang, out)
+	}
+	if err := executeImageBuildTargets(ctx, &report, lang, out, opts.JSON); err != nil {
+		return report, err
+	}
+	return report, WriteImageBuildReport(report, opts.JSON, lang, out)
+}
+
+// BuildWorkspaceImages builds container images for all or selected services (and optionally gateway) in a stack workspace.
+func BuildWorkspaceImages(ctx context.Context, root string, opts ImageBuildOptions, lang locale.Language, out io.Writer) (ImageBuildReport, error) {
+	if err := ValidateImageFormat(opts.Format); err != nil {
+		return ImageBuildReport{}, err
+	}
+	root, err := checkStackDirectory(root)
+	if err != nil {
+		return ImageBuildReport{}, err
+	}
+	m, err := Load(root)
+	if err != nil {
+		return ImageBuildReport{}, err
+	}
+	plan, err := PreviewPlan(root, m)
+	if err != nil {
+		return ImageBuildReport{}, err
+	}
+
+	if opts.Image != "" && len(opts.Targets) != 1 {
+		return ImageBuildReport{}, locale.Errorf(
+			"--image can only be used when building a single service target",
+			"--image 仅可在指定单个服务目标时使用",
+		)
+	}
+
+	cliPlatforms, err := NormalizeImagePlatforms(opts.Platforms)
+	if err != nil {
+		return ImageBuildReport{}, err
+	}
+
+	var wsCfg ImageConfig
+	if m.Image != nil {
+		wsCfg = *m.Image
+	}
+	wsPlatforms, err := NormalizeImagePlatforms(wsCfg.Platforms)
+	if err != nil {
+		return ImageBuildReport{}, err
+	}
+
+	svcByAlias := map[string]ServicePlan{}
+	for _, s := range plan.Services {
+		svcByAlias[s.Alias] = s
+	}
+
+	// Determine target aliases to build.
+	var selectedAliases []string
+	if len(opts.Targets) > 0 {
+		seen := map[string]bool{}
+		for _, a := range opts.Targets {
+			if seen[a] {
+				continue
+			}
+			seen[a] = true
+			if a == "gateway" {
+				if !m.GatewayEnabled() || plan.Gateway == nil {
+					return ImageBuildReport{}, locale.Errorf("managed gateway is not enabled in %s", "%s 中未启用托管网关", ManifestFile)
+				}
+				selectedAliases = append(selectedAliases, a)
+				continue
+			}
+			if _, ok := svcByAlias[a]; !ok {
+				return ImageBuildReport{}, locale.Errorf("unknown stack service %q", "stack 中没有服务 %q", a)
+			}
+			selectedAliases = append(selectedAliases, a)
+		}
+	} else {
+		for _, s := range plan.Services {
+			selectedAliases = append(selectedAliases, s.Alias)
+		}
+		// Include gateway automatically in full workspace build only if it is checked out and has a Dockerfile.
+		if m.GatewayEnabled() && plan.Gateway != nil && !plan.Gateway.PendingClone {
+			gwDF := "Dockerfile"
+			if m.Gateway.Image != nil && m.Gateway.Image.Dockerfile != "" {
+				gwDF = m.Gateway.Image.Dockerfile
+			} else if wsCfg.Dockerfile != "" {
+				gwDF = wsCfg.Dockerfile
+			}
+			if _, serr := os.Stat(filepath.Join(plan.Gateway.Path, gwDF)); serr == nil {
+				selectedAliases = append(selectedAliases, "gateway")
+			}
+		}
+	}
+
+	if len(selectedAliases) == 0 {
+		return ImageBuildReport{}, locale.Errorf("no services configured in %s", "%s 中尚未配置任何服务", ManifestFile)
+	}
+
+	var absOutDir string
+	if strings.TrimSpace(opts.OutputDir) != "" {
+		absOutDir, err = filepath.Abs(opts.OutputDir)
+		if err != nil {
+			return ImageBuildReport{}, err
+		}
+	}
+
+	targets := make([]ImageBuildTarget, 0, len(selectedAliases))
+	for _, alias := range selectedAliases {
+		var (
+			dir      string
+			appName  string
+			pending  bool
+			override *ServiceImageOverride
+		)
+		if alias == "gateway" {
+			dir = plan.Gateway.Path
+			appName = "gateway"
+			pending = plan.Gateway.PendingClone
+			override = m.Gateway.Image
+		} else {
+			sp := svcByAlias[alias]
+			dir = sp.Path
+			appName = sp.Name
+			pending = sp.PendingClone
+			override = sp.Binding.Image
+		}
+		if pending {
+			return ImageBuildReport{}, locale.Errorf(
+				"target %s is not checked out locally yet; run `goairix stack sync` first",
+				"目标 %s 尚未检出到本地，请先运行 `goairix stack sync`",
+				alias,
+			)
+		}
+
+		dfCandidate := wsCfg.Dockerfile
+		if override != nil && override.Dockerfile != "" {
+			dfCandidate = override.Dockerfile
+		}
+		if opts.Dockerfile != "" {
+			dfCandidate = opts.Dockerfile
+		}
+		df, err := resolveDockerfilePath(dir, dfCandidate)
+		if err != nil {
+			return ImageBuildReport{}, locale.Errorf("%s: %w", "%s：%w", alias, err)
+		}
+
+		// Platform priority: CLI --platform > service image.platforms > workspace image.platforms > host arch.
+		var platforms []string
+		switch {
+		case len(cliPlatforms) > 0:
+			platforms = cliPlatforms
+		case override != nil && len(override.Platforms) > 0:
+			platforms, err = NormalizeImagePlatforms(override.Platforms)
+			if err != nil {
+				return ImageBuildReport{}, err
+			}
+		case len(wsPlatforms) > 0:
+			platforms = wsPlatforms
+		default:
+			platforms = []string{HostLinuxPlatform()}
+		}
+
+		// Tag priority: CLI --tag > service image.tag > workspace image.tag > latest.
+		rawTag := wsCfg.Tag
+		if override != nil && override.Tag != "" {
+			rawTag = override.Tag
+		}
+		if opts.Tag != "" {
+			rawTag = opts.Tag
+		}
+		tag, err := resolveImageTag(ctx, dir, rawTag)
+		if err != nil {
+			return ImageBuildReport{}, err
+		}
+
+		registry := wsCfg.Registry
+		if opts.Registry != "" {
+			registry = opts.Registry
+		}
+		format := wsCfg.Format
+		if opts.Format != "" {
+			format = opts.Format
+		}
+		explicitName := ""
+		if override != nil && override.Name != "" {
+			explicitName = override.Name
+		}
+		if opts.Image != "" {
+			explicitName = opts.Image
+		}
+		imageRef := ResolveImageReference(registry, format, explicitName, m.Name, alias, appName, tag)
+
+		push := wsCfg.Push
+		if opts.PushExplicit {
+			push = opts.Push
+		}
+
+		var outPath string
+		if absOutDir != "" {
+			outPath = filepath.Join(absOutDir, safeArchiveFileName(alias, tag))
+		}
+
+		var svcBuildArgs map[string]string
+		if override != nil {
+			svcBuildArgs = override.BuildArgs
+		}
+		mergedArgs := mergeBuildArgs(m.GoProxy, wsCfg.BuildArgs, svcBuildArgs, opts.BuildArgs)
+
+		t := ImageBuildTarget{
+			Alias:      alias,
+			AppName:    appName,
+			Dir:        dir,
+			Dockerfile: df,
+			Image:      imageRef,
+			Tag:        tag,
+			Platforms:  platforms,
+			Push:       push,
+			OutputPath: outPath,
+			BuildArgs:  mergedArgs,
+		}
+		cmdArgs, err := buildDockerCommandWithOptions(t, opts.NoCache)
+		if err != nil {
+			return ImageBuildReport{}, locale.Errorf("%s: %w", "%s：%w", alias, err)
+		}
+		t.Command = cmdArgs
+		targets = append(targets, t)
+	}
+
+	report := ImageBuildReport{
+		Mode:      "workspace",
+		Workspace: m.Name,
+		DryRun:    opts.DryRun,
+		Targets:   targets,
+	}
+	if opts.DryRun {
+		return report, WriteImageBuildReport(report, opts.JSON, lang, out)
+	}
+	if err := executeImageBuildTargets(ctx, &report, lang, out, opts.JSON); err != nil {
+		return report, err
+	}
+	return report, WriteImageBuildReport(report, opts.JSON, lang, out)
+}
+
+func executeImageBuildTargets(ctx context.Context, report *ImageBuildReport, lang locale.Language, out io.Writer, quietJSON bool) error {
+	if _, err := exec.LookPath("docker"); err != nil {
+		return locale.Errorf("docker command not found in PATH; install Docker Desktop / Docker Engine first", "PATH 中未找到 docker 命令，请先安装 Docker Desktop / Docker Engine")
+	}
+	streamOut := out
+	if quietJSON {
+		streamOut = os.Stderr
+	}
+	for i := range report.Targets {
+		t := &report.Targets[i]
+		if t.OutputPath != "" {
+			if err := os.MkdirAll(filepath.Dir(t.OutputPath), 0o755); err != nil {
+				return err
+			}
+		}
+		writeProgress(
+			streamOut, lang,
+			"[build] (%d/%d) Building %s → %s (%s)…\n",
+			"[build] (%d/%d) 正在构建 %s → %s（%s）…\n",
+			i+1, len(report.Targets), t.Alias, t.Image, strings.Join(t.Platforms, ","),
+		)
+		start := time.Now()
+		cmd := exec.CommandContext(ctx, t.Command[0], t.Command[1:]...)
+		cmd.Dir = t.Dir
+		cmd.Stdout = streamOut
+		cmd.Stderr = streamOut
+		if err := cmd.Run(); err != nil {
+			return locale.Errorf("docker build failed for %s (%s): %w", "构建 %s（%s）失败：%w", t.Alias, t.Image, err)
+		}
+		t.Built = true
+		t.DurationMS = time.Since(start).Milliseconds()
+	}
+	return nil
+}
+
+// WriteImageBuildReport writes the build plan/summary in human-readable or JSON format.
+func WriteImageBuildReport(rep ImageBuildReport, asJSON bool, lang locale.Language, out io.Writer) error {
+	if asJSON {
+		enc := json.NewEncoder(out)
+		enc.SetIndent("", "  ")
+		return enc.Encode(rep)
+	}
+	if rep.DryRun {
+		if _, err := fmt.Fprintln(out, lang.Text("Planned container image builds (dry-run):", "待构建容器镜像预览（dry-run）：")); err != nil {
+			return err
+		}
+	} else {
+		if _, err := fmt.Fprintln(out, lang.Text("Built container images:", "容器镜像构建完成：")); err != nil {
+			return err
+		}
+	}
+	for _, t := range rep.Targets {
+		dest := lang.Text("local docker", "本地 Docker")
+		if t.Push {
+			dest = lang.Text("push to registry", "推送到镜像仓库")
+		} else if t.OutputPath != "" {
+			dest = "OCI tar: " + t.OutputPath
+		}
+		if _, err := fmt.Fprintf(out, "  - %-14s %s  [%s] (%s)\n", t.Alias, t.Image, strings.Join(t.Platforms, ","), dest); err != nil {
+			return err
+		}
+		if rep.DryRun {
+			if _, err := fmt.Fprintf(out, "    cmd: %s\n", strings.Join(t.Command, " ")); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}

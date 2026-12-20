@@ -119,6 +119,7 @@ goairix stack web             # 启动内置本地 Web 管理控制台（浏览�
 | `goairix module add <name> [--with-repo] [--dry-run]` | 生成 DDD 业务模块与仓储层，并自动注册到 Wire DI |
 | `goairix proto new\|status\|release` | 创建 Proto 契约、查看未发布改动、`buf breaking` 校验并打 `api/vX.Y.Z` 标签 |
 | `goairix dev` / `goairix gen` | 本机热重载运行当前服务 / 统一执行 Buf Proto 与 Wire 代码生成 |
+| `goairix build [--tag] [--platform] [--push] [--output] [--dry-run]` | 构建当前服务的 Docker / OCI 镜像（默认本机架构，支持单/多架构与 Buildx） |
 | `goairix check [--staged] [--json]` | 检查 DDD 分层依赖红线、禁止跨仓库 `replace` 与模板状态 |
 | `goairix doctor [--json]` / `goairix context [--json]` | 诊断工具链环境 / 输出当前服务或工作区聚合只读上下文快照 |
 
@@ -142,6 +143,7 @@ goairix stack web             # 启动内置本地 Web 管理控制台（浏览�
 | `stack link [<caller> <peer>] [--static] [--unlink]` | 通过工作区 `go.work` 关联/解绑跨服务 `api/` 契约 |
 | `stack proto status\|sync [--dry-run]` | 查看全工作区 Proto 契约状态并同步调用方 `go.mod` 版本 |
 | `stack test\|lint\|gen\|check\|upgrade\|deps sync` | 跨服务批量测试、Lint、代码生成、巡检、模板升级与 `goairix/*` 依赖对齐 |
+| `stack build [alias...] [--tag] [--platform] [--push] [--output] [--dry-run]` | 批量或按服务构建容器镜像（读取 `goairix.stack.yaml` 的 `image` 格式与架构配置） |
 
 </details>
 

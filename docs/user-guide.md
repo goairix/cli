@@ -32,6 +32,7 @@ goairix help
 | 服务根目录 | `goairix proto new <name> [--dry-run] [--no-gen]` | 创建符合 Buf 规范的 gRPC Proto 契约并自动生成代码 |
 | 服务根目录 | `goairix proto status [--json]` / `release [patch\|minor\|major\|vX.Y.Z]` | 查看契约版本状态；自动 `buf lint` + `buf breaking` 检查并打 `api/vX.Y.Z` 标签 |
 | 服务根目录 | `goairix dev [--config <path>] [--no-watch]` | 本机热重载运行当前服务 |
+| 服务根目录 | `goairix build [--tag <tag>] [--platform <list>] [--registry <prefix>] [--format <tpl>] [--push] [--output <dir>] [--dry-run] [--json]` | 构建当前服务容器镜像（默认本机架构，支持指定架构与多架构 Buildx） |
 | 服务根目录 | `goairix gen` | 统一执行 Buf Proto（若启用 `grpc-server`）与 Wire 代码生成 |
 | 服务根目录 | `goairix check [--staged] [--json]` | 检查 DDD 分层红线、禁止跨仓库 `go.mod replace`（`--staged` 已接入 `pre-commit`）、模板与规范状态 |
 | stack 的父目录 | `goairix stack init <name> [--go-module-prefix <prefix>] [--go-proxy <url>] [--infra <list>]` | 创建本地多微服务开发工作区清单（`schemaVersion: 2`）与工作区 `AGENTS.md`/`GEMINI.md`/`CLAUDE.md` |
@@ -54,6 +55,7 @@ goairix help
 | stack 根目录 | `goairix stack shell <postgres\|mysql\|redis> [alias]` | 直接进入本地中间件交互终端（自动选库） |
 | stack 根目录 | `goairix stack env <alias\|gateway> [--format shell\|env\|json]` | 输出供本机独立运行或 IDE 断点调试使用的参数和环境变量 |
 | stack 根目录 | `goairix stack test\|lint\|gen [alias...]` | 批量对工作区全部或指定服务运行测试、Lint 或代码生成 |
+| stack 根目录 | `goairix stack build [alias...] [--tag <tag>] [--platform <list>] [--push] [--output <dir>] [--dry-run] [--json]` | 构建工作区全部或指定服务的容器镜像（支持 `goairix.stack.yaml` 中 `image` 命名格式与默认架构配置） |
 | stack 根目录 | `goairix stack check [--json]` | 全工作区巡检 DDD 分层合规性、模板版本与 `goairix/*` 依赖漂移 |
 | stack 根目录 | `goairix stack upgrade [alias...] [--dry-run]` | 批量将工作区内服务安全升级到最新对齐 `app` 的模板 |
 | stack 根目录 | `goairix stack deps sync [alias...] [--dry-run]` | 统一对齐工作区内全部服务的 `github.com/goairix/*` 依赖版本 |

@@ -32,9 +32,9 @@ services:
 		t.Fatal(err)
 	}
 	for _, tc := range []struct{ line, want string }{
-		{"", "add check completion context dev doctor gen help module new proto skill stack upgrade version"},
+		{"", "add build check completion context dev doctor gen help module new proto skill stack upgrade version"},
 		{"s", "skill stack"},
-		{"stack ", "check context dash deps down env gateway gen go help ide init link lint logs open proto restart routes service shell status sync test up upgrade web"},
+		{"stack ", "build check context dash deps down env gateway gen go help ide init link lint logs open proto restart routes service shell status sync test up upgrade web"},
 		{"context --j", "--json"},
 		{"stack context --j", "--json"},
 		{"--lang=zh stack service ", "add new remove"},
@@ -61,6 +61,11 @@ services:
 		{"stack dash --t", "--tail"},
 		{"stack web --li", "--listen"},
 		{"stack web --n", "--no-browser"},
+		{"build --platform ", "all amd64 arm64 linux/amd64 linux/amd64,linux/arm64 linux/arm64"},
+		{"build --file ", ":files"},
+		{"build --output ", ":directories"},
+		{"stack build ", "gateway order user"},
+		{"stack build order --p", "--platform --push"},
 		{"stack upgrade ", "order user"},
 		{"stack upgrade --d", "--dry-run"},
 		{"stack deps ", "sync"},

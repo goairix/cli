@@ -37,9 +37,30 @@ type Manifest struct {
 	GoVersion      string             `yaml:"goVersion,omitempty"`
 	GoModulePrefix string             `yaml:"goModulePrefix,omitempty"`
 	GoProxy        string             `yaml:"goProxy,omitempty"`
+	Image          *ImageConfig       `yaml:"image,omitempty"`
 	Infra          *Infra             `yaml:"infra,omitempty"`
 	Gateway        *Gateway           `yaml:"gateway,omitempty"`
 	Services       map[string]Service `yaml:"services,omitempty"`
+}
+
+// ImageConfig configures default Docker/OCI image naming, tags, platforms, and build arguments for `goairix stack build`.
+type ImageConfig struct {
+	Registry   string            `yaml:"registry,omitempty"`   // optional registry/namespace prefix, e.g. registry.example.com/team
+	Format     string            `yaml:"format,omitempty"`     // image name template with {registry}, {workspace}, {service}, {app}, {tag}
+	Tag        string            `yaml:"tag,omitempty"`        // default tag: latest, git-sha, git-tag, or literal
+	Platforms  []string          `yaml:"platforms,omitempty"`  // default target platforms (empty = host arch)
+	Push       bool              `yaml:"push,omitempty"`       // push built images by default
+	Dockerfile string            `yaml:"dockerfile,omitempty"` // default Dockerfile path relative to service directory
+	BuildArgs  map[string]string `yaml:"buildArgs,omitempty"`  // default --build-arg key/value pairs
+}
+
+// ServiceImageOverride allows per-service or gateway image customization in goairix.stack.yaml.
+type ServiceImageOverride struct {
+	Name       string            `yaml:"name,omitempty"`       // explicit repository override (without tag), e.g. registry.example.com/custom-api
+	Tag        string            `yaml:"tag,omitempty"`        // per-service tag override
+	Dockerfile string            `yaml:"dockerfile,omitempty"` // per-service Dockerfile path relative to service directory
+	Platforms  []string          `yaml:"platforms,omitempty"`  // per-service platforms override
+	BuildArgs  map[string]string `yaml:"buildArgs,omitempty"`  // merged on top of workspace image.buildArgs
 }
 
 // Infra declares optional local development infrastructure (single-node containers or external shared instances).
@@ -137,8 +158,9 @@ type Gateway struct {
 	Branch      string `yaml:"branch,omitempty"`
 	Listen      string `yaml:"listen,omitempty"`
 	RoutePrefix string `yaml:"routePrefix,omitempty"` // optional global entry prefix (e.g. /v1), stripped before route matching
-	Discovery   string `yaml:"discovery,omitempty"`
-	ConfigMode  string `yaml:"configMode,omitempty"` // "" (auto: etcd if infra.etcd enabled, else local) | local | etcd
+	Discovery   string                `yaml:"discovery,omitempty"`
+	ConfigMode  string                `yaml:"configMode,omitempty"` // "" (auto: etcd if infra.etcd enabled, else local) | local | etcd
+	Image       *ServiceImageOverride `yaml:"image,omitempty"`
 }
 
 // Service binds one local Goairix service repository into the workspace.
@@ -152,6 +174,7 @@ type Service struct {
 	Database     string                `yaml:"database,omitempty"`
 	EnvFile      string                `yaml:"envFile,omitempty"`
 	OverrideFile string                `yaml:"overrideFile,omitempty"`
+	Image        *ServiceImageOverride `yaml:"image,omitempty"`
 	GRPCClients  map[string]GRPCTarget `yaml:"grpcClients,omitempty"`
 }
 
@@ -811,6 +834,12 @@ func (m Manifest) Validate() error {
 		if err := (Service{Repo: m.Gateway.Repo, Branch: m.Gateway.Branch}).ValidateSource(); err != nil {
 			return locale.Errorf("gateway: %w", "gateway：%w", err)
 		}
+		if err := validateServiceImageOverride("gateway.image", m.Gateway.Image); err != nil {
+			return err
+		}
+	}
+	if err := validateWorkspaceImageConfig(m.Image); err != nil {
+		return err
 	}
 	seenRoutes := map[string]string{}
 	for _, alias := range keys(m.Services) {
@@ -868,6 +897,9 @@ func (m Manifest) Validate() error {
 		}
 		if s.OverrideFile != "" && !filepath.IsLocal(s.OverrideFile) {
 			return locale.Errorf("services.%s.overrideFile must be inside the workspace directory", "services.%s.overrideFile 必须位于工作区目录内", alias)
+		}
+		if err := validateServiceImageOverride("services."+alias+".image", s.Image); err != nil {
+			return err
 		}
 		for _, key := range keys(s.GRPCClients) {
 			t := s.GRPCClients[key]
