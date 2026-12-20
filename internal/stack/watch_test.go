@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -50,6 +51,35 @@ func main() {
 	}
 }
 `, body)
+}
+
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+func waitBufferContains(t *testing.T, b *syncBuffer, substr string, timeout time.Duration) {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		if strings.Contains(b.String(), substr) {
+			return
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	t.Fatalf("buffer did not contain %q within %s (got=%q)", substr, timeout, b.String())
 }
 
 func pollHTTPBody(t *testing.T, url, want string, timeout time.Duration) {
@@ -102,27 +132,28 @@ func TestRunSingleDevHotReloadAndBuildFailureRecovery(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	var out, errOut bytes.Buffer
+	var out, errOut syncBuffer
 	done := make(chan error, 1)
 	go func() {
 		done <- RunSingleDev(ctx, dir, DevOptions{}, locale.English, &out, &errOut)
 	}()
 
+	const reloadTimeout = 30 * time.Second
 	url := fmt.Sprintf("http://127.0.0.1:%d/version", port)
-	pollHTTPBody(t, url, "v1", 10*time.Second)
+	pollHTTPBody(t, url, "v1", reloadTimeout)
 
 	// Trigger hot reload to v2.
 	writeTestFile(t, filepath.Join(dir, "main.go"), httpEchoMainSource("v2"))
-	pollHTTPBody(t, url, "v2", 10*time.Second)
+	pollHTTPBody(t, url, "v2", reloadTimeout)
 
-	// Introduce syntax error; previous v2 process must remain running!
+	// Introduce syntax error; wait for the failed rebuild before continuing, and confirm v2 stays running.
 	writeTestFile(t, filepath.Join(dir, "main.go"), "package main\nfunc broken( {\n")
-	time.Sleep(900 * time.Millisecond)
-	pollHTTPBody(t, url, "v2", 3*time.Second)
+	waitBufferContains(t, &errOut, "Build failed", reloadTimeout)
+	pollHTTPBody(t, url, "v2", 5*time.Second)
 
 	// Fix syntax error to v3; hot reload must recover cleanly.
 	writeTestFile(t, filepath.Join(dir, "main.go"), httpEchoMainSource("v3"))
-	pollHTTPBody(t, url, "v3", 10*time.Second)
+	pollHTTPBody(t, url, "v3", reloadTimeout)
 
 	cancel()
 	if err := <-done; err != nil {
