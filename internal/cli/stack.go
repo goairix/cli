@@ -19,6 +19,7 @@ import (
 	"github.com/goairix/cli/internal/locale"
 	"github.com/goairix/cli/internal/scaffold"
 	"github.com/goairix/cli/internal/stack"
+	"github.com/goairix/cli/internal/stackweb"
 )
 
 const stackHelpZH = `用法：goairix stack <命令>
@@ -35,6 +36,7 @@ const stackHelpZH = `用法：goairix stack <命令>
   routes [--json]        查看网关 HTTP 路由表、直连端口与 gRPC 调用拓扑
   context [--json]       输出工作区聚合只读上下文快照（状态、路由、契约、组件与告警，适合 AI Agent）
   dash [别名...]         进入交互式开发控制台（彩色聚合日志 + 快捷键重启/过滤）
+  web [--listen 地址]    启动本地 Web 管理控制台（服务启停、实时日志、拓扑、中间件与巡检）
   ide <vscode|goland|all> [--open] 一键生成 IDE 断点调试配置（加 --open 自动打开工作区）
   open [目标]            打印账号并在浏览器打开中间件/网关控制台（gateway/etcd/rabbitmq/minio）
   shell <中间件> [别名]  一键进入本地或外部 postgres/mysql/redis 交互终端
@@ -50,7 +52,7 @@ const stackHelpZH = `用法：goairix stack <命令>
   proto status|sync      查看全工作区 Proto 契约版本状态并同步调用方 go.mod
   down [--clean]         停止工作区进程与本地底座（--clean 同时清理本地数据）`
 
-const stackUsage = "goairix stack init <name> | service add|new|remove | gateway add|remove | sync | up [alias...] [--exclude <list>] [--watch] | restart <alias|gateway> | logs [target] | status [--json] | routes [--json] | context [--json] | dash [alias...] | ide <vscode|goland|all> [--open] | open [target] | shell <postgres|mysql|redis> [alias] | env <alias|gateway> | test|lint|gen [alias...] | go [status|list|use|install|env|clean] | check [--json] | upgrade [--dry-run] [alias...] | deps sync [--dry-run] [alias...] | link [<caller> <peer>] [--static] [--unlink] | proto status|sync | down [--clean]"
+const stackUsage = "goairix stack init <name> | service add|new|remove | gateway add|remove | sync | up [alias...] [--exclude <list>] [--watch] | restart <alias|gateway> | logs [target] | status [--json] | routes [--json] | context [--json] | dash [alias...] | web [--listen <addr>] [--no-browser] | ide <vscode|goland|all> [--open] | open [target] | shell <postgres|mysql|redis> [alias] | env <alias|gateway> | test|lint|gen [alias...] | go [status|list|use|install|env|clean] | check [--json] | upgrade [--dry-run] [alias...] | deps sync [--dry-run] [alias...] | link [<caller> <peer>] [--static] [--unlink] | proto status|sync | down [--clean]"
 
 func stackCommand(ctx context.Context, lang locale.Language, root string, args []string, in io.Reader, out io.Writer, tty bool) error {
 	help := lang.Text(stackUsage, stackHelpZH)
@@ -769,6 +771,30 @@ func stackCommand(ctx context.Context, lang locale.Language, root string, args [
 		}
 		targets = append(targets, f.Args()...)
 		return stack.RunDashboard(ctx, root, stack.DashOptions{Targets: targets, Tail: *tail, TTY: tty}, lang, in, out)
+	case "web":
+		f := flag.NewFlagSet("stack web", flag.ContinueOnError)
+		listen := f.String("listen", stackweb.DefaultListen, lang.Text("HTTP listen address (default 127.0.0.1:18800)", "Web 控制台监听地址（默认 127.0.0.1:18800）"))
+		noBrowser := f.Bool("no-browser", false, lang.Text("do not open the system browser automatically", "不自动打开系统浏览器"))
+		if err := parseFlags(f, args[1:], lang, out); err != nil {
+			return err
+		}
+		if f.NArg() != 0 {
+			return errors.New(commandUsage(lang, "stack web"))
+		}
+		explicitListen := false
+		f.Visit(func(fl *flag.Flag) {
+			if fl.Name == "listen" {
+				explicitListen = true
+			}
+		})
+		return stackweb.Serve(ctx, root, stackweb.Options{
+			Listen:         *listen,
+			ExplicitListen: explicitListen,
+			NoBrowser:      *noBrowser,
+			Lang:           lang,
+			CLIVersion:     scaffold.Version,
+			Out:            out,
+		})
 	case "upgrade":
 		var dry bool
 		var targets []string

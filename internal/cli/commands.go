@@ -359,6 +359,14 @@ var commandSpecs = map[string]commandSpec{
 			{name: "-tail", takesVal: true},
 		},
 	},
+	"stack web": {
+		usage:        locale.Message{En: "goairix stack web [--listen <addr>] [--no-browser]", Zh: "goairix stack web [--listen <地址>] [--no-browser]"},
+		trailingHelp: true,
+		options: []optionSpec{
+			{name: "-listen", takesVal: true},
+			{name: "-no-browser"},
+		},
+	},
 	"stack upgrade": {
 		usage:        locale.Message{En: "goairix stack upgrade [--dry-run] [alias...]", Zh: "goairix stack upgrade [--dry-run] [服务别名...]"},
 		trailingHelp: true,

@@ -1,0 +1,328 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Goairix Stack Console</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230ea5e9'/%3E%3Cpath d='M8 21L16 9l8 12h-4.5L16 15.5 12.5 21H8z' fill='white'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Left Navigation Sidebar -->
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-logo" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none">
+            <path d="M4 18L12 5l8 13h-4.2L12 11.7 8.2 18H4z" fill="currentColor" />
+          </svg>
+        </div>
+        <div class="brand-text">
+          <div class="brand-name">Goairix Stack</div>
+          <div class="brand-version" id="cli-version">v1.x</div>
+        </div>
+      </div>
+
+      <nav class="nav-list" id="nav-list">
+        <button class="nav-item active" data-view="overview">
+          <span class="nav-icon">◈</span>
+          <span data-i18n="nav.overview">总览</span>
+          <span class="nav-badge" id="badge-services">0</span>
+        </button>
+        <button class="nav-item" data-view="logs">
+          <span class="nav-icon">▤</span>
+          <span data-i18n="nav.logs">实时日志</span>
+          <span class="nav-dot" id="logs-live-dot" hidden></span>
+        </button>
+        <button class="nav-item" data-view="topology">
+          <span class="nav-icon">☍</span>
+          <span data-i18n="nav.topology">路由与拓扑</span>
+          <span class="nav-badge" id="badge-routes">0</span>
+        </button>
+        <button class="nav-item" data-view="middlewares">
+          <span class="nav-icon">⛁</span>
+          <span data-i18n="nav.middlewares">中间件</span>
+          <span class="nav-badge" id="badge-infra">0</span>
+        </button>
+        <button class="nav-item" data-view="env">
+          <span class="nav-icon">⌘</span>
+          <span data-i18n="nav.env">环境变量</span>
+        </button>
+        <button class="nav-item" data-view="check">
+          <span class="nav-icon">✓</span>
+          <span data-i18n="nav.check">巡检与 Go</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div class="workspace-meta">
+          <div class="meta-label" data-i18n="sidebar.workspace">工作区目录</div>
+          <div class="meta-path" id="ws-root-path" title="">-</div>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Main Workspace Area -->
+    <div class="main-area">
+      <header class="topbar">
+        <div class="topbar-left">
+          <h1 class="workspace-title" id="ws-name">Loading…</h1>
+          <span class="pill pill-muted" id="live-status-pill">
+            <span class="status-dot"></span>
+            <span id="live-status-text">-</span>
+          </span>
+          <span class="topbar-updated" id="last-updated"></span>
+        </div>
+
+        <div class="topbar-actions">
+          <button class="btn btn-primary" id="btn-stack-up">
+            <span>▶</span>
+            <span data-i18n="action.up">启动工作区</span>
+          </button>
+          <button class="btn btn-danger-ghost" id="btn-stack-down">
+            <span>■</span>
+            <span data-i18n="action.down">全部停止</span>
+          </button>
+          <div class="divider-v"></div>
+          <button class="btn btn-ghost btn-icon" id="btn-refresh" title="Refresh">↻</button>
+          <button class="btn btn-ghost btn-sm" id="btn-auto-refresh" title="Auto Refresh">
+            <span class="dot-mini on" id="auto-refresh-dot"></span>
+            <span data-i18n="action.auto">自动刷新</span>
+          </button>
+          <button class="btn btn-ghost btn-sm" id="btn-lang">EN</button>
+          <button class="btn btn-ghost btn-icon" id="btn-theme" title="Toggle Theme">◐</button>
+        </div>
+      </header>
+
+      <main class="content">
+        <!-- View 1: Overview -->
+        <section class="view active" id="view-overview">
+          <div class="kpi-grid" id="kpi-grid"></div>
+
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h2 class="card-title" data-i18n="overview.workloads">服务与托管网关</h2>
+                <p class="card-sub" data-i18n="overview.workloadsSub">实时监控进程、端口、路由与 Git 状态，一键启停或重编译重启</p>
+              </div>
+              <div class="card-actions">
+                <button class="btn btn-ghost btn-sm" id="btn-open-output" hidden>
+                  <span data-i18n="action.lastOutput">查看最近输出</span>
+                </button>
+              </div>
+            </div>
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th data-i18n="col.name">名称</th>
+                    <th data-i18n="col.status">状态</th>
+                    <th data-i18n="col.ports">端口 / 监听</th>
+                    <th data-i18n="col.route">路由 / 模式</th>
+                    <th data-i18n="col.git">Git 分支</th>
+                    <th class="text-right" data-i18n="col.actions">操作</th>
+                  </tr>
+                </thead>
+                <tbody id="workloads-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h2 class="card-title" data-i18n="overview.infraQuick">本地 / 外部中间件快览</h2>
+                <p class="card-sub" data-i18n="overview.infraQuickSub">底座组件健康状态与 Web 控制台快捷入口</p>
+              </div>
+              <button class="btn btn-ghost btn-sm" data-jump="middlewares" data-i18n="action.viewDetails">查看详情 →</button>
+            </div>
+            <div class="infra-strip" id="overview-infra-strip"></div>
+          </div>
+        </section>
+
+        <!-- View 2: Real-time Logs -->
+        <section class="view" id="view-logs">
+          <div class="card logs-card">
+            <div class="logs-toolbar">
+              <div class="logs-targets" id="logs-target-pills"></div>
+              <div class="logs-controls">
+                <input type="text" class="input input-sm" id="logs-search" placeholder="过滤关键字…" data-i18n-placeholder="logs.search" />
+                <select class="select select-sm" id="logs-level">
+                  <option value="all" data-i18n="logs.allLevels">全部级别</option>
+                  <option value="error">ERROR</option>
+                  <option value="warn">WARN</option>
+                  <option value="info">INFO</option>
+                  <option value="debug">DEBUG</option>
+                </select>
+                <button class="btn btn-ghost btn-sm" id="btn-logs-follow" data-active="true">
+                  <span data-i18n="logs.pause">暂停滚动</span>
+                </button>
+                <button class="btn btn-ghost btn-sm" id="btn-logs-clear" data-i18n="logs.clear">清空</button>
+                <button class="btn btn-ghost btn-sm" id="btn-logs-copy" data-i18n="logs.copy">复制</button>
+                <button class="btn btn-ghost btn-sm" id="btn-logs-download" data-i18n="logs.download">下载</button>
+              </div>
+            </div>
+            <div class="logs-statusbar">
+              <span id="logs-conn-state" class="mono-sm">-</span>
+              <span id="logs-line-count" class="mono-sm">0 lines</span>
+            </div>
+            <div class="logs-viewport" id="logs-viewport"></div>
+          </div>
+        </section>
+
+        <!-- View 3: Topology & Routes -->
+        <section class="view" id="view-topology">
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h2 class="card-title" data-i18n="topology.graphTitle">服务调用拓扑图</h2>
+                <p class="card-sub" data-i18n="topology.graphSub">展示 HTTP 网关入口、服务路由分发、gRPC 跨服务调用与中间件依赖（点击服务节点可跳转日志）</p>
+              </div>
+              <div class="topology-legend">
+                <span class="legend-item"><i class="legend-swatch http"></i>HTTP</span>
+                <span class="legend-item"><i class="legend-swatch grpc"></i>gRPC</span>
+                <span class="legend-item"><i class="legend-swatch ready"></i>Ready</span>
+              </div>
+            </div>
+            <div class="topology-canvas" id="topology-svg-wrap"></div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <h2 class="card-title" data-i18n="topology.httpRoutes">HTTP 网关路由表</h2>
+            </div>
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th data-i18n="col.gatewayUrl">网关路径</th>
+                    <th data-i18n="col.service">目标服务</th>
+                    <th data-i18n="col.upstream">直连上游</th>
+                    <th>Strip</th>
+                  </tr>
+                </thead>
+                <tbody id="routes-http-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <h2 class="card-title" data-i18n="topology.grpcEdges">gRPC 调用关系</h2>
+            </div>
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th data-i18n="col.caller">调用方</th>
+                    <th data-i18n="col.clientKey">Client Key</th>
+                    <th data-i18n="col.callee">目标服务</th>
+                    <th data-i18n="col.endpoint">地址 / 发现</th>
+                  </tr>
+                </thead>
+                <tbody id="routes-grpc-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <h2 class="card-title" data-i18n="topology.endpoints">服务直连端点</h2>
+            </div>
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th data-i18n="col.service">服务</th>
+                    <th>HTTP</th>
+                    <th>gRPC</th>
+                    <th>WebSocket</th>
+                    <th>Health</th>
+                  </tr>
+                </thead>
+                <tbody id="routes-endpoints-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- View 4: Middlewares -->
+        <section class="view" id="view-middlewares">
+          <div class="card-grid" id="middlewares-grid"></div>
+        </section>
+
+        <!-- View 5: Environment Inspector -->
+        <section class="view" id="view-env">
+          <div class="card">
+            <div class="card-header">
+              <div class="env-header-left">
+                <h2 class="card-title" data-i18n="env.title">服务运行参数与环境变量</h2>
+                <select class="select select-sm" id="env-target-select"></select>
+              </div>
+              <div class="card-actions">
+                <input type="text" class="input input-sm" id="env-search" placeholder="搜索变量…" data-i18n-placeholder="env.search" />
+                <button class="btn btn-ghost btn-sm" id="btn-env-mask" data-masked="true" data-i18n="env.showSecrets">显示敏感值</button>
+                <button class="btn btn-ghost btn-sm" id="btn-env-copy-all" data-i18n="env.copyShell">复制 export</button>
+              </div>
+            </div>
+            <div class="env-meta-bar" id="env-meta-bar"></div>
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th style="width: 30%" data-i18n="col.key">变量名</th>
+                    <th data-i18n="col.value">值</th>
+                    <th class="text-right" style="width: 90px" data-i18n="col.actions">操作</th>
+                  </tr>
+                </thead>
+                <tbody id="env-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- View 6: Workspace Check & Go Toolchain -->
+        <section class="view" id="view-check">
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h2 class="card-title" data-i18n="check.title">工作区巡检（DDD 分层 / 模板版本 / 依赖漂移）</h2>
+                <p class="card-sub" data-i18n="check.sub">等价于 `goairix stack check`，按需执行完整架构与治理检查</p>
+              </div>
+              <button class="btn btn-primary btn-sm" id="btn-run-check" data-i18n="check.run">运行巡检</button>
+            </div>
+            <div id="check-content" class="panel-body"></div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h2 class="card-title" data-i18n="go.title">Go 工具链状态与已发现 SDK</h2>
+                <p class="card-sub" data-i18n="go.sub">等价于 `goairix stack go status` 与 `goairix stack go list`</p>
+              </div>
+              <button class="btn btn-ghost btn-sm" id="btn-refresh-go" data-i18n="action.refresh">刷新</button>
+            </div>
+            <div id="go-content" class="panel-body"></div>
+          </div>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <!-- Command Output Modal -->
+  <div class="modal-backdrop" id="output-modal" hidden>
+    <div class="modal">
+      <div class="modal-header">
+        <h3 class="modal-title" id="output-modal-title">Command Output</h3>
+        <button class="btn btn-ghost btn-icon" id="btn-close-modal">✕</button>
+      </div>
+      <pre class="modal-pre" id="output-modal-body"></pre>
+    </div>
+  </div>
+
+  <!-- Toast Container -->
+  <div class="toast-stack" id="toast-stack"></div>
+
+  <script src="/app.js"></script>
+</body>
+</html>

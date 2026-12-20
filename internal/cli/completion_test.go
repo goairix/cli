@@ -34,7 +34,7 @@ services:
 	for _, tc := range []struct{ line, want string }{
 		{"", "add check completion context dev doctor gen help module new proto skill stack upgrade version"},
 		{"s", "skill stack"},
-		{"stack ", "check context dash deps down env gateway gen go help ide init link lint logs open proto restart routes service shell status sync test up upgrade"},
+		{"stack ", "check context dash deps down env gateway gen go help ide init link lint logs open proto restart routes service shell status sync test up upgrade web"},
 		{"context --j", "--json"},
 		{"stack context --j", "--json"},
 		{"--lang=zh stack service ", "add new remove"},
@@ -59,6 +59,8 @@ services:
 		{"stack routes ", "--json"},
 		{"stack dash ", "gateway order user"},
 		{"stack dash --t", "--tail"},
+		{"stack web --li", "--listen"},
+		{"stack web --n", "--no-browser"},
 		{"stack upgrade ", "order user"},
 		{"stack upgrade --d", "--dry-run"},
 		{"stack deps ", "sync"},

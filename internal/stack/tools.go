@@ -164,6 +164,11 @@ func formatTargetCred(t OpenTarget) string {
 	return strings.Join(parts, ", ")
 }
 
+// OpenBrowserURL launches the system default browser for urlStr without blocking.
+func OpenBrowserURL(ctx context.Context, urlStr string) error {
+	return openBrowserURL(ctx, urlStr)
+}
+
 func openBrowserURL(ctx context.Context, urlStr string) error {
 	var cmd *exec.Cmd
 	switch runtime.GOOS {
