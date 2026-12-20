@@ -41,6 +41,7 @@ goairix help
 | stack 根目录 | `goairix stack sync` | 拉齐缺失的服务/网关 Git 仓库，并刷新工作区 `AGENTS.md` 拓扑 |
 | stack 根目录 | `goairix stack up [alias...] [--exclude <list>] [--watch]` | 本机原生启动工作区服务、中间件与网关（`--watch` 开启热重载控制台） |
 | stack 根目录 | `goairix stack dash [alias...] [--tail <n>]` | 打开全屏交互式分栏控制台（实时日志折行/分页器、路由、配置、中间件与启停） |
+| stack 根目录 | `goairix stack web [--listen <addr>] [--no-browser]` | 启动内置本地 Web 管理控制台（总览启停、SSE 实时日志、SVG 拓扑、中间件、环境变量、巡检与 Go 工具链） |
 | stack 根目录 | `goairix stack restart <alias\|gateway>` | 秒级重新编译并重启单个服务或托管网关 |
 | stack 根目录 | `goairix stack status [--json]` | 查看工作区服务运行状态、本地端口、路由与 Git 状态 |
 | stack 根目录 | `goairix stack routes [--json]` | 查看网关 HTTP 路由映射、服务直连端口与 gRPC 调用拓扑 |
@@ -316,10 +317,13 @@ goairix stack proto sync
 
 开启本地 `etcd` 后，工作区会自动向带 `registry` 或 `grpc-client` 组件的服务注入 `etcd.grpc` 配置。`order` 业务代码直接调用 `clients.Dial("user.UserService")`（底层由 `rpc.ClientPool` 懒发现并复用连接池），无需在 `goairix.stack.yaml` 填 `grpcClients`，也无需修改 `cmd/app/app.go`。`goairix check`（及 `pre-commit` 钩子）会自动拦截服务 `go.mod` 中的跨仓库本地 `replace`（同仓库内子模块 `./api` 允许），并对未发布的 `v0.0.0` 外部契约占位给出提醒。
 
-### 全屏交互式控制台（`stack dash`）与实用工具
+### 控制台（`stack web` / `stack dash`）与实用工具
 
 ```sh
-# 打开全屏分栏控制台（随时可 q 退出，不影响后台运行的服务）
+# 启动内置本地 Web 管理控制台（默认 127.0.0.1:18800 并自动打开浏览器，Ctrl+C 退出不影响已运行服务）
+goairix stack web
+
+# 打开全屏终端分栏控制台（随时可 q 退出，不影响后台运行的服务）
 goairix stack dash
 
 # 查看网关路由、服务直连端口与 gRPC 调用拓扑

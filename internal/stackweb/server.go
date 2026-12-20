@@ -149,7 +149,7 @@ func Serve(ctx context.Context, root string, opts Options) error {
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 
-	urlStr := "http://" + addr
+	urlStr := browserURL(addr)
 	if _, err := fmt.Fprintf(out, lang.Text(
 		"Goairix Stack Web Console (%s)\n  URL:       %s\n  Workspace: %s\nPress Ctrl+C to stop the web console (running stack services are unaffected).\n",
 		"Goairix Stack Web 管理控制台（%s）\n  访问地址：%s\n  工作区：  %s\n按 Ctrl+C 停止管理页面（不会影响已运行的 stack 服务）。\n",
@@ -178,6 +178,17 @@ func Serve(ctx context.Context, root string, opts Options) error {
 		_ = httpServer.Shutdown(shutdownCtx)
 		return nil
 	}
+}
+
+func browserURL(listenAddr string) string {
+	host, port, err := net.SplitHostPort(listenAddr)
+	if err != nil {
+		return "http://" + listenAddr
+	}
+	if host == "" || host == "0.0.0.0" || host == "::" {
+		host = "127.0.0.1"
+	}
+	return "http://" + net.JoinHostPort(host, port)
 }
 
 func listenLoopback(requested string, explicit bool) (net.Listener, string, error) {
@@ -561,6 +572,20 @@ func (s *consoleServer) handleActionStop(w http.ResponseWriter, r *http.Request)
 	target, err := decodeTargetReq(r)
 	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	m, err := stack.Load(s.root)
+	if err != nil {
+		writeJSONError(w, http.StatusInternalServerError, lang.Localize(err).Error())
+		return
+	}
+	if target == "gateway" {
+		if !m.GatewayEnabled() {
+			writeJSONError(w, http.StatusNotFound, lang.Text("gateway is not enabled", "当前工作区未启用托管网关"))
+			return
+		}
+	} else if _, exists := m.Services[target]; !exists {
+		writeJSONError(w, http.StatusNotFound, lang.Localize(locale.Errorf("unknown stack service %q", "stack 中没有服务 %q", target)).Error())
 		return
 	}
 	done, ok := s.beginOp(target, "stopping")

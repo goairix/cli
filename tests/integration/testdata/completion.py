@@ -75,7 +75,7 @@ try:
     send(setup + "; PS1='READY> '; printf '\\036ready\\037'\r")
     wait_for(b"\x1eready\x1f")
     menu("goairix ", ["add", "check", "completion", "dev", "doctor", "gen", "help", "module", "new", "proto", "skill", "stack", "upgrade", "version"])
-    menu("goairix stack ", ["check", "context", "dash", "deps", "down", "env", "gateway", "gen", "go", "help", "ide", "init", "link", "lint", "logs", "open", "proto", "restart", "routes", "service", "shell", "status", "sync", "test", "up", "upgrade"])
+    menu("goairix stack ", ["check", "context", "dash", "deps", "down", "env", "gateway", "gen", "go", "help", "ide", "init", "link", "lint", "logs", "open", "proto", "restart", "routes", "service", "shell", "status", "sync", "test", "up", "upgrade", "web"])
     menu("goairix stack gateway ", ["add", "remove"])
     menu("goairix stack service ", ["add", "new", "remove"])
     menu("goairix completion ", ["bash", "powershell", "zsh"])

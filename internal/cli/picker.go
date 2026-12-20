@@ -315,13 +315,19 @@ func selectSingleOption(
 	if inFile, outFile, ok := isRealInteractiveTTY(in, out); ok {
 		return runSingleSelectTUI(ctx, lang, titleEn, titleZh, summaryEn, summaryZh, items, defaultIdx, inFile, outFile)
 	}
-	_, _ = fmt.Fprintln(out, lang.Text(titleEn, titleZh)+":")
+	display := out
+	if inFile, okIn := in.(*os.File); okIn && term.IsTerminal(int(inFile.Fd())) {
+		if outFile, okOut := out.(*os.File); !okOut || !term.IsTerminal(int(outFile.Fd())) {
+			display = os.Stderr
+		}
+	}
+	_, _ = fmt.Fprintln(display, lang.Text(titleEn, titleZh)+":")
 	for i, it := range items {
 		desc := lang.Text(it.DescEn, it.DescZh)
 		if desc != "" {
-			_, _ = fmt.Fprintf(out, "  %d) %-14s %s\n", i+1, it.displayLabel(), desc)
+			_, _ = fmt.Fprintf(display, "  %d) %-14s %s\n", i+1, it.displayLabel(), desc)
 		} else {
-			_, _ = fmt.Fprintf(out, "  %d) %s\n", i+1, it.displayLabel())
+			_, _ = fmt.Fprintf(display, "  %d) %s\n", i+1, it.displayLabel())
 		}
 	}
 	fallback := strconv.Itoa(defaultIdx + 1)
@@ -349,7 +355,7 @@ func selectSingleOption(
 		if errors.Is(err, io.EOF) {
 			return pickerItem{}, locale.Errorf("invalid selection %q", "无效选择 %q", v)
 		}
-		_, _ = fmt.Fprintf(out, lang.Text("Enter a number from 1 to %d.\n", "请输入 1 到 %d 的编号。\n"), len(items))
+		_, _ = fmt.Fprintf(display, lang.Text("Enter a number from 1 to %d.\n", "请输入 1 到 %d 的编号。\n"), len(items))
 	}
 }
 

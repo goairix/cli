@@ -23,7 +23,7 @@
 ### 进程退出码
 | 退出码 | 含义 |
 | --- | --- |
-| `0` | 命令执行成功（对 `check` / `doctor` 表示全部必检项通过；`dev` / `stack up --watch` / `stack dash` 收到退出信号或 `q` 优雅结束亦返回 `0`） |
+| `0` | 命令执行成功（对 `check` / `doctor` 表示全部必检项通过；`dev` / `stack up --watch` / `stack dash` / `stack web` 收到退出信号或 `q` 优雅结束亦返回 `0`） |
 | `1` | 参数错误、执行失败、或 `check` / `doctor` 发现违规/缺失必选工具 |
 | `130` | 非交互/进行中的命令被 `SIGINT` / `SIGTERM` 中途打断（`context.Canceled`） |
 

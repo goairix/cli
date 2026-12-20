@@ -182,6 +182,16 @@ func TestStackWebAPIsAndStaticAssets(t *testing.T) {
 		t.Fatalf("cross-origin POST = %d, want 403", rec.Code)
 	}
 
+	// Unknown target stop must return 404
+	reqUnknown := httptest.NewRequest(http.MethodPost, "/api/actions/stop", strings.NewReader(`{"target":"nonexistent"}`))
+	reqUnknown.Header.Set("X-Goairix-Request", "1")
+	reqUnknown.Header.Set("Origin", "http://127.0.0.1:18800")
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, reqUnknown)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("unknown target POST stop = %d, want 404: %s", rec.Code, rec.Body.String())
+	}
+
 	// Valid local stop action on stopped service returns 200 OK
 	reqValid := httptest.NewRequest(http.MethodPost, "/api/actions/stop", strings.NewReader(`{"target":"billing"}`))
 	reqValid.Header.Set("X-Goairix-Request", "1")
@@ -190,6 +200,18 @@ func TestStackWebAPIsAndStaticAssets(t *testing.T) {
 	h.ServeHTTP(rec, reqValid)
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"ok":true`) {
 		t.Fatalf("valid POST stop = %d: %s", rec.Code, rec.Body.String())
+	}
+
+	// browserURL rewrites wildcard bind hosts to 127.0.0.1
+	for addr, want := range map[string]string{
+		"127.0.0.1:18800": "http://127.0.0.1:18800",
+		"0.0.0.0:18800":   "http://127.0.0.1:18800",
+		"[::]:18800":      "http://127.0.0.1:18800",
+		":18800":          "http://127.0.0.1:18800",
+	} {
+		if got := browserURL(addr); got != want {
+			t.Errorf("browserURL(%q) = %q, want %q", addr, got, want)
+		}
 	}
 }
 

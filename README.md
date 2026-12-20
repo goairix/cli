@@ -86,6 +86,7 @@ goairix stack link order user
 goairix stack up
 goairix stack routes          # 查看网关 HTTP 路由表与 gRPC 调用拓扑
 goairix stack dash            # 进入交互式全屏控制台（日志/路由/配置/快捷启停）
+goairix stack web             # 启动内置本地 Web 管理控制台（浏览器可视化总览/SSE 日志/拓扑/巡检）
 ```
 
 > 想要 IDE 断点调试单个服务？运行 `goairix stack ide goland --open`（或 `vscode`），再用 `goairix stack up --exclude order` 启动其余服务，即可在 IDE 直接命中断点。
@@ -134,6 +135,7 @@ goairix stack dash            # 进入交互式全屏控制台（日志/路由/�
 | `stack up [alias...] [--exclude] [--watch]` / `stack down [--clean]` | 启动/热重载/停止工作区与本地中间件（`--clean` 同时清理本地数据卷） |
 | `stack restart <alias\|gateway>` / `stack logs [target] [--tail N]` | 秒级重编重启单个目标 / 查看服务、网关或中间件日志 |
 | `stack dash [alias...]` | 进入交互式全屏分栏控制台（搜索、折行、水平滚动、`v` 分页、快捷启停） |
+| `stack web [--listen <addr>] [--no-browser]` | 启动内置本地 Web 管理台（服务启停、SSE 实时日志、SVG 拓扑、中间件、环境变量与巡检） |
 | `stack status\|routes\|context [--json]` | 查看运行状态与端口、HTTP/gRPC 拓扑，或一次获取完整只读快照 |
 | `stack ide <vscode\|goland\|all> [--open]` / `stack env <target>` | 一键生成 IDE 断点调试配置或导出运行环境变量 |
 | `stack open [target] [--no-browser]` / `stack shell <mw> [alias]` | 打开网关/中间件控制台（打印默认凭证）或直连 `psql` / `mysql` / `redis-cli` |

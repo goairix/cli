@@ -1214,7 +1214,7 @@
                       <td><span class="pill pill-muted">${esc(sdk.scope)}</span></td>
                       <td class="mono"><strong>${esc(sdk.version)}</strong></td>
                       <td class="mono">${esc(sdk.root)}</td>
-                      <td>${sdk.active ? '<span class="pill pill-green">active</span>' : ""}</td>
+                      <td>${sdk.active ? '<span class="pill pill-green">active</span>' : '<span class="mono-sm">-</span>'}</td>
                     </tr>
                   `).join("")
                 : '<tr><td colspan="4" class="empty-state">No compatible SDKs found</td></tr>'

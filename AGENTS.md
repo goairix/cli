@@ -26,6 +26,7 @@
 | `internal/cli/` | 命令路由、参数解析（`commands.go` 单一真相源）、中英双语帮助、Shell 补全、`context` 聚合快照与 JSON 契约测试 |
 | `internal/scaffold/` | 项目创建、组件追加（`add`）、三方模板升级（`upgrade`）、模块生成（`module add`）、历史包下载校验与工作区 `go.work` 临时隔离 |
 | `internal/stack/` | `schemaVersion: 2` 本地多微服务工作区编排、端口/配置合成、本地/外部中间件、托管网关、热重载、全屏 TUI（`dash`）、`go.work` 联调与 Proto 版本闭环 |
+| `internal/stackweb/` | 内置单二进制本地 Web 管理控制台（`stack web`，HTTP/SSE 后端与 `//go:embed` 前端静态资源） |
 | `internal/check/` | `doctor` 工具链探测、DDD 导入边界 AST 检查、服务与工作区规范巡检 |
 | `internal/locale/` | 中英文双语文案与错误本地化 |
 | `skills/goairix-cli/` | 内嵌到业务服务与工作区的 AI Agent 技能文档（由 `skills/embed.go` 打包） |

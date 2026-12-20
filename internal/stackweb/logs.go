@@ -156,6 +156,8 @@ func (s *consoleServer) handleLogsStream(w http.ResponseWriter, r *http.Request)
 
 func (s *consoleServer) streamInfraSSE(ctx context.Context, target string, tail int, send func(string, any)) {
 	pr, pw := io.Pipe()
+	stopClose := context.AfterFunc(ctx, func() { _ = pr.Close() })
+	defer stopClose()
 	go func() {
 		err := stack.Logs(ctx, s.root, target, stack.LogOptions{
 			Follow: true,
