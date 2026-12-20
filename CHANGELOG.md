@@ -2,6 +2,25 @@
 
 本项目遵循 [Semantic Versioning 2.0.0](https://semver.org/)，版本兼容承诺见 [docs/compatibility.md](docs/compatibility.md)。
 
+## [v1.2.0] - 2026-12-20
+
+聚焦**交互式命令行体验升级**、**内置单二进制本地 Web 管理台（`stack web`）**与 **GoLand IDE 调试体验修复**的功能版本。
+
+### Added
+- **内置本地 Web 管理控制台（`goairix stack web`）**：
+  - 零外部构建依赖、纯 Go 单二进制内嵌（`//go:embed`），默认监听 `127.0.0.1:18800` 并自动打开浏览器（支持 `--listen` / `--no-browser` 及多工作区端口自动顺延 `18800~18819`），`Ctrl+C` 优雅退出不影响已运行服务；
+  - 提供 6 个功能视图：**总览**（KPI、服务/网关状态、端口、路由、Git 分支与一键启停/重编译重启）、**实时日志**（SSE 增量日志流、按目标/级别/关键字过滤、暂停滚动、复制与下载，覆盖原生服务、网关与本地 Docker 中间件）、**路由与拓扑**（SVG 架构调用拓扑图、HTTP 路由表、gRPC 调用关系与直连端点）、**中间件**（本地/外部状态、Endpoint 复制、凭据隐藏/显露与 Web UI 快捷入口）、**环境变量**（敏感值遮罩与一键复制 `export`）及 **巡检与 Go 工具链**（按需运行 `stack check` 与 `stack go status/list`）；
+  - 写接口内置本地 Origin + `X-Goairix-Request` 防护及按目标操作防重锁，前端支持深色/浅色主题、中英文实时切换与窄屏响应式顶部导航栏；
+  - 同步接入 Shell 补全、帮助文本、`SKILL.md` 与工作区 `AGENTS.md`（已将 `stack web` 纳入 AI Agent 禁止前台阻塞清单）。
+- **交互式内联 TUI 单选/多选选择器**：
+  - `goairix new`、`goairix stack service new` 与无参 `goairix add` 在真实终端中自动展示带中英文说明的组件复选列表（`↑/↓` 移动、空格勾选、`a` 全选/重置、回车确认、依赖实时校验；非 TTY 自动回退编号/名称输入）；
+  - `goairix stack init` 中间件选择、`stack init` / `stack gateway add` 网关发现模式（`registry`/`static`）与配置模式（`etcd`/`local`）、以及 Go SDK 选择均升级为内联 TUI 选择器；
+  - 新增 5 个无参交互式单选快捷入口：`stack ide`、`stack restart`、`stack shell`、`stack service remove`、`stack go use`（非 TTY 仍严格返回用法错误，不破坏 CI/脚本）。
+
+### Fixed
+- **修复 GoLand IDE 断点调试读不到配置文件**：`.run/goairix-*.run.xml` 的 `<parameters>` 不再依赖 GoLand 无法在程序参数中展开的 `$PROJECT_DIR$` 宏，改为写入正斜杠规范化的具体配置路径（兼容 Windows），同时将 `<module name="...">` 对齐工作区目录名。
+- **修复只读 Git 状态探测偶发改写 `.git/index` 与锁竞争**：`stack status` / `stack web` / `stack proto status` 中的只读 `git status --porcelain` 统一加上 `--no-optional-locks`，避免在高频轮询或 macOS CI 中触碰 `.git/index.lock` 与索引缓存；同步隔离 `TestStackServiceAdd` 的 Git 环境配置。
+
 ## [v1.1.4] - 2026-12-18
 
 ### Changed
