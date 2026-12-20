@@ -212,7 +212,19 @@ func runStackGoInstall(ctx context.Context, lang locale.Language, root string, a
 }
 
 func runStackGoUse(ctx context.Context, lang locale.Language, root string, args []string, out io.Writer, prompts *stackPrompts, tty bool) error {
-	if len(args) != 1 || strings.HasPrefix(args[0], "-") {
+	if len(args) > 1 || (len(args) == 1 && strings.HasPrefix(args[0], "-")) {
+		return errors.New(commandUsage(lang, "stack go use"))
+	}
+	target := ""
+	if len(args) == 1 {
+		target = args[0]
+	} else if tty && prompts != nil {
+		picked, err := prompts.pickWorkspaceGoTarget(root)
+		if err != nil {
+			return err
+		}
+		target = picked
+	} else {
 		return errors.New(commandUsage(lang, "stack go use"))
 	}
 	var askProxy stack.ProxyPrompt
@@ -220,7 +232,7 @@ func runStackGoUse(ctx context.Context, lang locale.Language, root string, args 
 		askProxy = prompts.askProxy
 	}
 	runCtx := stack.WithProgressOutput(ctx, out, lang, tty)
-	rep, err := stack.UseWorkspaceGo(runCtx, root, args[0], askProxy)
+	rep, err := stack.UseWorkspaceGo(runCtx, root, target, askProxy)
 	if err != nil {
 		return err
 	}

@@ -57,7 +57,7 @@ func stackCommand(ctx context.Context, lang locale.Language, root string, args [
 	if len(args) == 0 {
 		return errors.New(help)
 	}
-	prompts := stackPrompts{ctx: ctx, lang: lang, read: newPromptReader(ctx, lang, in, out), output: out}
+	prompts := stackPrompts{ctx: ctx, lang: lang, in: in, read: newPromptReader(ctx, lang, in, out), output: out}
 	switch args[0] {
 	case "help", "--help", "-h":
 		_, err := fmt.Fprintln(out, help)
@@ -175,18 +175,37 @@ func stackCommand(ctx context.Context, lang locale.Language, root string, args [
 		}
 		return nil
 	case "service":
-		if len(args) < 3 {
+		if len(args) < 2 {
 			return errors.New(commandUsage(lang, "stack service"))
 		}
 		if args[1] == "remove" {
-			if len(args) != 3 {
+			if len(args) > 3 || (len(args) == 3 && strings.HasPrefix(args[2], "-")) {
 				return errors.New(commandUsage(lang, "stack service remove"))
 			}
-			if err := stack.RemoveService(ctx, root, args[2]); err != nil {
+			alias := ""
+			if len(args) == 3 {
+				alias = args[2]
+			} else if tty {
+				picked, err := prompts.pickRegisteredService(
+					root,
+					"Select service to remove", "选择要移除的服务",
+					"Service to remove", "移除服务",
+				)
+				if err != nil {
+					return err
+				}
+				alias = picked
+			} else {
+				return errors.New(commandUsage(lang, "stack service remove"))
+			}
+			if err := stack.RemoveService(ctx, root, alias); err != nil {
 				return err
 			}
-			_, err := fmt.Fprintf(out, lang.Text("Removed service %s from %s\n", "已将服务 %s 从 %s 移除\n"), args[2], stack.ManifestFile)
+			_, err := fmt.Fprintf(out, lang.Text("Removed service %s from %s\n", "已将服务 %s 从 %s 移除\n"), alias, stack.ManifestFile)
 			return err
+		}
+		if len(args) < 3 {
+			return errors.New(commandUsage(lang, "stack service"))
 		}
 		f := flag.NewFlagSet("stack service "+args[1], flag.ContinueOnError)
 		dry := f.Bool("dry-run", false, lang.Text("validate without writing", "预览修改"))
@@ -369,20 +388,10 @@ func stackCommand(ctx context.Context, lang locale.Language, root string, args [
 				}
 				if m.EtcdEnabled() {
 					if !seen["discovery"] {
-						g.Discovery = prompts.askValidated(lang.Text("Gateway upstream discovery (static/registry)", "网关上游发现模式（static 静态 / registry 注册发现）"), "registry", func(v string) (string, error) {
-							if v != "static" && v != "registry" {
-								return "", locale.Errorf("invalid discovery mode %q (enter static or registry)", "发现模式 %q 无效（请输入 static 或 registry）", v)
-							}
-							return v, nil
-						})
+						g.Discovery = prompts.askGatewayDiscovery("registry")
 					}
 					if !seen["config-mode"] {
-						g.ConfigMode = prompts.askValidated(lang.Text("Gateway config mode (etcd/local)", "网关配置模式（etcd 同步到本地 etcd / local 本地文件）"), "etcd", func(v string) (string, error) {
-							if v != "etcd" && v != "local" {
-								return "", locale.Errorf("invalid config mode %q (enter etcd or local)", "配置模式 %q 无效（请输入 etcd 或 local）", v)
-							}
-							return v, nil
-						})
+						g.ConfigMode = prompts.askGatewayConfigMode("etcd")
 					}
 				}
 				if prompts.err != nil {
@@ -509,10 +518,22 @@ func stackCommand(ctx context.Context, lang locale.Language, root string, args [
 		}
 		return stack.Down(ctx, root, *clean, lang, out)
 	case "restart":
-		if len(args) != 2 || strings.HasPrefix(args[1], "-") {
+		if len(args) > 2 || (len(args) == 2 && strings.HasPrefix(args[1], "-")) {
 			return errors.New(commandUsage(lang, "stack restart"))
 		}
-		return stack.Restart(ctx, root, args[1], lang, out)
+		target := ""
+		if len(args) == 2 {
+			target = args[1]
+		} else if tty {
+			picked, err := prompts.pickRestartTarget(root)
+			if err != nil {
+				return err
+			}
+			target = picked
+		} else {
+			return errors.New(commandUsage(lang, "stack restart"))
+		}
+		return stack.Restart(ctx, root, target, lang, out)
 	case "logs":
 		var target string
 		flagStart := 1
@@ -623,7 +644,14 @@ func stackCommand(ctx context.Context, lang locale.Language, root string, args [
 			}
 		}
 		if target == "" {
-			return errors.New(commandUsage(lang, "stack ide"))
+			if !tty {
+				return errors.New(commandUsage(lang, "stack ide"))
+			}
+			picked, err := prompts.pickIDETarget()
+			if err != nil {
+				return err
+			}
+			target = picked
 		}
 		res, err := stack.GenerateIDEConfigs(root, target)
 		if err != nil {
@@ -674,17 +702,29 @@ func stackCommand(ctx context.Context, lang locale.Language, root string, args [
 		}
 		return stack.OpenUI(ctx, root, target, noBrowser, lang, out)
 	case "shell":
-		if len(args) < 2 || len(args) > 3 || strings.HasPrefix(args[1], "-") {
+		if len(args) > 3 || (len(args) >= 2 && strings.HasPrefix(args[1], "-")) {
 			return errors.New(commandUsage(lang, "stack shell"))
 		}
+		target := ""
 		serviceAlias := ""
-		if len(args) == 3 {
-			if strings.HasPrefix(args[2], "-") {
-				return errors.New(commandUsage(lang, "stack shell"))
+		if len(args) >= 2 {
+			target = args[1]
+			if len(args) == 3 {
+				if strings.HasPrefix(args[2], "-") {
+					return errors.New(commandUsage(lang, "stack shell"))
+				}
+				serviceAlias = args[2]
 			}
-			serviceAlias = args[2]
+		} else if tty {
+			picked, err := prompts.pickShellMiddleware(root)
+			if err != nil {
+				return err
+			}
+			target = picked
+		} else {
+			return errors.New(commandUsage(lang, "stack shell"))
 		}
-		return stack.RunMiddlewareShell(ctx, root, args[1], serviceAlias, tty, in, out, out)
+		return stack.RunMiddlewareShell(ctx, root, target, serviceAlias, tty, in, out, out)
 	case "routes":
 		var asJSON bool
 		if len(args) > 2 {
@@ -918,6 +958,7 @@ func writeServiceEnv(info stack.ServiceEnv, format string, out io.Writer) error 
 type stackPrompts struct {
 	ctx           context.Context
 	lang          locale.Language
+	in            io.Reader
 	read          func(string) (string, error)
 	output        io.Writer
 	probeDirect   func(context.Context, string) bool
@@ -1094,31 +1135,11 @@ func (p *stackPrompts) initStack(m *stack.Manifest, infraFromFlag, goFromFlag bo
 		m.Infra.Etcd = etcd
 	}
 	if m.EtcdEnabled() && m.Gateway != nil {
-		m.Gateway.Discovery = p.askValidated(p.lang.Text("Gateway upstream discovery (static/registry)", "网关上游发现模式（static 静态 / registry 注册发现）"), "static", func(v string) (string, error) {
-			if v != "static" && v != "registry" {
-				return "", locale.Errorf("invalid discovery mode %q (enter static or registry)", "发现模式 %q 无效（请输入 static 或 registry）", v)
-			}
-			return v, nil
-		})
-		m.Gateway.ConfigMode = p.askValidated(p.lang.Text("Gateway config mode (etcd/local)", "网关配置模式（etcd 同步到本地 etcd / local 本地文件）"), "etcd", func(v string) (string, error) {
-			if v != "etcd" && v != "local" {
-				return "", locale.Errorf("invalid config mode %q (enter etcd or local)", "配置模式 %q 无效（请输入 etcd 或 local）", v)
-			}
-			return v, nil
-		})
+		m.Gateway.Discovery = p.askGatewayDiscovery("static")
+		m.Gateway.ConfigMode = p.askGatewayConfigMode("etcd")
 	}
 	if !infraFromFlag {
-		selected := p.askValidated(
-			p.lang.Text("Additional local dev middlewares (comma-separated: postgres,mysql,redis,rabbitmq,minio; empty = none)", "其他本地开发中间件（逗号分隔：postgres,mysql,redis,rabbitmq,minio，留空不启用）"),
-			"",
-			func(v string) (string, error) {
-				var probe stack.Manifest
-				if err := applyInfraSelection(&probe, v, false); err != nil {
-					return "", err
-				}
-				return v, nil
-			},
-		)
+		selected := p.askDevMiddlewares()
 		if selected != "" {
 			_ = applyInfraSelection(m, selected, false)
 		}
@@ -1343,35 +1364,433 @@ func (p *stackPrompts) selectGo(installed []stack.LocalSDK) (string, error) {
 
 func (p *stackPrompts) selectGoWithDefault(installed []stack.LocalSDK, preferPrivate bool) (string, error) {
 	if len(installed) > 0 {
-		for i, sdk := range installed {
-			if _, err := fmt.Fprintf(p.output, "%d) %s — %s\n", i+1, sdk.Version, sdk.Root); err != nil {
+		if inFile, outFile, ok := isRealInteractiveTTY(p.in, p.output); ok {
+			items := make([]pickerItem, 0, len(installed)+1)
+			for _, sdk := range installed {
+				items = append(items, pickerItem{
+					Value:  sdk.Root,
+					Label:  sdk.Version,
+					DescEn: sdk.Root,
+					DescZh: sdk.Root,
+				})
+			}
+			items = append(items, pickerItem{
+				Value:  "",
+				Label:  "stack (.go/)",
+				DescEn: "Workspace-private Go SDK (download on first use)",
+				DescZh: "工作区私有 .go/ 工具链（首次使用时下载）",
+			})
+			defaultIdx := 0
+			if preferPrivate {
+				defaultIdx = len(installed)
+			}
+			picked, err := runSingleSelectTUI(
+				p.ctx, p.lang,
+				"Choose Go toolchain", "选择 Go 工具链",
+				"Go toolchain", "Go 工具链",
+				items, defaultIdx, inFile, outFile,
+			)
+			if err != nil {
 				return "", err
 			}
-		}
-		fallback := "1"
-		if preferPrivate {
-			fallback = "0"
-		}
-		label := p.lang.Text("Choose an installed Go SDK (0 = use stack .go/)", "选择本机 Go 工具链（0 表示使用 stack 的 .go/）")
-		for {
-			answer := p.ask(label, fallback)
-			if p.err != nil {
-				return "", p.err
+			if picked.Value != "" {
+				return picked.Value, nil
 			}
-			n, err := strconv.Atoi(answer)
-			if err == nil && n >= 0 && n <= len(installed) {
-				if n == 0 {
-					break
+		} else {
+			for i, sdk := range installed {
+				if _, err := fmt.Fprintf(p.output, "%d) %s — %s\n", i+1, sdk.Version, sdk.Root); err != nil {
+					return "", err
 				}
-				return installed[n-1].Root, nil
 			}
-			if _, err := fmt.Fprintf(p.output, p.lang.Text("Enter a number from 0 to %d.\n", "请输入 0 到 %d 的编号。\n"), len(installed)); err != nil {
-				return "", err
+			fallback := "1"
+			if preferPrivate {
+				fallback = "0"
+			}
+			label := p.lang.Text("Choose an installed Go SDK (0 = use stack .go/)", "选择本机 Go 工具链（0 表示使用 stack 的 .go/）")
+			for {
+				answer := p.ask(label, fallback)
+				if p.err != nil {
+					return "", p.err
+				}
+				n, err := strconv.Atoi(answer)
+				if err == nil && n >= 0 && n <= len(installed) {
+					if n == 0 {
+						break
+					}
+					return installed[n-1].Root, nil
+				}
+				if _, err := fmt.Fprintf(p.output, p.lang.Text("Enter a number from 0 to %d.\n", "请输入 0 到 %d 的编号。\n"), len(installed)); err != nil {
+					return "", err
+				}
 			}
 		}
 	}
 	_, err := fmt.Fprintln(p.output, p.lang.Text("Using the stack SDK in .go/ (download on first use).", "使用 stack 的 .go/ 工具链，首次使用时下载。"))
 	return "", err
+}
+
+func (p *stackPrompts) askGatewayDiscovery(fallback string) string {
+	if p.err != nil {
+		return ""
+	}
+	if inFile, outFile, ok := isRealInteractiveTTY(p.in, p.output); ok {
+		items := []pickerItem{
+			{
+				Value:  "registry",
+				Label:  "registry",
+				DescEn: "etcd service discovery (recommended)",
+				DescZh: "etcd 服务注册发现（推荐）",
+			},
+			{
+				Value:  "static",
+				Label:  "static",
+				DescEn: "Static localhost ports",
+				DescZh: "静态本机端口",
+			},
+		}
+		defaultIdx := 0
+		if fallback == "static" {
+			defaultIdx = 1
+		}
+		picked, err := runSingleSelectTUI(
+			p.ctx, p.lang,
+			"Gateway upstream discovery", "网关上游发现模式",
+			"Gateway upstream discovery", "网关上游发现模式",
+			items, defaultIdx, inFile, outFile,
+		)
+		if err != nil {
+			p.err = err
+			return ""
+		}
+		return picked.Value
+	}
+	return p.askValidated(
+		p.lang.Text("Gateway upstream discovery (static/registry)", "网关上游发现模式（static 静态 / registry 注册发现）"),
+		fallback,
+		func(v string) (string, error) {
+			if v != "static" && v != "registry" {
+				return "", locale.Errorf("invalid discovery mode %q (enter static or registry)", "发现模式 %q 无效（请输入 static 或 registry）", v)
+			}
+			return v, nil
+		},
+	)
+}
+
+func (p *stackPrompts) askGatewayConfigMode(fallback string) string {
+	if p.err != nil {
+		return ""
+	}
+	if inFile, outFile, ok := isRealInteractiveTTY(p.in, p.output); ok {
+		items := []pickerItem{
+			{
+				Value:  "etcd",
+				Label:  "etcd",
+				DescEn: "Sync to local etcd (hot reload)",
+				DescZh: "同步到本地 etcd，支持热更新",
+			},
+			{
+				Value:  "local",
+				Label:  "local",
+				DescEn: "Local static YAML file",
+				DescZh: "本地静态配置文件",
+			},
+		}
+		defaultIdx := 0
+		if fallback == "local" {
+			defaultIdx = 1
+		}
+		picked, err := runSingleSelectTUI(
+			p.ctx, p.lang,
+			"Gateway config mode", "网关配置模式",
+			"Gateway config mode", "网关配置模式",
+			items, defaultIdx, inFile, outFile,
+		)
+		if err != nil {
+			p.err = err
+			return ""
+		}
+		return picked.Value
+	}
+	return p.askValidated(
+		p.lang.Text("Gateway config mode (etcd/local)", "网关配置模式（etcd 同步到本地 etcd / local 本地文件）"),
+		fallback,
+		func(v string) (string, error) {
+			if v != "etcd" && v != "local" {
+				return "", locale.Errorf("invalid config mode %q (enter etcd or local)", "配置模式 %q 无效（请输入 etcd 或 local）", v)
+			}
+			return v, nil
+		},
+	)
+}
+
+func (p *stackPrompts) askDevMiddlewares() string {
+	if p.err != nil {
+		return ""
+	}
+	if inFile, outFile, ok := isRealInteractiveTTY(p.in, p.output); ok {
+		items := []pickerItem{
+			{Value: "postgres", Label: "postgres", DescEn: "PostgreSQL relational database", DescZh: "PostgreSQL 关系型数据库"},
+			{Value: "mysql", Label: "mysql", DescEn: "MySQL relational database", DescZh: "MySQL 关系型数据库"},
+			{Value: "redis", Label: "redis", DescEn: "Redis cache & distributed lock", DescZh: "Redis 缓存与分布式锁"},
+			{Value: "rabbitmq", Label: "rabbitmq", DescEn: "RabbitMQ message queue (with UI)", DescZh: "RabbitMQ 消息队列（含管理界面）"},
+			{Value: "minio", Label: "minio", DescEn: "MinIO S3-compatible object storage", DescZh: "MinIO 对象存储（S3 兼容）"},
+		}
+		state := newMultiPickerState(
+			"Select additional local dev middlewares",
+			"选择其他本地开发中间件（可不选，直接回车跳过）",
+			items,
+			nil,
+			nil,
+		)
+		picked, err := runMultiSelectTUI(
+			p.ctx, p.lang,
+			"Local dev middlewares", "本地开发中间件",
+			state, inFile, outFile,
+		)
+		if err != nil {
+			p.err = err
+			return ""
+		}
+		return strings.Join(picked, ",")
+	}
+	return p.askValidated(
+		p.lang.Text("Additional local dev middlewares (comma-separated: postgres,mysql,redis,rabbitmq,minio; empty = none)", "其他本地开发中间件（逗号分隔：postgres,mysql,redis,rabbitmq,minio，留空不启用）"),
+		"",
+		func(v string) (string, error) {
+			var probe stack.Manifest
+			if err := applyInfraSelection(&probe, v, false); err != nil {
+				return "", err
+			}
+			return v, nil
+		},
+	)
+}
+
+func (p *stackPrompts) pickIDETarget() (string, error) {
+	items := []pickerItem{
+		{
+			Value:  "goland",
+			Label:  "goland",
+			DescEn: "GoLand / JetBrains (.run/ & .idea/)",
+			DescZh: "GoLand / JetBrains 调试与 VCS 配置（.run/ 与 .idea/）",
+		},
+		{
+			Value:  "vscode",
+			Label:  "vscode",
+			DescEn: "VS Code (.vscode/launch.json)",
+			DescZh: "VS Code 调试配置（.vscode/launch.json）",
+		},
+		{
+			Value:  "all",
+			Label:  "all",
+			DescEn: "Generate configs for both GoLand and VS Code",
+			DescZh: "同时生成 GoLand 与 VS Code 配置",
+		},
+	}
+	picked, err := selectSingleOption(
+		p.ctx, p.lang,
+		"Select IDE target", "选择目标 IDE",
+		"IDE target", "目标 IDE",
+		items, 0, p.in, p.output, p.read,
+	)
+	if err != nil {
+		return "", err
+	}
+	return picked.Value, nil
+}
+
+func (p *stackPrompts) pickRegisteredService(root, titleEn, titleZh, summaryEn, summaryZh string) (string, error) {
+	m, err := stack.Load(root)
+	if err != nil {
+		return "", err
+	}
+	if len(m.Services) == 0 {
+		return "", locale.Errorf("no services registered in %s", "%s 中尚未登记任何服务", stack.ManifestFile)
+	}
+	aliases := make([]string, 0, len(m.Services))
+	for alias := range m.Services {
+		aliases = append(aliases, alias)
+	}
+	slices.Sort(aliases)
+	items := make([]pickerItem, 0, len(aliases))
+	for _, alias := range aliases {
+		svc := m.Services[alias]
+		items = append(items, pickerItem{
+			Value:  alias,
+			Label:  alias,
+			DescEn: svc.Path,
+			DescZh: svc.Path,
+		})
+	}
+	picked, err := selectSingleOption(
+		p.ctx, p.lang,
+		titleEn, titleZh,
+		summaryEn, summaryZh,
+		items, 0, p.in, p.output, p.read,
+	)
+	if err != nil {
+		return "", err
+	}
+	return picked.Value, nil
+}
+
+func (p *stackPrompts) pickRestartTarget(root string) (string, error) {
+	m, err := stack.Load(root)
+	if err != nil {
+		return "", err
+	}
+	aliases := make([]string, 0, len(m.Services))
+	for alias := range m.Services {
+		aliases = append(aliases, alias)
+	}
+	slices.Sort(aliases)
+	items := make([]pickerItem, 0, len(aliases)+1)
+	for _, alias := range aliases {
+		svc := m.Services[alias]
+		items = append(items, pickerItem{
+			Value:  alias,
+			Label:  alias,
+			DescEn: svc.Path,
+			DescZh: svc.Path,
+		})
+	}
+	if m.GatewayEnabled() {
+		listen := m.Gateway.Listen
+		if listen == "" {
+			listen = stack.DefaultGatewayListen
+		}
+		items = append(items, pickerItem{
+			Value:  "gateway",
+			Label:  "gateway",
+			DescEn: fmt.Sprintf("HTTP gateway (%s)", listen),
+			DescZh: fmt.Sprintf("本地托管 HTTP 网关（%s）", listen),
+		})
+	}
+	if len(items) == 0 {
+		return "", locale.Errorf("no services or gateway configured in %s", "%s 中未配置任何服务或网关", stack.ManifestFile)
+	}
+	picked, err := selectSingleOption(
+		p.ctx, p.lang,
+		"Select service or gateway to restart", "选择要重启的服务或网关",
+		"Restart target", "重启目标",
+		items, 0, p.in, p.output, p.read,
+	)
+	if err != nil {
+		return "", err
+	}
+	return picked.Value, nil
+}
+
+func (p *stackPrompts) pickShellMiddleware(root string) (string, error) {
+	m, err := stack.Load(root)
+	if err != nil {
+		return "", err
+	}
+	var items []pickerItem
+	if m.PostgresEnabled() {
+		items = append(items, pickerItem{
+			Value:  "postgres",
+			Label:  "postgres",
+			DescEn: "PostgreSQL interactive shell (psql)",
+			DescZh: "PostgreSQL 交互终端（psql）",
+		})
+	}
+	if m.MySQLEnabled() {
+		items = append(items, pickerItem{
+			Value:  "mysql",
+			Label:  "mysql",
+			DescEn: "MySQL interactive shell (mysql)",
+			DescZh: "MySQL 交互终端（mysql）",
+		})
+	}
+	if m.RedisEnabled() {
+		items = append(items, pickerItem{
+			Value:  "redis",
+			Label:  "redis",
+			DescEn: "Redis interactive shell (redis-cli)",
+			DescZh: "Redis 交互终端（redis-cli）",
+		})
+	}
+	if len(items) == 0 {
+		return "", locale.Errorf(
+			"no shell-capable middleware (postgres, mysql, redis) is enabled in %s",
+			"%s 中未启用可进入交互终端的中间件（postgres / mysql / redis）",
+			stack.ManifestFile,
+		)
+	}
+	picked, err := selectSingleOption(
+		p.ctx, p.lang,
+		"Select middleware shell", "选择要进入的中间件终端",
+		"Middleware shell", "中间件终端",
+		items, 0, p.in, p.output, p.read,
+	)
+	if err != nil {
+		return "", err
+	}
+	return picked.Value, nil
+}
+
+func (p *stackPrompts) pickWorkspaceGoTarget(root string) (string, error) {
+	rep, err := stack.ListWorkspaceGoSDKs(p.ctx, root)
+	if err != nil {
+		return "", err
+	}
+	items := make([]pickerItem, 0, len(rep.LocalSDKs)+2)
+	defaultIdx := 0
+
+	stackActive := false
+	for _, sdk := range rep.PrivateSDKs {
+		if sdk.Active {
+			stackActive = true
+			break
+		}
+	}
+	stackDescEn := fmt.Sprintf("Workspace-private Go SDK (.go/, target %s)", rep.TargetVersion)
+	stackDescZh := fmt.Sprintf("工作区私有 Go 工具链（.go/，目标 %s）", rep.TargetVersion)
+	if stackActive {
+		stackDescEn += " [active]"
+		stackDescZh += " [当前]"
+	}
+	items = append(items, pickerItem{
+		Value:  stack.GoModeStack,
+		Label:  "stack (.go/)",
+		DescEn: stackDescEn,
+		DescZh: stackDescZh,
+	})
+
+	for _, sdk := range rep.LocalSDKs {
+		descEn := sdk.Root
+		descZh := sdk.Root
+		if rep.ActiveRoot != "" && stack.SameCleanPath(sdk.Root, rep.ActiveRoot) {
+			defaultIdx = len(items)
+			descEn += " [active]"
+			descZh += " [当前]"
+		}
+		items = append(items, pickerItem{
+			Value:  sdk.Root,
+			Label:  sdk.Version,
+			DescEn: descEn,
+			DescZh: descZh,
+		})
+	}
+
+	items = append(items, pickerItem{
+		Value:  stack.GoModeSystem,
+		Label:  stack.GoModeSystem,
+		DescEn: "Use Go toolchain from system PATH",
+		DescZh: "使用系统 PATH 中的 Go 工具链",
+	})
+
+	picked, err := selectSingleOption(
+		p.ctx, p.lang,
+		"Select workspace Go toolchain", "选择工作区 Go 工具链",
+		"Go toolchain", "Go 工具链",
+		items, defaultIdx, p.in, p.output, p.read,
+	)
+	if err != nil {
+		return "", err
+	}
+	return picked.Value, nil
 }
 
 func probeHostKey(probeURL string) string {
