@@ -43,24 +43,30 @@ type Manifest struct {
 	Services       map[string]Service `yaml:"services,omitempty"`
 }
 
-// ImageConfig configures default Docker/OCI image naming, tags, platforms, and build arguments for `goairix stack build`.
+// ImageConfig configures default Docker/OCI image naming, tags, platforms, base images, and build arguments for `goairix stack build`.
 type ImageConfig struct {
-	Registry   string            `yaml:"registry,omitempty"`   // optional registry/namespace prefix, e.g. registry.example.com/team
-	Format     string            `yaml:"format,omitempty"`     // image name template with {registry}, {workspace}, {service}, {app}, {tag}
-	Tag        string            `yaml:"tag,omitempty"`        // default tag: latest, git-sha, git-tag, or literal
-	Platforms  []string          `yaml:"platforms,omitempty"`  // default target platforms (empty = host arch)
-	Push       bool              `yaml:"push,omitempty"`       // push built images by default
-	Dockerfile string            `yaml:"dockerfile,omitempty"` // default Dockerfile path relative to service directory
-	BuildArgs  map[string]string `yaml:"buildArgs,omitempty"`  // default --build-arg key/value pairs
+	Registry     string            `yaml:"registry,omitempty"`     // optional registry/namespace prefix, e.g. registry.example.com/team
+	Format       string            `yaml:"format,omitempty"`       // image name template with {registry}, {workspace}, {service}, {app}, {tag}
+	Tag          string            `yaml:"tag,omitempty"`          // default tag: latest, git-sha, git-tag, or literal
+	Platforms    []string          `yaml:"platforms,omitempty"`    // default target platforms (empty = host arch)
+	Push         bool              `yaml:"push,omitempty"`         // push built images by default
+	Dockerfile   string            `yaml:"dockerfile,omitempty"`   // default Dockerfile path relative to service directory
+	BuilderImage string            `yaml:"builderImage,omitempty"` // custom builder base image (e.g. registry.corp.com/library/golang:1.26.11-alpine)
+	RuntimeImage string            `yaml:"runtimeImage,omitempty"` // custom runtime base image (e.g. registry.corp.com/library/alpine:3.21)
+	AlpineMirror string            `yaml:"alpineMirror,omitempty"` // optional Alpine apk mirror host (e.g. mirrors.aliyun.com)
+	BuildArgs    map[string]string `yaml:"buildArgs,omitempty"`    // default --build-arg key/value pairs
 }
 
 // ServiceImageOverride allows per-service or gateway image customization in goairix.stack.yaml.
 type ServiceImageOverride struct {
-	Name       string            `yaml:"name,omitempty"`       // explicit repository override (without tag), e.g. registry.example.com/custom-api
-	Tag        string            `yaml:"tag,omitempty"`        // per-service tag override
-	Dockerfile string            `yaml:"dockerfile,omitempty"` // per-service Dockerfile path relative to service directory
-	Platforms  []string          `yaml:"platforms,omitempty"`  // per-service platforms override
-	BuildArgs  map[string]string `yaml:"buildArgs,omitempty"`  // merged on top of workspace image.buildArgs
+	Name         string            `yaml:"name,omitempty"`         // explicit repository override (without tag), e.g. registry.example.com/custom-api
+	Tag          string            `yaml:"tag,omitempty"`          // per-service tag override
+	Dockerfile   string            `yaml:"dockerfile,omitempty"`   // per-service Dockerfile path relative to service directory
+	Platforms    []string          `yaml:"platforms,omitempty"`    // per-service platforms override
+	BuilderImage string            `yaml:"builderImage,omitempty"` // per-service builder base image override
+	RuntimeImage string            `yaml:"runtimeImage,omitempty"` // per-service runtime base image override
+	AlpineMirror string            `yaml:"alpineMirror,omitempty"` // per-service Alpine apk mirror override
+	BuildArgs    map[string]string `yaml:"buildArgs,omitempty"`    // merged on top of workspace image.buildArgs
 }
 
 // Infra declares optional local development infrastructure (single-node containers or external shared instances).

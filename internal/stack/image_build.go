@@ -32,9 +32,12 @@ type ImageBuildOptions struct {
 	Registry       string            // overrides workspace image.registry
 	Format         string            // overrides workspace image.format
 	Tag            string            // overrides tag (literal, git-sha, git-tag)
-	Platforms      []string          // overrides platforms (empty = manifest default or host arch)
-	Dockerfile     string            // overrides Dockerfile path relative to service directory
-	BuildArgs      map[string]string // extra --build-arg KEY=VAL overrides
+	Platforms    []string          // overrides platforms (empty = manifest default or host arch)
+	Dockerfile   string            // overrides Dockerfile path relative to service directory
+	BuilderImage string            // overrides BUILDER_IMAGE base image build-arg
+	RuntimeImage string            // overrides RUNTIME_IMAGE base image build-arg
+	AlpineMirror string            // overrides ALPINE_MIRROR apk mirror build-arg
+	BuildArgs    map[string]string // extra --build-arg KEY=VAL overrides
 	Push           bool              // push built image(s) to registry
 	PushExplicit   bool              // true when user explicitly passed --push or --push=false
 	OutputDir      string            // optional directory to export OCI tar archive(s)
@@ -163,6 +166,15 @@ func validateWorkspaceImageConfig(cfg *ImageConfig) error {
 	if err := validateDockerfileRelPath("image.dockerfile", cfg.Dockerfile); err != nil {
 		return err
 	}
+	if strings.ContainsAny(strings.TrimSpace(cfg.BuilderImage), " \t\r\n") {
+		return locale.Errorf("image.builderImage %q must not contain whitespace", "image.builderImage %q 不能包含空白字符", cfg.BuilderImage)
+	}
+	if strings.ContainsAny(strings.TrimSpace(cfg.RuntimeImage), " \t\r\n") {
+		return locale.Errorf("image.runtimeImage %q must not contain whitespace", "image.runtimeImage %q 不能包含空白字符", cfg.RuntimeImage)
+	}
+	if strings.ContainsAny(strings.TrimSpace(cfg.AlpineMirror), " \t\r\n") {
+		return locale.Errorf("image.alpineMirror %q must not contain whitespace", "image.alpineMirror %q 不能包含空白字符", cfg.AlpineMirror)
+	}
 	return nil
 }
 
@@ -181,6 +193,15 @@ func validateServiceImageOverride(field string, cfg *ServiceImageOverride) error
 	}
 	if err := validateDockerfileRelPath(field+".dockerfile", cfg.Dockerfile); err != nil {
 		return err
+	}
+	if strings.ContainsAny(strings.TrimSpace(cfg.BuilderImage), " \t\r\n") {
+		return locale.Errorf("%s.builderImage %q must not contain whitespace", "%s.builderImage %q 不能包含空白字符", field, cfg.BuilderImage)
+	}
+	if strings.ContainsAny(strings.TrimSpace(cfg.RuntimeImage), " \t\r\n") {
+		return locale.Errorf("%s.runtimeImage %q must not contain whitespace", "%s.runtimeImage %q 不能包含空白字符", field, cfg.RuntimeImage)
+	}
+	if strings.ContainsAny(strings.TrimSpace(cfg.AlpineMirror), " \t\r\n") {
+		return locale.Errorf("%s.alpineMirror %q must not contain whitespace", "%s.alpineMirror %q 不能包含空白字符", field, cfg.AlpineMirror)
 	}
 	return nil
 }
@@ -445,6 +466,42 @@ func mergeBuildArgs(goProxy string, layers ...map[string]string) map[string]stri
 	return merged
 }
 
+func baseImageBuildArgs(builderImg, runtimeImg, alpineMirror, dockerfile string) map[string]string {
+	var args map[string]string
+	setIfPresent := func(k, v string) {
+		v = strings.TrimSpace(v)
+		if v == "" {
+			return
+		}
+		if args == nil {
+			args = map[string]string{}
+		}
+		args[k] = v
+	}
+	setIfPresent("BUILDER_IMAGE", builderImg)
+	// Keep compatibility with legacy gateway deploy/docker/gateway.Dockerfile which uses ARG GO_IMAGE.
+	if strings.TrimSpace(builderImg) != "" && strings.HasSuffix(filepath.ToSlash(dockerfile), "deploy/docker/gateway.Dockerfile") {
+		setIfPresent("GO_IMAGE", builderImg)
+	}
+	setIfPresent("RUNTIME_IMAGE", runtimeImg)
+	setIfPresent("ALPINE_MIRROR", alpineMirror)
+	return args
+}
+
+func resolveGatewayDockerfileCandidate(gwDir, candidate string) string {
+	if strings.TrimSpace(candidate) != "" {
+		return candidate
+	}
+	if _, err := os.Stat(filepath.Join(gwDir, "Dockerfile")); err == nil {
+		return "Dockerfile"
+	}
+	legacy := filepath.Join("deploy", "docker", "gateway.Dockerfile")
+	if _, err := os.Stat(filepath.Join(gwDir, legacy)); err == nil {
+		return filepath.ToSlash(legacy)
+	}
+	return "Dockerfile"
+}
+
 // BuildServiceImage builds a container image for a standalone Goairix service directory.
 func BuildServiceImage(ctx context.Context, serviceDir string, opts ImageBuildOptions, lang locale.Language, out io.Writer) (ImageBuildReport, error) {
 	if err := ValidateImageFormat(opts.Format); err != nil {
@@ -494,6 +551,12 @@ func BuildServiceImage(ctx context.Context, serviceDir string, opts ImageBuildOp
 		outPath = filepath.Join(absOut, safeArchiveFileName(svcName, tag))
 	}
 
+	buildArgs := mergeBuildArgs(
+		"",
+		baseImageBuildArgs(opts.BuilderImage, opts.RuntimeImage, opts.AlpineMirror, df),
+		opts.BuildArgs,
+	)
+
 	target := ImageBuildTarget{
 		Alias:      svcName,
 		AppName:    svcName,
@@ -504,7 +567,7 @@ func BuildServiceImage(ctx context.Context, serviceDir string, opts ImageBuildOp
 		Platforms:  platforms,
 		Push:       opts.Push,
 		OutputPath: outPath,
-		BuildArgs:  mergeBuildArgs("", opts.BuildArgs),
+		BuildArgs:  buildArgs,
 	}
 	cmdArgs, err := buildDockerCommandWithOptions(target, opts.NoCache)
 	if err != nil {
@@ -597,12 +660,13 @@ func BuildWorkspaceImages(ctx context.Context, root string, opts ImageBuildOptio
 		}
 		// Include gateway automatically in full workspace build only if it is checked out and has a Dockerfile.
 		if m.GatewayEnabled() && plan.Gateway != nil && !plan.Gateway.PendingClone {
-			gwDF := "Dockerfile"
+			gwDF := ""
 			if m.Gateway.Image != nil && m.Gateway.Image.Dockerfile != "" {
 				gwDF = m.Gateway.Image.Dockerfile
 			} else if wsCfg.Dockerfile != "" {
 				gwDF = wsCfg.Dockerfile
 			}
+			gwDF = resolveGatewayDockerfileCandidate(plan.Gateway.Path, gwDF)
 			if _, serr := os.Stat(filepath.Join(plan.Gateway.Path, gwDF)); serr == nil {
 				selectedAliases = append(selectedAliases, "gateway")
 			}
@@ -655,6 +719,9 @@ func BuildWorkspaceImages(ctx context.Context, root string, opts ImageBuildOptio
 		}
 		if opts.Dockerfile != "" {
 			dfCandidate = opts.Dockerfile
+		}
+		if alias == "gateway" {
+			dfCandidate = resolveGatewayDockerfileCandidate(dir, dfCandidate)
 		}
 		df, err := resolveDockerfilePath(dir, dfCandidate)
 		if err != nil {
@@ -717,11 +784,23 @@ func BuildWorkspaceImages(ctx context.Context, root string, opts ImageBuildOptio
 			outPath = filepath.Join(absOutDir, safeArchiveFileName(alias, tag))
 		}
 
-		var svcBuildArgs map[string]string
+		var (
+			svcBuildArgs   map[string]string
+			svcBaseImgArgs map[string]string
+		)
 		if override != nil {
 			svcBuildArgs = override.BuildArgs
+			svcBaseImgArgs = baseImageBuildArgs(override.BuilderImage, override.RuntimeImage, override.AlpineMirror, df)
 		}
-		mergedArgs := mergeBuildArgs(m.GoProxy, wsCfg.BuildArgs, svcBuildArgs, opts.BuildArgs)
+		mergedArgs := mergeBuildArgs(
+			m.GoProxy,
+			baseImageBuildArgs(wsCfg.BuilderImage, wsCfg.RuntimeImage, wsCfg.AlpineMirror, df),
+			wsCfg.BuildArgs,
+			svcBaseImgArgs,
+			svcBuildArgs,
+			baseImageBuildArgs(opts.BuilderImage, opts.RuntimeImage, opts.AlpineMirror, df),
+			opts.BuildArgs,
+		)
 
 		t := ImageBuildTarget{
 			Alias:      alias,

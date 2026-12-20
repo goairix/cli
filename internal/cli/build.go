@@ -135,6 +135,24 @@ func parseImageBuildArgs(args []string, allowTargets bool, lang locale.Language,
 				return opts, err
 			}
 			opts.OutputDir, i = v, next
+		case norm == "--builder-image" || strings.HasPrefix(norm, "--builder-image="):
+			v, next, err := readVal(i, norm, "--builder-image")
+			if err != nil {
+				return opts, err
+			}
+			opts.BuilderImage, i = v, next
+		case norm == "--runtime-image" || strings.HasPrefix(norm, "--runtime-image="):
+			v, next, err := readVal(i, norm, "--runtime-image")
+			if err != nil {
+				return opts, err
+			}
+			opts.RuntimeImage, i = v, next
+		case norm == "--alpine-mirror" || strings.HasPrefix(norm, "--alpine-mirror="):
+			v, next, err := readVal(i, norm, "--alpine-mirror")
+			if err != nil {
+				return opts, err
+			}
+			opts.AlpineMirror, i = v, next
 		case norm == "--build-arg" || strings.HasPrefix(norm, "--build-arg="):
 			v, next, err := readVal(i, norm, "--build-arg")
 			if err != nil {

@@ -37,6 +37,9 @@ image:
     - linux/amd64
   push: false                         # 可选：构建完成后是否自动推送
   dockerfile: Dockerfile              # 可选：默认 Dockerfile（相对服务目录）
+  builderImage: registry.example.com/library/golang:1.26.11-alpine # 可选：自定义构建基础镜像（自动注入 BUILDER_IMAGE）
+  runtimeImage: registry.example.com/library/alpine:3.21           # 可选：自定义运行基础镜像（自动注入 RUNTIME_IMAGE）
+  alpineMirror: mirrors.aliyun.com    # 可选：自定义 Alpine apk 镜像源（自动注入 ALPINE_MIRROR）
   buildArgs:                          # 可选：默认透传给 docker build 的 --build-arg
     APP_ENV: production
 

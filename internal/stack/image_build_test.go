@@ -224,11 +224,14 @@ func TestBuildWorkspaceImagesManifestFormatAndSelection(t *testing.T) {
 		GoModulePrefix: "example.com/mall",
 		GoProxy:        "https://goproxy.cn,direct",
 		Image: &ImageConfig{
-			Registry:  "registry.internal/mall",
-			Format:    "{registry}/{workspace}-{service}:{tag}",
-			Tag:       "v2.0.0",
-			Platforms: []string{"linux/amd64"},
-			BuildArgs: map[string]string{"ENV": "staging"},
+			Registry:     "registry.internal/mall",
+			Format:       "{registry}/{workspace}-{service}:{tag}",
+			Tag:          "v2.0.0",
+			Platforms:    []string{"linux/amd64"},
+			BuilderImage: "registry.internal/base/golang:1.26.11-alpine",
+			RuntimeImage: "registry.internal/base/alpine:3.21",
+			AlpineMirror: "mirrors.aliyun.com",
+			BuildArgs:    map[string]string{"ENV": "staging"},
 		},
 	}
 	if err := Init(parent, m); err != nil {
@@ -291,7 +294,12 @@ func TestBuildWorkspaceImagesManifestFormatAndSelection(t *testing.T) {
 	if byAlias["user"].Image != "registry.internal/custom-user:canary" {
 		t.Errorf("user image = %q", byAlias["user"].Image)
 	}
-	if byAlias["user"].BuildArgs["GOPROXY"] != "https://goproxy.cn,direct" || byAlias["user"].BuildArgs["ENV"] != "staging" || byAlias["user"].BuildArgs["TIER"] != "core" {
+	if byAlias["user"].BuildArgs["GOPROXY"] != "https://goproxy.cn,direct" ||
+		byAlias["user"].BuildArgs["ENV"] != "staging" ||
+		byAlias["user"].BuildArgs["TIER"] != "core" ||
+		byAlias["user"].BuildArgs["BUILDER_IMAGE"] != "registry.internal/base/golang:1.26.11-alpine" ||
+		byAlias["user"].BuildArgs["RUNTIME_IMAGE"] != "registry.internal/base/alpine:3.21" ||
+		byAlias["user"].BuildArgs["ALPINE_MIRROR"] != "mirrors.aliyun.com" {
 		t.Errorf("unexpected merged buildArgs: %+v", byAlias["user"].BuildArgs)
 	}
 
@@ -315,5 +323,27 @@ func TestBuildWorkspaceImagesManifestFormatAndSelection(t *testing.T) {
 	// Unknown service alias must fail cleanly.
 	if _, err := BuildWorkspaceImages(t.Context(), ws, ImageBuildOptions{Targets: []string{"ghost"}, DryRun: true}, locale.English, &bytes.Buffer{}); err == nil {
 		t.Fatal("expected unknown service alias error")
+	}
+
+	// Gateway legacy deploy/docker/gateway.Dockerfile fallback + GO_IMAGE injection.
+	gwDir := filepath.Join(ws, "gateway")
+	writeMinimalGateway(t, gwDir)
+	writeTestFile(t, filepath.Join(gwDir, "deploy", "docker", "gateway.Dockerfile"), "ARG GO_IMAGE=golang:1.26.11-alpine\nFROM ${GO_IMAGE}\n")
+	loaded.Gateway = &Gateway{Enabled: true, Path: "./gateway", Listen: "127.0.0.1:8080"}
+	rawGW, err := yaml.Marshal(loaded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(ws, ManifestFile), rawGW, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gwRep, err := BuildWorkspaceImages(t.Context(), ws, ImageBuildOptions{Targets: []string{"gateway"}, DryRun: true}, locale.English, &bytes.Buffer{})
+	if err != nil {
+		t.Fatalf("gateway legacy Dockerfile fallback failed: %v", err)
+	}
+	if len(gwRep.Targets) != 1 || gwRep.Targets[0].Dockerfile != "deploy/docker/gateway.Dockerfile" ||
+		gwRep.Targets[0].BuildArgs["BUILDER_IMAGE"] != "registry.internal/base/golang:1.26.11-alpine" ||
+		gwRep.Targets[0].BuildArgs["GO_IMAGE"] != "registry.internal/base/golang:1.26.11-alpine" {
+		t.Fatalf("unexpected gateway build target: %+v", gwRep.Targets)
 	}
 }

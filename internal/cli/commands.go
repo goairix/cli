@@ -106,7 +106,7 @@ var commandSpecs = map[string]commandSpec{
 		},
 	},
 	"build": {
-		usage:        locale.Message{En: "goairix build [--tag <tag>] [--platform <list>] [--registry <prefix>] [--format <tpl>] [--image <ref>] [--file <path>] [--build-arg K=V] [--push] [--output <dir>] [--no-cache] [--dry-run] [--json]", Zh: "goairix build [--tag <标签>] [--platform <架构列表>] [--registry <仓库前缀>] [--format <命名格式>] [--image <镜像名>] [--file <Dockerfile>] [--build-arg K=V] [--push] [--output <导出目录>] [--no-cache] [--dry-run] [--json]"},
+		usage:        locale.Message{En: "goairix build [--tag <tag>] [--platform <list>] [--registry <prefix>] [--format <tpl>] [--image <ref>] [--file <path>] [--builder-image <img>] [--runtime-image <img>] [--alpine-mirror <host>] [--build-arg K=V] [--push] [--output <dir>] [--no-cache] [--dry-run] [--json]", Zh: "goairix build [--tag <标签>] [--platform <架构列表>] [--registry <仓库前缀>] [--format <命名格式>] [--image <镜像名>] [--file <Dockerfile>] [--builder-image <构建基础镜像>] [--runtime-image <运行基础镜像>] [--alpine-mirror <镜像源>] [--build-arg K=V] [--push] [--output <导出目录>] [--no-cache] [--dry-run] [--json]"},
 		trailingHelp: true,
 		options: []optionSpec{
 			{name: "-tag", takesVal: true},
@@ -115,6 +115,9 @@ var commandSpecs = map[string]commandSpec{
 			{name: "-format", takesVal: true},
 			{name: "-image", takesVal: true},
 			{name: "-file", takesVal: true},
+			{name: "-builder-image", takesVal: true},
+			{name: "-runtime-image", takesVal: true},
+			{name: "-alpine-mirror", takesVal: true},
 			{name: "-build-arg", takesVal: true},
 			{name: "--push"},
 			{name: "-output", takesVal: true},
@@ -281,7 +284,7 @@ var commandSpecs = map[string]commandSpec{
 		},
 	},
 	"stack build": {
-		usage:        locale.Message{En: "goairix stack build [alias...] [--tag <tag>] [--platform <list>] [--registry <prefix>] [--format <tpl>] [--image <ref>] [--file <path>] [--build-arg K=V] [--push] [--output <dir>] [--no-cache] [--dry-run] [--json]", Zh: "goairix stack build [服务别名...] [--tag <标签>] [--platform <架构列表>] [--registry <仓库前缀>] [--format <命名格式>] [--image <镜像名>] [--file <Dockerfile>] [--build-arg K=V] [--push] [--output <导出目录>] [--no-cache] [--dry-run] [--json]"},
+		usage:        locale.Message{En: "goairix stack build [alias...] [--tag <tag>] [--platform <list>] [--registry <prefix>] [--format <tpl>] [--image <ref>] [--file <path>] [--builder-image <img>] [--runtime-image <img>] [--alpine-mirror <host>] [--build-arg K=V] [--push] [--output <dir>] [--no-cache] [--dry-run] [--json]", Zh: "goairix stack build [服务别名...] [--tag <标签>] [--platform <架构列表>] [--registry <仓库前缀>] [--format <命名格式>] [--image <镜像名>] [--file <Dockerfile>] [--builder-image <构建基础镜像>] [--runtime-image <运行基础镜像>] [--alpine-mirror <镜像源>] [--build-arg K=V] [--push] [--output <导出目录>] [--no-cache] [--dry-run] [--json]"},
 		trailingHelp: true,
 		options: []optionSpec{
 			{name: "-tag", takesVal: true},
@@ -290,6 +293,9 @@ var commandSpecs = map[string]commandSpec{
 			{name: "-format", takesVal: true},
 			{name: "-image", takesVal: true},
 			{name: "-file", takesVal: true},
+			{name: "-builder-image", takesVal: true},
+			{name: "-runtime-image", takesVal: true},
+			{name: "-alpine-mirror", takesVal: true},
 			{name: "-build-arg", takesVal: true},
 			{name: "--push"},
 			{name: "-output", takesVal: true},
