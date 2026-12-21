@@ -29,9 +29,10 @@ goProxy: https://goproxy.cn,direct
 #    - 占位符支持：{registry}、{workspace}、{service}、{app}、{tag}
 #    - tag 支持：
 #      * 字面量（如 latest、v1.2.0）
-#      * 预设规则：timestamp / date / unix / git-sha / git-tag / git-branch / branch-sha / timestamp-sha
-#      * 组合模板：如 dev-{timestamp}、{branch}-{date}-{sha}{git-dirty}、ci-{env:BUILD_NUMBER:-local}
-#        可用占位符：{timestamp} {date} {time} {unix} {git-sha}/{sha} {git-tag} {git-branch}/{branch} {git-dirty} {service} {workspace} {env:VAR[:-default]}
+#      * 预设规则：datetime / datetime-sha / timestamp / date / unix / git-sha / git-tag / git-branch / branch-sha / timestamp-sha
+#      * 组合模板：如 dev-{datetime}、{branch}-{date}-{sha}{git-dirty}、ci-{env:BUILD_NUMBER:-local}
+#        可用占位符：{datetime} {timestamp} {date} {time} {unix} {git-sha}/{sha} {git-tag} {git-branch}/{branch} {git-dirty} {service} {workspace} {env:VAR[:-default]}
+#        提示：在 YAML 中以 `{` 开头的值必须加双引号（如 tag: "{datetime}"）
 #    - platforms 留空默认使用构建机架构；支持 amd64/arm64/all 或 linux/amd64,linux/arm64
 # =============================================================================
 image:

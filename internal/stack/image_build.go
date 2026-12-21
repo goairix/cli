@@ -294,7 +294,7 @@ type imageTagContext struct {
 
 func isPresetImageTagRule(lower string) bool {
 	switch lower {
-	case "latest", "timestamp", "date", "unix", "git-sha", "git-tag", "git-branch", "branch-sha", "timestamp-sha":
+	case "latest", "datetime", "datetime-sha", "timestamp", "date", "unix", "git-sha", "git-tag", "git-branch", "branch-sha", "timestamp-sha":
 		return true
 	default:
 		return false
@@ -343,15 +343,15 @@ func ValidateImageTagRule(raw string) error {
 			return locale.Errorf("image tag rule %q has an invalid placeholder {%s}", "镜像标签规则 %q 包含无效占位符 {%s}", t, tok)
 		}
 		switch strings.ToLower(tok) {
-		case "timestamp", "date", "time", "unix", "git-sha", "sha", "git-tag", "git-branch", "branch", "git-dirty", "service", "workspace":
+		case "datetime", "timestamp", "date", "time", "unix", "git-sha", "sha", "git-tag", "git-branch", "branch", "git-dirty", "service", "workspace":
 			continue
 		}
 		if _, _, _, ok := parseEnvTagPlaceholder(tok); ok {
 			continue
 		}
 		return locale.Errorf(
-			"unknown placeholder {%s} in image tag rule %q (supported: {timestamp}, {date}, {time}, {unix}, {git-sha}, {sha}, {git-tag}, {git-branch}, {branch}, {git-dirty}, {service}, {workspace}, {env:VAR})",
-			"镜像标签规则 %q 包含未知占位符 {%s}（支持：{timestamp}、{date}、{time}、{unix}、{git-sha}、{sha}、{git-tag}、{git-branch}、{branch}、{git-dirty}、{service}、{workspace}、{env:VAR}）",
+			"unknown placeholder {%s} in image tag rule %q (supported: {datetime}, {timestamp}, {date}, {time}, {unix}, {git-sha}, {sha}, {git-tag}, {git-branch}, {branch}, {git-dirty}, {service}, {workspace}, {env:VAR})",
+			"镜像标签规则 %q 包含未知占位符 {%s}（支持：{datetime}、{timestamp}、{date}、{time}、{unix}、{git-sha}、{sha}、{git-tag}、{git-branch}、{branch}、{git-dirty}、{service}、{workspace}、{env:VAR}）",
 			tok, t,
 		)
 	}
@@ -461,7 +461,7 @@ func resolveImageTagWithContext(ctx context.Context, dir, raw string, tc imageTa
 		switch strings.ToLower(t) {
 		case "latest":
 			resolved = "latest"
-		case "timestamp":
+		case "datetime", "timestamp":
 			resolved = now.Format("20060102150405")
 		case "date":
 			resolved = now.Format("20060102")
@@ -481,7 +481,7 @@ func resolveImageTagWithContext(ctx context.Context, dir, raw string, tc imageTa
 			} else {
 				resolved = b + "-" + s
 			}
-		case "timestamp-sha":
+		case "datetime-sha", "timestamp-sha":
 			resolved = now.Format("20060102150405") + "-" + getSHA()
 		default:
 			resolved = t
@@ -499,7 +499,7 @@ func resolveImageTagWithContext(ctx context.Context, dir, raw string, tc imageTa
 		}
 		tok := match[1 : len(match)-1]
 		switch strings.ToLower(tok) {
-		case "timestamp":
+		case "datetime", "timestamp":
 			return now.Format("20060102150405")
 		case "date":
 			return now.Format("20060102")

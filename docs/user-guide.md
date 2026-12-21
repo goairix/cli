@@ -432,15 +432,15 @@ goairix build --platform all --tag v1.0.0 --output ./dist/images
 | 写法 | 类型 | 生成示例 |
 | --- | --- | --- |
 | `latest` / `v1.3.0` | 字面量 | `latest` / `v1.3.0` |
-| `timestamp` | 预设（本地时间 `YYYYMMDDHHmmss`） | `20261221123045` |
+| `datetime` / `timestamp` | 预设（本地年月日时分秒 `YYYYMMDDHHmmss`） | `20261221123045` |
 | `date` / `unix` | 预设（日期 `YYYYMMDD` / Unix 秒） | `20261221` / `1797827445` |
 | `git-sha` / `git-tag` / `git-branch` | 预设（短哈希 / 最近标签 / 分支名） | `a1b2c3d` / `v1.3.0` / `feat-login` |
-| `branch-sha` / `timestamp-sha` | 组合预设 | `main-a1b2c3d` / `20261221123045-a1b2c3d` |
-| `dev-{timestamp}` | 自定义模板 | `dev-20261221123045` |
-| `{branch}-{date}-{sha}{git-dirty}` | 自定义模板（含脏工作区后缀 `-dirty`） | `feat-login-20261221-a1b2c3d-dirty` |
+| `branch-sha` / `datetime-sha` / `timestamp-sha` | 组合预设 | `main-a1b2c3d` / `20261221123045-a1b2c3d` |
+| `dev-{datetime}` | 自定义模板（YAML 中以 `{` 开头须加双引号） | `dev-20261221123045` |
+| `"{branch}-{date}-{sha}{git-dirty}"` | 自定义模板（含脏工作区后缀 `-dirty`） | `feat-login-20261221-a1b2c3d-dirty` |
 | `ci-{env:BUILD_NUMBER:-local}-{sha}` | 环境变量模板（支持 `:-默认值`） | `ci-42-a1b2c3d` 或 `ci-local-a1b2c3d` |
 
-模板支持全部占位符：`{timestamp}`、`{date}`、`{time}`、`{unix}`、`{git-sha}` / `{sha}`、`{git-tag}`、`{git-branch}` / `{branch}`、`{git-dirty}`、`{service}`、`{workspace}`、`{env:VAR}` / `{env:VAR:-default}`。
+模板支持全部占位符：`{datetime}`、`{timestamp}`、`{date}`、`{time}`、`{unix}`、`{git-sha}` / `{sha}`、`{git-tag}`、`{git-branch}` / `{branch}`、`{git-dirty}`、`{service}`、`{workspace}`、`{env:VAR}` / `{env:VAR:-default}`。
 
 ### 工作区批量 / 按服务构建（`goairix stack build`）
 
