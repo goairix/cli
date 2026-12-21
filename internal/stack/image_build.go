@@ -1346,7 +1346,7 @@ func executeImageBuildTargets(ctx context.Context, report *ImageBuildReport, lan
 		start := time.Now()
 		cmd := exec.CommandContext(ctx, t.Command[0], t.Command[1:]...)
 		cmd.Dir = t.Dir
-		if (len(t.Secrets) > 0 || len(t.SSH) > 0) && os.Getenv("DOCKER_BUILDKIT") == "" {
+		if os.Getenv("DOCKER_BUILDKIT") == "" {
 			cmd.Env = append(os.Environ(), "DOCKER_BUILDKIT=1")
 		}
 		cmd.Stdout = streamOut
