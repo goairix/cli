@@ -2,6 +2,15 @@
 
 本项目遵循 [Semantic Versioning 2.0.0](https://semver.org/)，版本兼容承诺见 [docs/compatibility.md](docs/compatibility.md)。
 
+## [v1.3.2] - 2026-12-21
+
+### Added
+- **容器镜像构建支持 BuildKit `--secret` 与 `--ssh` 私有依赖鉴权**：
+  - `goairix.stack.yaml` 的顶层 `image`、`services.<alias>.image` 与 `gateway.image` 新增 `secrets` 与 `ssh` 列表字段，`goairix build` / `goairix stack build` 新增可重复传入的 `--secret <spec>` 与 `--ssh <spec>` 参数（含 `--ssh default` Tab 补全，按 `id` 逐层覆盖：工作区 → 服务/网关 → 命令行）；
+  - 自动展开 `~` 用户目录路径与工作区相对路径，配置 `secrets`/`ssh` 时自动切换 `docker buildx build --load` 并默认启用 `DOCKER_BUILDKIT=1`，同步扩展 `build --json` / `stack build --json` 契约字段；
+- **升级服务与网关 `Dockerfile` 模板（对齐 `app@c2e4f59` 与 `gateway v0.4.2`）**：
+  - `Dockerfile.tmpl` 与 `goairix/gateway v0.4.2` 根目录 `Dockerfile` 内置 BuildKit `--mount=type=cache,target=/go/pkg/mod` 依赖缓存，并同时支持 `--secret`（`netrc` / `git_credentials`）、`--ssh`（配合 `GIT_PRIVATE_HOST` 自动 `ssh-keyscan` 与 `insteadOf`）及 `--build-arg` 三种私有 Go 模块拉取鉴权，构建结束自动清理临时凭据实现镜像层零密钥残留。
+
 ## [v1.3.1] - 2026-12-21
 
 ### Added
