@@ -25,6 +25,7 @@ func setupTestWorkspace(t *testing.T) string {
 	t.Helper()
 	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	t.Setenv("GIT_CONFIG_PARAMETERS", "'gc.auto=0' 'maintenance.auto=false'")
 	t.Setenv("GIT_AUTHOR_NAME", "Web Test")
 	t.Setenv("GIT_AUTHOR_EMAIL", "web@example.org")
 	t.Setenv("GIT_COMMITTER_NAME", "Web Test")

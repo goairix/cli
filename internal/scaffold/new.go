@@ -152,7 +152,7 @@ func createInitialCommit(ctx context.Context, cwd string, sdk goSDK, project Pro
 		return
 	}
 	msg := fmt.Sprintf("chore(init): initialize %s service", project.Name)
-	if err := sdk.run(ctx, cwd, "git", "-c", "commit.gpgsign=false", "commit", "--no-verify", "-q", "-m", msg); err != nil {
+	if err := sdk.run(ctx, cwd, "git", "-c", "commit.gpgsign=false", "-c", "gc.auto=0", "-c", "maintenance.auto=false", "commit", "--no-verify", "-q", "-m", msg); err != nil {
 		_ = sdk.run(ctx, cwd, "git", "reset", "-q")
 	}
 }
