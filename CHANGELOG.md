@@ -2,6 +2,12 @@
 
 本项目遵循 [Semantic Versioning 2.0.0](https://semver.org/)，版本兼容承诺见 [docs/compatibility.md](docs/compatibility.md)。
 
+## [v1.3.3] - 2026-12-21
+
+### Fixed
+- **修复 `Dockerfile` 模板同时传入 HTTPS 凭据与 SSH 时的鉴权冲突（对齐 `app@c6df8c9` 与 `gateway v0.4.3`）**：当已通过 `--secret`（`netrc` / `git_credentials`）或 `GIT_PRIVATE_CRED` 配置 HTTPS 鉴权时，不再追加 `git config url.git@<host>:.insteadOf` 覆盖 HTTPS；仅在未启用 HTTPS 鉴权且通过 `ssh-add -l` 确认 SSH Agent 实际加载了密钥时启用 SSH 改写。
+- **修复初始提交触发后台 Git GC/Maintenance 引起的临时目录竞态**：`scaffold.createInitialCommit` 与 `stackweb` 测试显式传入 `gc.auto=0` 与 `maintenance.auto=false`，避免 macOS 下 `git commit` 派生后台进程干扰临时目录清理。
+
 ## [v1.3.2] - 2026-12-21
 
 ### Added
