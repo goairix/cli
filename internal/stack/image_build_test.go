@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"gopkg.in/yaml.v3"
 
@@ -345,5 +347,116 @@ func TestBuildWorkspaceImagesManifestFormatAndSelection(t *testing.T) {
 		gwRep.Targets[0].BuildArgs["BUILDER_IMAGE"] != "registry.internal/base/golang:1.26.11-alpine" ||
 		gwRep.Targets[0].BuildArgs["GO_IMAGE"] != "registry.internal/base/golang:1.26.11-alpine" {
 		t.Fatalf("unexpected gateway build target: %+v", gwRep.Targets)
+	}
+
+	// Unified batch timestamp across multiple services in one workspace build.
+	origNow := imageBuildNow
+	fixedNow := time.Date(2026, 12, 21, 12, 34, 56, 0, time.UTC)
+	ticks := 0
+	imageBuildNow = func() time.Time {
+		ticks++
+		return fixedNow.Add(time.Duration(ticks) * time.Second)
+	}
+	t.Cleanup(func() { imageBuildNow = origNow })
+	tsRep, err := BuildWorkspaceImages(t.Context(), ws, ImageBuildOptions{
+		Targets: []string{"user", "order"},
+		Tag:     "dev-{timestamp}",
+		DryRun:  true,
+	}, locale.English, &bytes.Buffer{})
+	if err != nil {
+		t.Fatalf("workspace build with timestamp rule failed: %v", err)
+	}
+	if len(tsRep.Targets) != 2 || tsRep.Targets[0].Tag != "dev-20261221123457" || tsRep.Targets[1].Tag != "dev-20261221123457" {
+		t.Fatalf("expected identical batch timestamp across services, got %+v", tsRep.Targets)
+	}
+}
+
+func TestImageTagGenerationRules(t *testing.T) {
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	t.Setenv("GIT_AUTHOR_NAME", "Tag Test")
+	t.Setenv("GIT_AUTHOR_EMAIL", "tag@example.org")
+	t.Setenv("GIT_COMMITTER_NAME", "Tag Test")
+	t.Setenv("GIT_COMMITTER_EMAIL", "tag@example.org")
+	t.Setenv("BUILD_NUM", "42")
+
+	repo := t.TempDir()
+	runGit := func(args ...string) string {
+		t.Helper()
+		cmd := exec.CommandContext(t.Context(), "git", args...)
+		cmd.Dir = repo
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	runGit("init", "-b", "feat/user-auth")
+	writeTestFile(t, filepath.Join(repo, "README.md"), "hello\n")
+	runGit("add", "README.md")
+	runGit("commit", "-m", "chore: init")
+	sha := runGit("rev-parse", "--short=7", "HEAD")
+	runGit("tag", "api/v0.1.0")
+	runGit("tag", "v1.4.0")
+
+	fixed := time.Date(2026, 12, 21, 9, 8, 7, 0, time.UTC)
+	tc := imageTagContext{now: fixed, workspace: "mall", service: "passport"}
+
+	cases := []struct {
+		rule string
+		want string
+	}{
+		{"", "latest"},
+		{"latest", "latest"},
+		{"v2.0.0-rc.1", "v2.0.0-rc.1"},
+		{"timestamp", "20261221090807"},
+		{"date", "20261221"},
+		{"unix", "1797844087"},
+		{"git-sha", sha},
+		{"git-tag", "v1.4.0"}, // prefers service release tag over api/v0.1.0
+		{"git-branch", "feat-user-auth"},
+		{"branch-sha", "feat-user-auth-" + sha},
+		{"timestamp-sha", "20261221090807-" + sha},
+		{"dev-{timestamp}", "dev-20261221090807"},
+		{"{branch}-{date}-{sha}{git-dirty}", "feat-user-auth-20261221-" + sha},
+		{"{workspace}-{service}-{time}", "mall-passport-090807"},
+		{"ci-{env:BUILD_NUM}-{sha}", "ci-42-" + sha},
+		{"ci-{env:UNSET_BUILD_VAR:-local}-{date}", "ci-local-20261221"},
+	}
+	for _, c := range cases {
+		t.Run(c.rule, func(t *testing.T) {
+			got, err := resolveImageTagWithContext(t.Context(), repo, c.rule, tc)
+			if err != nil {
+				t.Fatalf("resolve %q failed: %v", c.rule, err)
+			}
+			if got != c.want {
+				t.Fatalf("resolve %q = %q, want %q", c.rule, got, c.want)
+			}
+		})
+	}
+
+	// Dirty tree appends -dirty when {git-dirty} is used.
+	writeTestFile(t, filepath.Join(repo, "dirty.txt"), "x\n")
+	dirtyTag, err := resolveImageTagWithContext(t.Context(), repo, "dev-{sha}{git-dirty}", tc)
+	if err != nil || dirtyTag != "dev-"+sha+"-dirty" {
+		t.Fatalf("dirty tag = %q, %v; want dev-%s-dirty", dirtyTag, err, sha)
+	}
+
+	// Invalid rules and missing required env vars must fail clearly.
+	for _, bad := range []string{
+		"bad/tag",
+		"-leading-dash",
+		"dev-{unknown}",
+		"dev-{timestamp",
+		"dev-{}",
+		"dev-{env:123BAD}",
+		"has space",
+	} {
+		if err := ValidateImageTagRule(bad); err == nil {
+			t.Errorf("ValidateImageTagRule(%q) expected error", bad)
+		}
+	}
+	if _, err := resolveImageTagWithContext(t.Context(), repo, "ci-{env:DEFINITELY_MISSING_VAR}", tc); err == nil {
+		t.Fatal("expected error for unset required env placeholder")
 	}
 }

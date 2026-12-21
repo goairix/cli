@@ -27,13 +27,17 @@ goProxy: https://goproxy.cn,direct
 #    - 支持按服务或网关覆盖：services.<alias>.image / gateway.image
 #      可覆盖字段：{name, tag, dockerfile, platforms, builderImage, runtimeImage, alpineMirror, buildArgs}
 #    - 占位符支持：{registry}、{workspace}、{service}、{app}、{tag}
-#    - tag 支持字面量（如 v1.2.0）、latest、git-sha、git-tag
+#    - tag 支持：
+#      * 字面量（如 latest、v1.2.0）
+#      * 预设规则：timestamp / date / unix / git-sha / git-tag / git-branch / branch-sha / timestamp-sha
+#      * 组合模板：如 dev-{timestamp}、{branch}-{date}-{sha}{git-dirty}、ci-{env:BUILD_NUMBER:-local}
+#        可用占位符：{timestamp} {date} {time} {unix} {git-sha}/{sha} {git-tag} {git-branch}/{branch} {git-dirty} {service} {workspace} {env:VAR[:-default]}
 #    - platforms 留空默认使用构建机架构；支持 amd64/arm64/all 或 linux/amd64,linux/arm64
 # =============================================================================
 image:
   registry: registry.example.com/acme # 可选：镜像仓库前缀
   format: "{registry}/{workspace}-{service}:{tag}" # 可选：镜像命名格式模板
-  tag: latest                         # 可选：默认 latest；支持 git-sha / git-tag
+  tag: dev-{timestamp}                # 可选：默认 latest；支持预设规则与 {placeholder} 模板（同批次多服务共用同一时间戳）
   platforms:                          # 可选：默认构建机当前架构；多架构需配合 --push 或 --output
     - linux/amd64
   push: false                         # 可选：构建完成后是否自动推送

@@ -160,6 +160,8 @@ func writeCompletions(root string, words []string, out io.Writer) error {
 			if c.path != "build" && c.path != "stack build" {
 				candidates = []string{"shell", "env", "json"}
 			}
+		case "--tag":
+			candidates = []string{"branch-sha", "date", "git-branch", "git-sha", "git-tag", "latest", "timestamp", "timestamp-sha", "unix"}
 		case "--platform":
 			candidates = []string{"all", "amd64", "arm64", "linux/amd64", "linux/amd64,linux/arm64", "linux/arm64"}
 		case "--file":

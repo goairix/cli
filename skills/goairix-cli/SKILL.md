@@ -57,7 +57,7 @@ description: 用 goairix CLI 创建或扩展 Go 服务（DDD 模块、组件、P
 
 ### 剧本 F：构建容器镜像与私有仓库基础镜像
 1. **单服务构建**：先用 `goairix build --dry-run --json` 校验目标镜像名、架构、基础镜像参数与完整 `docker` 命令，再执行 `goairix build`（默认本机架构并加载到本地 Docker；多架构如 `--platform linux/amd64,linux/arm64` 或 `--platform all` 必须配合 `--push` 或 `--output <目录>`）。
-2. **工作区批量或按服务构建**：在 `goairix.stack.yaml` 的顶层 `image`（或 `services.<alias>.image` / `gateway.image`）配置 `registry`、`format`、`tag`（支持 `latest`/`git-sha`/`git-tag`）、`platforms`、`builderImage`、`runtimeImage`、`alpineMirror` 与 `buildArgs`；预览并构建：`goairix stack build [服务别名|gateway...] --dry-run --json` → `goairix stack build [目标...]`。
+2. **工作区批量或按服务构建**：在 `goairix.stack.yaml` 的顶层 `image`（或 `services.<alias>.image` / `gateway.image`）配置 `registry`、`format`、`tag`（支持字面量、预设 `timestamp`/`date`/`unix`/`git-sha`/`git-tag`/`git-branch`/`branch-sha`/`timestamp-sha`，或模板如 `dev-{timestamp}`、`{branch}-{date}-{sha}{git-dirty}`、`ci-{env:BUILD_NUMBER:-local}`；同批次多服务共用同一时间戳）、`platforms`、`builderImage`、`runtimeImage`、`alpineMirror` 与 `buildArgs`；预览并构建：`goairix stack build [服务别名|gateway...] --dry-run --json` → `goairix stack build [目标...]`。
 3. **私有仓库基础镜像覆盖**：临时替换构建/运行基础镜像或 Alpine 软件源时传 `--builder-image <镜像>`、`--runtime-image <镜像>`、`--alpine-mirror <镜像源>`（自动注入 `BUILDER_IMAGE` / `RUNTIME_IMAGE` / `ALPINE_MIRROR`，旧版网关自动回退 `deploy/docker/gateway.Dockerfile` 并兼容注入 `GO_IMAGE`）。
 4. **已有旧服务缺少 Dockerfile**：若报错缺少 `Dockerfile`，先运行 `goairix upgrade --dry-run` → `goairix upgrade` 同步最新模板，或通过 `--file <路径>` 指定自定义 Dockerfile。
 

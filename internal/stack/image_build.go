@@ -23,6 +23,9 @@ import (
 var (
 	platformRe    = regexp.MustCompile(`^[a-z0-9]+/[a-z0-9]+(/[a-z0-9]+)?$`)
 	placeholderRe = regexp.MustCompile(`\{([^}]*)\}`)
+	imageTagRe    = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$`)
+	envVarNameRe  = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+	imageBuildNow = time.Now
 )
 
 // ImageBuildOptions configures `goairix build` (standalone) and `goairix stack build` (workspace).
@@ -31,13 +34,13 @@ type ImageBuildOptions struct {
 	Image          string            // explicit repository/image override (standalone or single target)
 	Registry       string            // overrides workspace image.registry
 	Format         string            // overrides workspace image.format
-	Tag            string            // overrides tag (literal, git-sha, git-tag)
-	Platforms    []string          // overrides platforms (empty = manifest default or host arch)
-	Dockerfile   string            // overrides Dockerfile path relative to service directory
-	BuilderImage string            // overrides BUILDER_IMAGE base image build-arg
-	RuntimeImage string            // overrides RUNTIME_IMAGE base image build-arg
-	AlpineMirror string            // overrides ALPINE_MIRROR apk mirror build-arg
-	BuildArgs    map[string]string // extra --build-arg KEY=VAL overrides
+	Tag            string            // overrides tag (literal, preset rule, or {placeholder} template)
+	Platforms      []string          // overrides platforms (empty = manifest default or host arch)
+	Dockerfile     string            // overrides Dockerfile path relative to service directory
+	BuilderImage   string            // overrides BUILDER_IMAGE base image build-arg
+	RuntimeImage   string            // overrides RUNTIME_IMAGE base image build-arg
+	AlpineMirror   string            // overrides ALPINE_MIRROR apk mirror build-arg
+	BuildArgs      map[string]string // extra --build-arg KEY=VAL overrides
 	Push           bool              // push built image(s) to registry
 	PushExplicit   bool              // true when user explicitly passed --push or --push=false
 	OutputDir      string            // optional directory to export OCI tar archive(s)
@@ -157,8 +160,8 @@ func validateWorkspaceImageConfig(cfg *ImageConfig) error {
 	if err := ValidateImageFormat(cfg.Format); err != nil {
 		return err
 	}
-	if strings.ContainsAny(strings.TrimSpace(cfg.Tag), " \t\r\n") {
-		return locale.Errorf("image.tag %q must not contain whitespace", "image.tag %q 不能包含空白字符", cfg.Tag)
+	if err := ValidateImageTagRule(cfg.Tag); err != nil {
+		return locale.Errorf("image.tag: %w", "image.tag：%w", err)
 	}
 	if _, err := NormalizeImagePlatforms(cfg.Platforms); err != nil {
 		return err
@@ -185,8 +188,8 @@ func validateServiceImageOverride(field string, cfg *ServiceImageOverride) error
 	if strings.ContainsAny(strings.TrimSpace(cfg.Name), " \t\r\n") {
 		return locale.Errorf("%s.name %q must not contain whitespace", "%s.name %q 不能包含空白字符", field, cfg.Name)
 	}
-	if strings.ContainsAny(strings.TrimSpace(cfg.Tag), " \t\r\n") {
-		return locale.Errorf("%s.tag %q must not contain whitespace", "%s.tag %q 不能包含空白字符", field, cfg.Tag)
+	if err := ValidateImageTagRule(cfg.Tag); err != nil {
+		return locale.Errorf("%s.tag: %w", "%s.tag：%w", field, err)
 	}
 	if _, err := NormalizeImagePlatforms(cfg.Platforms); err != nil {
 		return err
@@ -283,31 +286,265 @@ func normalizeImageRepoCase(ref string) string {
 	return strings.ToLower(ref)
 }
 
-func resolveImageTag(ctx context.Context, dir, raw string) (string, error) {
+type imageTagContext struct {
+	now       time.Time
+	workspace string
+	service   string
+}
+
+func isPresetImageTagRule(lower string) bool {
+	switch lower {
+	case "latest", "timestamp", "date", "unix", "git-sha", "git-tag", "git-branch", "branch-sha", "timestamp-sha":
+		return true
+	default:
+		return false
+	}
+}
+
+func parseEnvTagPlaceholder(token string) (name, fallback string, hasFallback, ok bool) {
+	if !strings.HasPrefix(token, "env:") {
+		return "", "", false, false
+	}
+	rest := strings.TrimPrefix(token, "env:")
+	if idx := strings.Index(rest, ":-"); idx >= 0 {
+		name = rest[:idx]
+		fallback = rest[idx+2:]
+		hasFallback = true
+	} else {
+		name = rest
+	}
+	if !envVarNameRe.MatchString(name) {
+		return "", "", false, false
+	}
+	return name, fallback, hasFallback, true
+}
+
+// ValidateImageTagRule checks that an image tag rule (literal, preset, or {placeholder} template) is well-formed.
+func ValidateImageTagRule(raw string) error {
+	t := strings.TrimSpace(raw)
+	if t == "" {
+		return nil
+	}
+	if strings.ContainsAny(t, " \t\r\n") {
+		return locale.Errorf("image tag %q must not contain whitespace", "镜像标签 %q 不能包含空白字符", t)
+	}
+	if strings.Count(t, "{") != strings.Count(t, "}") {
+		return locale.Errorf("image tag rule %q has unbalanced braces", "镜像标签规则 %q 包含不匹配的花括号", t)
+	}
+	if !strings.Contains(t, "{") {
+		if isPresetImageTagRule(strings.ToLower(t)) {
+			return nil
+		}
+		return validateResolvedImageTag(t)
+	}
+	for _, m := range placeholderRe.FindAllStringSubmatch(t, -1) {
+		tok := m[1]
+		if strings.Contains(tok, "{") || tok == "" {
+			return locale.Errorf("image tag rule %q has an invalid placeholder {%s}", "镜像标签规则 %q 包含无效占位符 {%s}", t, tok)
+		}
+		switch strings.ToLower(tok) {
+		case "timestamp", "date", "time", "unix", "git-sha", "sha", "git-tag", "git-branch", "branch", "git-dirty", "service", "workspace":
+			continue
+		}
+		if _, _, _, ok := parseEnvTagPlaceholder(tok); ok {
+			continue
+		}
+		return locale.Errorf(
+			"unknown placeholder {%s} in image tag rule %q (supported: {timestamp}, {date}, {time}, {unix}, {git-sha}, {sha}, {git-tag}, {git-branch}, {branch}, {git-dirty}, {service}, {workspace}, {env:VAR})",
+			"镜像标签规则 %q 包含未知占位符 {%s}（支持：{timestamp}、{date}、{time}、{unix}、{git-sha}、{sha}、{git-tag}、{git-branch}、{branch}、{git-dirty}、{service}、{workspace}、{env:VAR}）",
+			tok, t,
+		)
+	}
+	return nil
+}
+
+func validateResolvedImageTag(tag string) error {
+	if !imageTagRe.MatchString(tag) {
+		return locale.Errorf(
+			"resolved image tag %q is not a valid OCI tag (must match [A-Za-z0-9_][A-Za-z0-9_.-]{0,127})",
+			"生成的镜像标签 %q 不符合 OCI 标签规范（须匹配 [A-Za-z0-9_][A-Za-z0-9_.-]{0,127}）",
+			tag,
+		)
+	}
+	return nil
+}
+
+func sanitizeTagSegment(raw string) string {
+	var b strings.Builder
+	b.Grow(len(raw))
+	lastDash := false
+	for _, r := range raw {
+		valid := (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '_' || r == '.' || r == '-'
+		if valid {
+			if r == '-' {
+				if lastDash {
+					continue
+				}
+				lastDash = true
+			} else {
+				lastDash = false
+			}
+			b.WriteRune(r)
+			continue
+		}
+		if !lastDash {
+			b.WriteByte('-')
+			lastDash = true
+		}
+	}
+	return strings.Trim(b.String(), "-.")
+}
+
+func resolveImageTagWithContext(ctx context.Context, dir, raw string, tc imageTagContext) (string, error) {
 	t := strings.TrimSpace(raw)
 	if t == "" {
 		return "latest", nil
 	}
-	if strings.ContainsAny(t, " \t\r\n") {
-		return "", locale.Errorf("invalid image tag %q", "无效的镜像标签 %q", t)
+	if err := ValidateImageTagRule(t); err != nil {
+		return "", err
 	}
-	switch strings.ToLower(t) {
-	case "git-sha":
-		if sha := gitShortSHA(ctx, dir); sha != "" {
-			return sha, nil
-		}
-		return "dev", nil
-	case "git-tag":
-		if tag := gitNearestTag(ctx, dir); tag != "" {
-			return tag, nil
-		}
-		if sha := gitShortSHA(ctx, dir); sha != "" {
-			return sha, nil
-		}
-		return "dev", nil
-	default:
-		return t, nil
+	now := tc.now
+	if now.IsZero() {
+		now = imageBuildNow()
 	}
+
+	var (
+		shaLoaded, tagLoaded, branchLoaded, dirtyLoaded bool
+		cachedSHA, cachedTag, cachedBranch              string
+		cachedDirty                                     bool
+	)
+	getSHA := func() string {
+		if !shaLoaded {
+			cachedSHA = gitShortSHA(ctx, dir)
+			shaLoaded = true
+		}
+		if cachedSHA == "" {
+			return "dev"
+		}
+		return cachedSHA
+	}
+	getTag := func() string {
+		if !tagLoaded {
+			cachedTag = gitNearestTag(ctx, dir)
+			tagLoaded = true
+		}
+		if cachedTag != "" {
+			if s := sanitizeTagSegment(cachedTag); s != "" {
+				return s
+			}
+		}
+		return getSHA()
+	}
+	getBranch := func() string {
+		if !branchLoaded {
+			cachedBranch = gitCurrentBranch(ctx, dir)
+			branchLoaded = true
+		}
+		if s := sanitizeTagSegment(cachedBranch); s != "" {
+			return s
+		}
+		return "dev"
+	}
+	getDirty := func() string {
+		if !dirtyLoaded {
+			cachedDirty = gitIsDirty(ctx, dir)
+			dirtyLoaded = true
+		}
+		if cachedDirty {
+			return "-dirty"
+		}
+		return ""
+	}
+
+	if !strings.Contains(t, "{") {
+		var resolved string
+		switch strings.ToLower(t) {
+		case "latest":
+			resolved = "latest"
+		case "timestamp":
+			resolved = now.Format("20060102150405")
+		case "date":
+			resolved = now.Format("20060102")
+		case "unix":
+			resolved = fmt.Sprintf("%d", now.Unix())
+		case "git-sha":
+			resolved = getSHA()
+		case "git-tag":
+			resolved = getTag()
+		case "git-branch":
+			resolved = getBranch()
+		case "branch-sha":
+			b := getBranch()
+			s := getSHA()
+			if b == "dev" && s == "dev" {
+				resolved = "dev"
+			} else {
+				resolved = b + "-" + s
+			}
+		case "timestamp-sha":
+			resolved = now.Format("20060102150405") + "-" + getSHA()
+		default:
+			resolved = t
+		}
+		if err := validateResolvedImageTag(resolved); err != nil {
+			return "", err
+		}
+		return resolved, nil
+	}
+
+	var resolveErr error
+	resolved := placeholderRe.ReplaceAllStringFunc(t, func(match string) string {
+		if resolveErr != nil {
+			return ""
+		}
+		tok := match[1 : len(match)-1]
+		switch strings.ToLower(tok) {
+		case "timestamp":
+			return now.Format("20060102150405")
+		case "date":
+			return now.Format("20060102")
+		case "time":
+			return now.Format("150405")
+		case "unix":
+			return fmt.Sprintf("%d", now.Unix())
+		case "git-sha", "sha":
+			return getSHA()
+		case "git-tag":
+			return getTag()
+		case "git-branch", "branch":
+			return getBranch()
+		case "git-dirty":
+			return getDirty()
+		case "service":
+			return sanitizeTagSegment(tc.service)
+		case "workspace":
+			return sanitizeTagSegment(tc.workspace)
+		}
+		if name, fallback, hasFallback, ok := parseEnvTagPlaceholder(tok); ok {
+			val := strings.TrimSpace(os.Getenv(name))
+			if val == "" {
+				if !hasFallback {
+					resolveErr = locale.Errorf(
+						"image tag rule %q requires environment variable %s to be set",
+						"镜像标签规则 %q 需要设置环境变量 %s",
+						t, name,
+					)
+					return ""
+				}
+				val = fallback
+			}
+			return sanitizeTagSegment(val)
+		}
+		return match
+	})
+	if resolveErr != nil {
+		return "", resolveErr
+	}
+	resolved = strings.Trim(resolved, "-.")
+	if err := validateResolvedImageTag(resolved); err != nil {
+		return "", err
+	}
+	return resolved, nil
 }
 
 func gitShortSHA(ctx context.Context, dir string) string {
@@ -323,17 +560,44 @@ func gitShortSHA(ctx context.Context, dir string) string {
 func gitNearestTag(ctx context.Context, dir string) string {
 	c, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
-	if out, err := exec.CommandContext(c, "git", "--no-optional-locks", "-C", dir, "describe", "--tags", "--exact-match").Output(); err == nil {
-		if s := strings.TrimSpace(string(out)); s != "" {
-			return s
-		}
-	}
-	if out, err := exec.CommandContext(c, "git", "--no-optional-locks", "-C", dir, "describe", "--tags", "--abbrev=0").Output(); err == nil {
-		if s := strings.TrimSpace(string(out)); s != "" {
-			return s
+	// Prefer service release tags over sub-module api/v* contract tags when both exist.
+	for _, args := range [][]string{
+		{"--no-optional-locks", "-C", dir, "describe", "--tags", "--exact-match", "--exclude", "api/*"},
+		{"--no-optional-locks", "-C", dir, "describe", "--tags", "--abbrev=0", "--exclude", "api/*"},
+		{"--no-optional-locks", "-C", dir, "describe", "--tags", "--exact-match"},
+		{"--no-optional-locks", "-C", dir, "describe", "--tags", "--abbrev=0"},
+	} {
+		if out, err := exec.CommandContext(c, "git", args...).Output(); err == nil {
+			if s := strings.TrimSpace(string(out)); s != "" {
+				return s
+			}
 		}
 	}
 	return ""
+}
+
+func gitCurrentBranch(ctx context.Context, dir string) string {
+	c, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(c, "git", "--no-optional-locks", "-C", dir, "rev-parse", "--abbrev-ref", "HEAD").Output()
+	if err != nil {
+		return ""
+	}
+	branch := strings.TrimSpace(string(out))
+	if branch == "" || branch == "HEAD" {
+		return ""
+	}
+	return branch
+}
+
+func gitIsDirty(ctx context.Context, dir string) bool {
+	c, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(c, "git", "--no-optional-locks", "-C", dir, "status", "--porcelain").Output()
+	if err != nil {
+		return false
+	}
+	return strings.TrimSpace(string(out)) != ""
 }
 
 func buildDockerCommand(target ImageBuildTarget) ([]string, error) {
@@ -507,6 +771,9 @@ func BuildServiceImage(ctx context.Context, serviceDir string, opts ImageBuildOp
 	if err := ValidateImageFormat(opts.Format); err != nil {
 		return ImageBuildReport{}, err
 	}
+	if err := ValidateImageTagRule(opts.Tag); err != nil {
+		return ImageBuildReport{}, err
+	}
 	absDir, err := canonicalPath(serviceDir)
 	if err != nil {
 		return ImageBuildReport{}, err
@@ -536,7 +803,10 @@ func BuildServiceImage(ctx context.Context, serviceDir string, opts ImageBuildOp
 		platforms = []string{HostLinuxPlatform()}
 	}
 
-	tag, err := resolveImageTag(ctx, absDir, opts.Tag)
+	tag, err := resolveImageTagWithContext(ctx, absDir, opts.Tag, imageTagContext{
+		now:     imageBuildNow(),
+		service: svcName,
+	})
 	if err != nil {
 		return ImageBuildReport{}, err
 	}
@@ -592,6 +862,9 @@ func BuildServiceImage(ctx context.Context, serviceDir string, opts ImageBuildOp
 // BuildWorkspaceImages builds container images for all or selected services (and optionally gateway) in a stack workspace.
 func BuildWorkspaceImages(ctx context.Context, root string, opts ImageBuildOptions, lang locale.Language, out io.Writer) (ImageBuildReport, error) {
 	if err := ValidateImageFormat(opts.Format); err != nil {
+		return ImageBuildReport{}, err
+	}
+	if err := ValidateImageTagRule(opts.Tag); err != nil {
 		return ImageBuildReport{}, err
 	}
 	root, err := checkStackDirectory(root)
@@ -685,6 +958,7 @@ func BuildWorkspaceImages(ctx context.Context, root string, opts ImageBuildOptio
 		}
 	}
 
+	buildTime := imageBuildNow()
 	targets := make([]ImageBuildTarget, 0, len(selectedAliases))
 	for _, alias := range selectedAliases {
 		var (
@@ -752,7 +1026,11 @@ func BuildWorkspaceImages(ctx context.Context, root string, opts ImageBuildOptio
 		if opts.Tag != "" {
 			rawTag = opts.Tag
 		}
-		tag, err := resolveImageTag(ctx, dir, rawTag)
+		tag, err := resolveImageTagWithContext(ctx, dir, rawTag, imageTagContext{
+			now:       buildTime,
+			workspace: m.Name,
+			service:   alias,
+		})
 		if err != nil {
 			return ImageBuildReport{}, err
 		}

@@ -275,10 +275,10 @@ gateway:
   discovery: registry    # registry | static（开启 etcd 时推荐 registry）
   configMode: etcd       # etcd | local（开启 etcd 时默认 etcd）
 
-image:                   # 可选：用于 `goairix stack build` 的镜像命名、架构与私有基础镜像配置
+image:                   # 可选：用于 `goairix stack build` 的镜像命名、标签规则、架构与私有基础镜像配置
   registry: harbor.corp.internal/shop
   format: "{registry}/{workspace}-{service}:{tag}"
-  tag: latest            # 支持字面量 / latest / git-sha / git-tag
+  tag: dev-{timestamp}   # 支持字面量、预设规则（timestamp/git-sha/branch-sha 等）或 {placeholder} 模板
   builderImage: harbor.corp.internal/base/golang:1.26.11-alpine
   runtimeImage: harbor.corp.internal/base/alpine:3.21
   alpineMirror: mirrors.aliyun.com
@@ -423,7 +423,24 @@ goairix build --platform linux/amd64,linux/arm64 --registry harbor.corp.internal
 goairix build --platform all --tag v1.0.0 --output ./dist/images
 ```
 
-> 架构支持简写：`amd64` → `linux/amd64`、`arm64` → `linux/arm64`、`all` → `linux/amd64,linux/arm64`。`--tag` 支持字面量、`latest`、`git-sha`（短提交哈希）和 `git-tag`（最近 Git 标签）。
+> 架构支持简写：`amd64` → `linux/amd64`、`arm64` → `linux/arm64`、`all` → `linux/amd64,linux/arm64`。
+
+### 标签生成规则（`image.tag` 与 `--tag`）
+
+日常开发、测试环境与 CI 流水线可直接使用内置预设或 `{占位符}` 组合模板（同一批 `goairix stack build` 中所有服务共享同一个构建时间戳，确保批量发布的标签一致；分支名、`env` 值与 `git-tag` 会自动清洗为合法 OCI 标签字符，且 `git-tag` 优先匹配服务发布标签、跳过 `api/v*` 契约子模块标签）：
+
+| 写法 | 类型 | 生成示例 |
+| --- | --- | --- |
+| `latest` / `v1.3.0` | 字面量 | `latest` / `v1.3.0` |
+| `timestamp` | 预设（本地时间 `YYYYMMDDHHmmss`） | `20261221123045` |
+| `date` / `unix` | 预设（日期 `YYYYMMDD` / Unix 秒） | `20261221` / `1797827445` |
+| `git-sha` / `git-tag` / `git-branch` | 预设（短哈希 / 最近标签 / 分支名） | `a1b2c3d` / `v1.3.0` / `feat-login` |
+| `branch-sha` / `timestamp-sha` | 组合预设 | `main-a1b2c3d` / `20261221123045-a1b2c3d` |
+| `dev-{timestamp}` | 自定义模板 | `dev-20261221123045` |
+| `{branch}-{date}-{sha}{git-dirty}` | 自定义模板（含脏工作区后缀 `-dirty`） | `feat-login-20261221-a1b2c3d-dirty` |
+| `ci-{env:BUILD_NUMBER:-local}-{sha}` | 环境变量模板（支持 `:-默认值`） | `ci-42-a1b2c3d` 或 `ci-local-a1b2c3d` |
+
+模板支持全部占位符：`{timestamp}`、`{date}`、`{time}`、`{unix}`、`{git-sha}` / `{sha}`、`{git-tag}`、`{git-branch}` / `{branch}`、`{git-dirty}`、`{service}`、`{workspace}`、`{env:VAR}` / `{env:VAR:-default}`。
 
 ### 工作区批量 / 按服务构建（`goairix stack build`）
 
