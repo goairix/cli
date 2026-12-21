@@ -1,7 +1,7 @@
 {
   "format": 3,
   "version": "v1.3.2",
-  "app_commit": "c2e4f590e2d3ce79704586be0395246923c67234",
+  "app_commit": "c6df8c94cd70495d871ef09152029bc5dad3da91",
   "catalog": {
     "components": {
       "config-center": {
