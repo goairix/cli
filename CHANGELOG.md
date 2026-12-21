@@ -2,6 +2,15 @@
 
 本项目遵循 [Semantic Versioning 2.0.0](https://semver.org/)，版本兼容承诺见 [docs/compatibility.md](docs/compatibility.md)。
 
+## [v1.3.1] - 2026-12-21
+
+### Added
+- **容器镜像标签生成规则引擎（`image.tag` 与 `--tag`）**：
+  - 支持内置预设规则：`datetime` / `timestamp`（年月日时分秒 `YYYYMMDDHHmmss`）、`date`（`YYYYMMDD`）、`unix`、`git-sha`、`git-tag`、`git-branch`、`branch-sha`、`datetime-sha`、`timestamp-sha`；
+  - 支持 `{占位符}` 组合模板（如 `dev-{datetime}`、`"{branch}-{date}-{sha}{git-dirty}"`、`ci-{env:BUILD_NUMBER:-local}-{sha}`），覆盖 `{datetime}`、`{timestamp}`、`{date}`、`{time}`、`{unix}`、`{git-sha}`/`{sha}`、`{git-tag}`、`{git-branch}`/`{branch}`、`{git-dirty}`、`{service}`、`{workspace}`、`{env:VAR[:-default]}`；
+  - 同一批 `goairix stack build` 中所有服务共享统一构建时间戳，分支名/环境变量/标签自动清洗为合法 OCI 标签字符，`git-tag` 优先匹配服务自身发布标签并跳过 `api/v*` 契约子模块标签，并在清单加载阶段严格校验未知占位符与非法标签；
+  - 同步补充 `--tag` 预设 Shell Tab 补全、配置示例、使用手册与 AI Skill 剧本。
+
 ## [v1.3.0] - 2026-12-20
 
 聚焦**单体与多微服务工作区容器镜像构建（含多架构 Buildx 与私有仓库基础镜像配置）**、**生产级多阶段 Dockerfile 模板**与 **`stack web` 实时基础设施拓扑连线**的功能版本。
