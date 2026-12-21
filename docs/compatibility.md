@@ -38,7 +38,7 @@
 | `goairix context --json` | `mode`, `root`, `workspace_root`, `cli`, `workspace`, `service`, `warnings` |
 | `goairix check --json` | `name`, `path`, `module`, `template_version`, `latest_template`, `template_up_to_date`, `skill_status`, `hooks_configured`, `golangci_present`, `goairix_deps`, `ddd_violations`, `local_replace_violations`, `placeholder_deps` |
 | `goairix proto status --json` | `alias`, `service_dir`, `api_module`, `latest_tag`, `latest_version`, `unreleased_commits`, `dirty` |
-| `goairix build --json` | `mode`, `dry_run`, `targets[].{alias,app_name,dir,dockerfile,image,tag,platforms,push,output_path,build_args,command,built,duration_ms}` |
+| `goairix build --json` | `mode`, `dry_run`, `targets[].{alias,app_name,dir,dockerfile,image,tag,platforms,push,output_path,build_args,secrets,ssh,command,built,duration_ms}` |
 | `goairix stack context --json` | `mode`, `root`, `workspace_root`, `cli`, `workspace.{status,routes,check,proto,components,agent_docs}`, `warnings` |
 | `goairix stack status --json` | `name`, `root`, `infra`, `gateway`, `services[]` |
 | `goairix stack routes --json` | `workspace`, `gateway_enabled`, `gateway_listen`, `gateway_route_prefix`, `gateway_discovery`, `gateway_config_mode`, `http_routes[]`, `endpoints[]`, `grpc_edges[]` |
@@ -48,7 +48,7 @@
 | `goairix stack go list --json` | `target_version`, `active_root`, `private_sdks[]`, `local_sdks[]` |
 | `goairix stack go env --format json` | `version`, `goroot`, `bin_dir`, `gotoolchain` |
 | `goairix stack env <alias\|gateway> --format json` | `alias`, `work_dir`, `config_path`, `args`, `ports`, `listen`, `env` |
-| `goairix stack build --json` | `mode`, `workspace`, `dry_run`, `targets[].{alias,app_name,dir,dockerfile,image,tag,platforms,push,output_path,build_args,command,built,duration_ms}` |
+| `goairix stack build --json` | `mode`, `workspace`, `dry_run`, `targets[].{alias,app_name,dir,dockerfile,image,tag,platforms,push,output_path,build_args,secrets,ssh,command,built,duration_ms}` |
 
 **兼容保证**：在 `v1.x` 内绝不删除或修改既有字段名称与数据类型；仅允许以向后兼容方式追加新字段（调用方应忽略未知字段）。
 

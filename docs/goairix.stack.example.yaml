@@ -25,7 +25,7 @@ goProxy: https://goproxy.cn,direct
 # =============================================================================
 # 0. 容器镜像构建配置（可选，用于 `goairix stack build [alias...]`）
 #    - 支持按服务或网关覆盖：services.<alias>.image / gateway.image
-#      可覆盖字段：{name, tag, dockerfile, platforms, builderImage, runtimeImage, alpineMirror, buildArgs}
+#      可覆盖字段：{name, tag, dockerfile, platforms, builderImage, runtimeImage, alpineMirror, buildArgs, secrets, ssh}
 #    - 占位符支持：{registry}、{workspace}、{service}、{app}、{tag}
 #    - tag 支持：
 #      * 字面量（如 latest、v1.2.0）
@@ -48,6 +48,11 @@ image:
   alpineMirror: mirrors.aliyun.com    # 可选：自定义 Alpine apk 镜像源（自动注入 ALPINE_MIRROR）
   buildArgs:                          # 可选：默认透传给 docker build 的 --build-arg
     APP_ENV: production
+  # secrets:                          # 可选：BuildKit --secret 列表（拉取私有 Go 模块零密钥残留；自动展开 ~ 与工作区相对路径）
+  #   - id=netrc,src=~/.netrc
+  #   - id=gh_token,env=GITHUB_TOKEN
+  # ssh:                              # 可选：BuildKit --ssh 列表（配合 Dockerfile RUN --mount=type=ssh 拉取私有仓库）
+  #   - default
 
 # =============================================================================
 # 1. 本地中间件底座（均为可选）

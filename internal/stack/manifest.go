@@ -55,6 +55,8 @@ type ImageConfig struct {
 	RuntimeImage string            `yaml:"runtimeImage,omitempty"` // custom runtime base image (e.g. registry.corp.com/library/alpine:3.21)
 	AlpineMirror string            `yaml:"alpineMirror,omitempty"` // optional Alpine apk mirror host (e.g. mirrors.aliyun.com)
 	BuildArgs    map[string]string `yaml:"buildArgs,omitempty"`    // default --build-arg key/value pairs
+	Secrets      []string          `yaml:"secrets,omitempty"`      // default BuildKit --secret specs (e.g. id=netrc,src=~/.netrc)
+	SSH          []string          `yaml:"ssh,omitempty"`          // default BuildKit --ssh specs (e.g. default or github=~/.ssh/id_ed25519)
 }
 
 // ServiceImageOverride allows per-service or gateway image customization in goairix.stack.yaml.
@@ -67,6 +69,8 @@ type ServiceImageOverride struct {
 	RuntimeImage string            `yaml:"runtimeImage,omitempty"` // per-service runtime base image override
 	AlpineMirror string            `yaml:"alpineMirror,omitempty"` // per-service Alpine apk mirror override
 	BuildArgs    map[string]string `yaml:"buildArgs,omitempty"`    // merged on top of workspace image.buildArgs
+	Secrets      []string          `yaml:"secrets,omitempty"`      // merged on top of workspace image.secrets (by id)
+	SSH          []string          `yaml:"ssh,omitempty"`          // merged on top of workspace image.ssh (by id)
 }
 
 // Infra declares optional local development infrastructure (single-node containers or external shared instances).

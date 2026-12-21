@@ -167,6 +167,20 @@ func parseImageBuildArgs(args []string, allowTargets bool, lang locale.Language,
 			}
 			opts.BuildArgs[strings.TrimSpace(k)] = val
 			i = next
+		case norm == "--secret" || strings.HasPrefix(norm, "--secret="):
+			v, next, err := readVal(i, norm, "--secret")
+			if err != nil {
+				return opts, err
+			}
+			opts.Secrets = append(opts.Secrets, v)
+			i = next
+		case norm == "--ssh" || strings.HasPrefix(norm, "--ssh="):
+			v, next, err := readVal(i, norm, "--ssh")
+			if err != nil {
+				return opts, err
+			}
+			opts.SSH = append(opts.SSH, v)
+			i = next
 		default:
 			return opts, errors.New(commandUsage(lang, cmdName))
 		}

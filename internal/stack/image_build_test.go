@@ -463,3 +463,118 @@ func TestImageTagGenerationRules(t *testing.T) {
 		t.Fatal("expected error for unset required env placeholder")
 	}
 }
+
+func TestImageBuildSecretsAndSSH(t *testing.T) {
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		t.Skip("no user home dir available")
+	}
+
+	ws := t.TempDir()
+	userDir := filepath.Join(ws, "user")
+	writeMinimalService(t, userDir, "user", "example.com/mall/user", []string{"http", "health"})
+	writeTestFile(t, filepath.Join(userDir, "Dockerfile"), "FROM alpine:3.21\n")
+
+	manifest := Manifest{
+		SchemaVersion: CurrentSchemaVersion,
+		Name:          "mall",
+		Image: &ImageConfig{
+			Registry: "registry.internal/mall",
+			Secrets:  []string{"id=netrc,src=~/.netrc", "id=local_cred,src=./local/cred.txt"},
+			SSH:      []string{"default"},
+		},
+		Services: map[string]Service{
+			"user": {
+				Path: "./user",
+				Image: &ServiceImageOverride{
+					Secrets: []string{"id=netrc,src=~/.custom-netrc", "id=gh_token,env=GITHUB_TOKEN"},
+					SSH:     []string{"github=~/.ssh/id_ed25519"},
+				},
+			},
+		},
+	}
+	raw, err := yaml.Marshal(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(ws, ManifestFile), raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	rep, err := BuildWorkspaceImages(t.Context(), ws, ImageBuildOptions{
+		Targets: []string{"user"},
+		Secrets: []string{"id=cli_sec,env=CI_JOB_TOKEN"},
+		SSH:     []string{"default=~/.ssh/custom_key"},
+		DryRun:  true,
+	}, locale.English, &bytes.Buffer{})
+	if err != nil {
+		t.Fatalf("workspace build with secrets/ssh failed: %v", err)
+	}
+	if len(rep.Targets) != 1 {
+		t.Fatalf("expected 1 target, got %d", len(rep.Targets))
+	}
+	tgt := rep.Targets[0]
+
+	// Using --secret or --ssh must switch host-arch local build to buildx build --load.
+	cmdStr := strings.Join(tgt.Command, " ")
+	if !strings.HasPrefix(cmdStr, "docker buildx build --platform ") || !strings.Contains(cmdStr, " --load ") {
+		t.Fatalf("expected buildx build --load when secrets/ssh set, got: %s", cmdStr)
+	}
+
+	// Verify ~ and relative path expansion + id-based override precedence (workspace < service < CLI).
+	canonWS, err := canonicalPath(ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantSecrets := []string{
+		"id=netrc,src=" + filepath.Join(home, ".custom-netrc"),
+		"id=local_cred,src=" + filepath.Join(canonWS, "local", "cred.txt"),
+		"id=gh_token,env=GITHUB_TOKEN",
+		"id=cli_sec,env=CI_JOB_TOKEN",
+	}
+	if !slices.Equal(tgt.Secrets, wantSecrets) {
+		t.Fatalf("secrets = %v, want %v", tgt.Secrets, wantSecrets)
+	}
+	wantSSH := []string{
+		"default=" + filepath.Join(home, ".ssh", "custom_key"),
+		"github=" + filepath.Join(home, ".ssh", "id_ed25519"),
+	}
+	if !slices.Equal(tgt.SSH, wantSSH) {
+		t.Fatalf("ssh = %v, want %v", tgt.SSH, wantSSH)
+	}
+	for _, s := range wantSecrets {
+		if !strings.Contains(cmdStr, "--secret "+s) {
+			t.Errorf("command missing --secret %s:\n%s", s, cmdStr)
+		}
+	}
+	for _, s := range wantSSH {
+		if !strings.Contains(cmdStr, "--ssh "+s) {
+			t.Errorf("command missing --ssh %s:\n%s", s, cmdStr)
+		}
+	}
+
+	// Standalone BuildServiceImage also passes through --secret and --ssh.
+	soloRep, err := BuildServiceImage(t.Context(), userDir, ImageBuildOptions{
+		Secrets: []string{"id=netrc,src=~/.netrc"},
+		SSH:     []string{"default"},
+		DryRun:  true,
+	}, locale.English, &bytes.Buffer{})
+	if err != nil {
+		t.Fatalf("standalone build with secrets/ssh failed: %v", err)
+	}
+	if len(soloRep.Targets) != 1 || len(soloRep.Targets[0].Secrets) != 1 || len(soloRep.Targets[0].SSH) != 1 {
+		t.Fatalf("unexpected standalone target: %+v", soloRep.Targets)
+	}
+
+	// Invalid secret / ssh specs must fail validation.
+	for _, bad := range []string{"", "src=~/.netrc", "id=,src=~/.netrc", "id=netrc,badfield"} {
+		if _, _, err := normalizeBuildSecretSpec(bad, ""); err == nil {
+			t.Errorf("normalizeBuildSecretSpec(%q) expected error", bad)
+		}
+	}
+	for _, bad := range []string{"", "=~/.ssh/id_rsa", "bad spec", "default=~/.ssh/a,"} {
+		if _, _, err := normalizeBuildSSHSpec(bad, ""); err == nil {
+			t.Errorf("normalizeBuildSSHSpec(%q) expected error", bad)
+		}
+	}
+}

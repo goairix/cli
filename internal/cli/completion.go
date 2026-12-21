@@ -162,6 +162,8 @@ func writeCompletions(root string, words []string, out io.Writer) error {
 			}
 		case "--tag":
 			candidates = []string{"branch-sha", "date", "datetime", "datetime-sha", "git-branch", "git-sha", "git-tag", "latest", "timestamp", "timestamp-sha", "unix"}
+		case "--ssh":
+			candidates = []string{"default"}
 		case "--platform":
 			candidates = []string{"all", "amd64", "arm64", "linux/amd64", "linux/amd64,linux/arm64", "linux/arm64"}
 		case "--file":

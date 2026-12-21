@@ -32,7 +32,7 @@ goairix help
 | 服务根目录 | `goairix proto new <name> [--dry-run] [--no-gen]` | 创建符合 Buf 规范的 gRPC Proto 契约并自动生成代码 |
 | 服务根目录 | `goairix proto status [--json]` / `release [patch\|minor\|major\|vX.Y.Z]` | 查看契约版本状态；自动 `buf lint` + `buf breaking` 检查并打 `api/vX.Y.Z` 标签 |
 | 服务根目录 | `goairix dev [--config <path>] [--no-watch]` | 本机热重载运行当前服务 |
-| 服务根目录 | `goairix build [--tag <tag>] [--platform <list>] [--registry <prefix>] [--format <tpl>] [--builder-image <img>] [--runtime-image <img>] [--alpine-mirror <host>] [--push] [--output <dir>] [--dry-run] [--json]` | 构建当前服务容器镜像（默认本机架构，支持单/多架构 Buildx 与私有基础镜像覆盖） |
+| 服务根目录 | `goairix build [--tag <tag>] [--platform <list>] [--registry <prefix>] [--format <tpl>] [--builder-image <img>] [--runtime-image <img>] [--alpine-mirror <host>] [--secret <spec>] [--ssh <spec>] [--push] [--output <dir>] [--dry-run] [--json]` | 构建当前服务容器镜像（默认本机架构，支持多架构 Buildx、私有基础镜像与 `--secret`/`--ssh` 私有依赖鉴权） |
 | 服务根目录 | `goairix gen` | 统一执行 Buf Proto（若启用 `grpc-server`）与 Wire 代码生成 |
 | 服务根目录 | `goairix check [--staged] [--json]` | 检查 DDD 分层红线、禁止跨仓库 `go.mod replace`（`--staged` 已接入 `pre-commit`）、模板与规范状态 |
 | stack 的父目录 | `goairix stack init <name> [--go-version <ver>] [--go-module-prefix <prefix>] [--go-proxy <url>] [--infra <list>] [--database <name>]` | 创建本地多微服务开发工作区清单（`schemaVersion: 2`）与工作区 `AGENTS.md`/`GEMINI.md`/`CLAUDE.md` |
@@ -57,7 +57,7 @@ goairix help
 | stack 根目录 | `goairix stack shell <postgres\|mysql\|redis> [alias]` | 直接进入本地中间件交互终端（自动选库） |
 | stack 根目录 | `goairix stack env <alias\|gateway> [--format shell\|env\|json]` | 输出供本机独立运行或 IDE 断点调试使用的参数和环境变量 |
 | stack 根目录 | `goairix stack test\|lint\|gen [alias...]` | 批量对工作区全部或指定服务运行测试、Lint 或代码生成 |
-| stack 根目录 | `goairix stack build [alias...] [--tag <tag>] [--platform <list>] [--builder-image <img>] [--runtime-image <img>] [--alpine-mirror <host>] [--push] [--output <dir>] [--dry-run] [--json]` | 构建工作区全部或指定服务/网关容器镜像（支持 `goairix.stack.yaml` 中 `image` 命名格式、架构与私有基础镜像配置） |
+| stack 根目录 | `goairix stack build [alias...] [--tag <tag>] [--platform <list>] [--builder-image <img>] [--runtime-image <img>] [--alpine-mirror <host>] [--secret <spec>] [--ssh <spec>] [--push] [--output <dir>] [--dry-run] [--json]` | 构建工作区全部或指定服务/网关容器镜像（支持 `goairix.stack.yaml` 中 `image` 命名格式、架构、私有基础镜像与 `--secret`/`--ssh` 配置） |
 | stack 根目录 | `goairix stack check [--json]` | 全工作区巡检 DDD 分层合规性、模板版本与 `goairix/*` 依赖漂移 |
 | stack 根目录 | `goairix stack upgrade [alias...] [--dry-run]` | 批量将工作区内服务安全升级到最新对齐 `app` 的模板 |
 | stack 根目录 | `goairix stack deps sync [alias...] [--dry-run]` | 统一对齐工作区内全部服务的 `github.com/goairix/*` 依赖版本 |
@@ -458,9 +458,13 @@ image:
   alpineMirror: mirrors.aliyun.com
   buildArgs:
     APP_ENV: production
+  secrets:                          # 可选：BuildKit --secret（用于拉取私有 Go 模块，自动展开 ~ 与工作区相对路径）
+    - id=netrc,src=~/.netrc
+  ssh:                              # 可选：BuildKit --ssh（透传本机 SSH Agent 或指定私钥）
+    - default
 ```
 
-单个服务或网关可通过 `services.<alias>.image` / `gateway.image` 覆盖 `name`、`tag`、`dockerfile`、`platforms`、`builderImage`、`runtimeImage`、`alpineMirror` 与 `buildArgs`。未显式指定 `gateway.image.dockerfile` 且根目录暂无 `Dockerfile` 时，CLI 会自动回退到旧版网关的 `deploy/docker/gateway.Dockerfile` 并同时注入 `GO_IMAGE` 与 `BUILDER_IMAGE`。
+单个服务或网关可通过 `services.<alias>.image` / `gateway.image` 覆盖 `name`、`tag`、`dockerfile`、`platforms`、`builderImage`、`runtimeImage`、`alpineMirror`、`buildArgs`、`secrets`（按 `id` 合并覆盖）与 `ssh`（按 `id` 合并覆盖）。配置 `secrets` / `ssh` 或传入 `--secret` / `--ssh` 时，CLI 会自动使用 `docker buildx build`（单架构附带 `--load`，并注入 `DOCKER_BUILDKIT=1`），构建镜像中零密钥残留。未显式指定 `gateway.image.dockerfile` 且根目录暂无 `Dockerfile` 时，CLI 会自动回退到旧版网关的 `deploy/docker/gateway.Dockerfile` 并同时注入 `GO_IMAGE` 与 `BUILDER_IMAGE`。
 
 ```sh
 # 构建工作区全部服务（若网关已检出且包含 Dockerfile，也会自动纳入）

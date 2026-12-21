@@ -41,6 +41,8 @@ type ImageBuildOptions struct {
 	RuntimeImage   string            // overrides RUNTIME_IMAGE base image build-arg
 	AlpineMirror   string            // overrides ALPINE_MIRROR apk mirror build-arg
 	BuildArgs      map[string]string // extra --build-arg KEY=VAL overrides
+	Secrets        []string          // extra BuildKit --secret specs (e.g. id=netrc,src=~/.netrc)
+	SSH            []string          // extra BuildKit --ssh specs (e.g. default)
 	Push           bool              // push built image(s) to registry
 	PushExplicit   bool              // true when user explicitly passed --push or --push=false
 	OutputDir      string            // optional directory to export OCI tar archive(s)
@@ -61,6 +63,8 @@ type ImageBuildTarget struct {
 	Push       bool              `json:"push,omitempty"`
 	OutputPath string            `json:"output_path,omitempty"`
 	BuildArgs  map[string]string `json:"build_args,omitempty"`
+	Secrets    []string          `json:"secrets,omitempty"`
+	SSH        []string          `json:"ssh,omitempty"`
 	Command    []string          `json:"command"`
 	Built      bool              `json:"built"`
 	DurationMS int64             `json:"duration_ms,omitempty"`
@@ -178,6 +182,16 @@ func validateWorkspaceImageConfig(cfg *ImageConfig) error {
 	if strings.ContainsAny(strings.TrimSpace(cfg.AlpineMirror), " \t\r\n") {
 		return locale.Errorf("image.alpineMirror %q must not contain whitespace", "image.alpineMirror %q 不能包含空白字符", cfg.AlpineMirror)
 	}
+	for _, s := range cfg.Secrets {
+		if _, _, err := normalizeBuildSecretSpec(s, ""); err != nil {
+			return locale.Errorf("image.secrets: %w", "image.secrets：%w", err)
+		}
+	}
+	for _, s := range cfg.SSH {
+		if _, _, err := normalizeBuildSSHSpec(s, ""); err != nil {
+			return locale.Errorf("image.ssh: %w", "image.ssh：%w", err)
+		}
+	}
 	return nil
 }
 
@@ -205,6 +219,16 @@ func validateServiceImageOverride(field string, cfg *ServiceImageOverride) error
 	}
 	if strings.ContainsAny(strings.TrimSpace(cfg.AlpineMirror), " \t\r\n") {
 		return locale.Errorf("%s.alpineMirror %q must not contain whitespace", "%s.alpineMirror %q 不能包含空白字符", field, cfg.AlpineMirror)
+	}
+	for _, s := range cfg.Secrets {
+		if _, _, err := normalizeBuildSecretSpec(s, ""); err != nil {
+			return locale.Errorf("%s.secrets: %w", "%s.secrets：%w", field, err)
+		}
+	}
+	for _, s := range cfg.SSH {
+		if _, _, err := normalizeBuildSSHSpec(s, ""); err != nil {
+			return locale.Errorf("%s.ssh: %w", "%s.ssh：%w", field, err)
+		}
 	}
 	return nil
 }
@@ -630,6 +654,8 @@ func buildDockerCommand(target ImageBuildTarget) ([]string, error) {
 		args = append(args, "buildx", "build", "--platform", platforms[0], "--output", "type=oci,dest="+filepath.ToSlash(target.OutputPath))
 	case platforms[0] != hostPlatform:
 		args = append(args, "buildx", "build", "--platform", platforms[0], "--load")
+	case len(target.Secrets) > 0 || len(target.SSH) > 0:
+		args = append(args, "buildx", "build", "--platform", platforms[0], "--load")
 	default:
 		args = append(args, "build", "--platform", platforms[0])
 	}
@@ -644,8 +670,157 @@ func buildDockerCommand(target ImageBuildTarget) ([]string, error) {
 			args = append(args, "--build-arg", k+"="+target.BuildArgs[k])
 		}
 	}
+	for _, sec := range target.Secrets {
+		args = append(args, "--secret", sec)
+	}
+	for _, sshSpec := range target.SSH {
+		args = append(args, "--ssh", sshSpec)
+	}
 	args = append(args, ".")
 	return args, nil
+}
+
+type buildSpecLayer struct {
+	specs   []string
+	baseDir string
+}
+
+func expandPathWithHome(raw, baseDir string) string {
+	p := strings.TrimSpace(raw)
+	if p == "" {
+		return ""
+	}
+	if p == "~" || strings.HasPrefix(p, "~/") || strings.HasPrefix(p, "~\\") {
+		if home, err := os.UserHomeDir(); err == nil && home != "" {
+			if p == "~" {
+				p = home
+			} else {
+				p = filepath.Join(home, p[2:])
+			}
+		}
+	} else if baseDir != "" && !filepath.IsAbs(p) {
+		p = filepath.Join(baseDir, p)
+	}
+	return filepath.Clean(p)
+}
+
+func normalizeBuildSecretSpec(raw, baseDir string) (string, string, error) {
+	s := strings.TrimSpace(raw)
+	if s == "" || strings.ContainsAny(s, "\r\n") {
+		return "", "", locale.Errorf("invalid --secret %q (expected e.g. id=netrc,src=~/.netrc)", "无效的 --secret %q（示例：id=netrc,src=~/.netrc）", raw)
+	}
+	parts := strings.Split(s, ",")
+	var (
+		id  string
+		out = make([]string, 0, len(parts))
+	)
+	for _, part := range parts {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			return "", "", locale.Errorf("invalid --secret %q (empty field)", "无效的 --secret %q（存在空字段）", raw)
+		}
+		k, v, ok := strings.Cut(part, "=")
+		k = strings.TrimSpace(k)
+		v = strings.TrimSpace(v)
+		if !ok || k == "" || v == "" {
+			return "", "", locale.Errorf("invalid --secret %q (expected key=value fields, e.g. id=netrc,src=~/.netrc)", "无效的 --secret %q（需要 key=value 字段，示例：id=netrc,src=~/.netrc）", raw)
+		}
+		switch strings.ToLower(k) {
+		case "id":
+			id = v
+			out = append(out, "id="+v)
+		case "src", "source":
+			out = append(out, k+"="+expandPathWithHome(v, baseDir))
+		default:
+			out = append(out, k+"="+v)
+		}
+	}
+	if id == "" {
+		return "", "", locale.Errorf("invalid --secret %q: missing id=<name>", "无效的 --secret %q：缺少 id=<名称>", raw)
+	}
+	return id, strings.Join(out, ","), nil
+}
+
+func normalizeBuildSSHSpec(raw, baseDir string) (string, string, error) {
+	s := strings.TrimSpace(raw)
+	if s == "" || strings.ContainsAny(s, " \t\r\n") {
+		return "", "", locale.Errorf("invalid --ssh %q (expected e.g. default or github=~/.ssh/id_ed25519)", "无效的 --ssh %q（示例：default 或 github=~/.ssh/id_ed25519）", raw)
+	}
+	id, rhs, hasEq := strings.Cut(s, "=")
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return "", "", locale.Errorf("invalid --ssh %q: missing ssh id", "无效的 --ssh %q：缺少 ssh 标识", raw)
+	}
+	if !hasEq {
+		return id, id, nil
+	}
+	if rhs == "" {
+		return id, id + "=", nil
+	}
+	items := strings.Split(rhs, ",")
+	expanded := make([]string, 0, len(items))
+	for _, item := range items {
+		item = strings.TrimSpace(item)
+		if item == "" {
+			return "", "", locale.Errorf("invalid --ssh %q: empty key/socket path", "无效的 --ssh %q：密钥或 socket 路径为空", raw)
+		}
+		expanded = append(expanded, expandPathWithHome(item, baseDir))
+	}
+	return id, id + "=" + strings.Join(expanded, ","), nil
+}
+
+func mergeBuildSecrets(layers ...buildSpecLayer) ([]string, error) {
+	var (
+		order []string
+		byID  = map[string]string{}
+	)
+	for _, layer := range layers {
+		for _, raw := range layer.specs {
+			id, norm, err := normalizeBuildSecretSpec(raw, layer.baseDir)
+			if err != nil {
+				return nil, err
+			}
+			if _, exists := byID[id]; !exists {
+				order = append(order, id)
+			}
+			byID[id] = norm
+		}
+	}
+	if len(order) == 0 {
+		return nil, nil
+	}
+	out := make([]string, 0, len(order))
+	for _, id := range order {
+		out = append(out, byID[id])
+	}
+	return out, nil
+}
+
+func mergeBuildSSH(layers ...buildSpecLayer) ([]string, error) {
+	var (
+		order []string
+		byID  = map[string]string{}
+	)
+	for _, layer := range layers {
+		for _, raw := range layer.specs {
+			id, norm, err := normalizeBuildSSHSpec(raw, layer.baseDir)
+			if err != nil {
+				return nil, err
+			}
+			if _, exists := byID[id]; !exists {
+				order = append(order, id)
+			}
+			byID[id] = norm
+		}
+	}
+	if len(order) == 0 {
+		return nil, nil
+	}
+	out := make([]string, 0, len(order))
+	for _, id := range order {
+		out = append(out, byID[id])
+	}
+	return out, nil
 }
 
 // noCacheMarker is encoded inside buildDockerCommandWithOptions to keep ImageBuildTarget JSON clean.
@@ -826,6 +1001,14 @@ func BuildServiceImage(ctx context.Context, serviceDir string, opts ImageBuildOp
 		baseImageBuildArgs(opts.BuilderImage, opts.RuntimeImage, opts.AlpineMirror, df),
 		opts.BuildArgs,
 	)
+	secrets, err := mergeBuildSecrets(buildSpecLayer{specs: opts.Secrets, baseDir: absDir})
+	if err != nil {
+		return ImageBuildReport{}, err
+	}
+	sshSpecs, err := mergeBuildSSH(buildSpecLayer{specs: opts.SSH, baseDir: absDir})
+	if err != nil {
+		return ImageBuildReport{}, err
+	}
 
 	target := ImageBuildTarget{
 		Alias:      svcName,
@@ -838,6 +1021,8 @@ func BuildServiceImage(ctx context.Context, serviceDir string, opts ImageBuildOp
 		Push:       opts.Push,
 		OutputPath: outPath,
 		BuildArgs:  buildArgs,
+		Secrets:    secrets,
+		SSH:        sshSpecs,
 	}
 	cmdArgs, err := buildDockerCommandWithOptions(target, opts.NoCache)
 	if err != nil {
@@ -1065,10 +1250,14 @@ func BuildWorkspaceImages(ctx context.Context, root string, opts ImageBuildOptio
 		var (
 			svcBuildArgs   map[string]string
 			svcBaseImgArgs map[string]string
+			svcSecrets     []string
+			svcSSH         []string
 		)
 		if override != nil {
 			svcBuildArgs = override.BuildArgs
 			svcBaseImgArgs = baseImageBuildArgs(override.BuilderImage, override.RuntimeImage, override.AlpineMirror, df)
+			svcSecrets = override.Secrets
+			svcSSH = override.SSH
 		}
 		mergedArgs := mergeBuildArgs(
 			m.GoProxy,
@@ -1079,6 +1268,22 @@ func BuildWorkspaceImages(ctx context.Context, root string, opts ImageBuildOptio
 			baseImageBuildArgs(opts.BuilderImage, opts.RuntimeImage, opts.AlpineMirror, df),
 			opts.BuildArgs,
 		)
+		mergedSecrets, err := mergeBuildSecrets(
+			buildSpecLayer{specs: wsCfg.Secrets, baseDir: root},
+			buildSpecLayer{specs: svcSecrets, baseDir: root},
+			buildSpecLayer{specs: opts.Secrets, baseDir: root},
+		)
+		if err != nil {
+			return ImageBuildReport{}, locale.Errorf("%s: %w", "%s：%w", alias, err)
+		}
+		mergedSSH, err := mergeBuildSSH(
+			buildSpecLayer{specs: wsCfg.SSH, baseDir: root},
+			buildSpecLayer{specs: svcSSH, baseDir: root},
+			buildSpecLayer{specs: opts.SSH, baseDir: root},
+		)
+		if err != nil {
+			return ImageBuildReport{}, locale.Errorf("%s: %w", "%s：%w", alias, err)
+		}
 
 		t := ImageBuildTarget{
 			Alias:      alias,
@@ -1091,6 +1296,8 @@ func BuildWorkspaceImages(ctx context.Context, root string, opts ImageBuildOptio
 			Push:       push,
 			OutputPath: outPath,
 			BuildArgs:  mergedArgs,
+			Secrets:    mergedSecrets,
+			SSH:        mergedSSH,
 		}
 		cmdArgs, err := buildDockerCommandWithOptions(t, opts.NoCache)
 		if err != nil {
@@ -1139,6 +1346,9 @@ func executeImageBuildTargets(ctx context.Context, report *ImageBuildReport, lan
 		start := time.Now()
 		cmd := exec.CommandContext(ctx, t.Command[0], t.Command[1:]...)
 		cmd.Dir = t.Dir
+		if (len(t.Secrets) > 0 || len(t.SSH) > 0) && os.Getenv("DOCKER_BUILDKIT") == "" {
+			cmd.Env = append(os.Environ(), "DOCKER_BUILDKIT=1")
+		}
 		cmd.Stdout = streamOut
 		cmd.Stderr = streamOut
 		if err := cmd.Run(); err != nil {

@@ -416,7 +416,7 @@ func TestJSONContracts(t *testing.T) {
 		}
 		assertSubObjectKeys(t, targets[0], "targets[0]",
 			[]string{"alias", "dir", "dockerfile", "image", "tag", "platforms", "command", "built"},
-			[]string{"app_name", "push", "output_path", "build_args", "duration_ms"},
+			[]string{"app_name", "push", "output_path", "build_args", "secrets", "ssh", "duration_ms"},
 		)
 	})
 
@@ -438,7 +438,7 @@ func TestJSONContracts(t *testing.T) {
 		}
 		assertSubObjectKeys(t, targets[0], "targets[0]",
 			[]string{"alias", "dir", "dockerfile", "image", "tag", "platforms", "command", "built"},
-			[]string{"app_name", "push", "output_path", "build_args", "duration_ms"},
+			[]string{"app_name", "push", "output_path", "build_args", "secrets", "ssh", "duration_ms"},
 		)
 	})
 }
