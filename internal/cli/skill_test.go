@@ -143,6 +143,22 @@ func TestBundledSkillCoversAllCommandsAndComponents(t *testing.T) {
 			t.Errorf("component alias %q is not documented in bundled goairix-cli skill", alias)
 		}
 	}
+
+	// Verify generated service AGENTS.md explicitly guides AI Agents to use the bundled CLI skill.
+	proj, err := scaffold.NewProject(pack, "demo", "example.com/team/demo", []string{"http", "health"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rendered, err := pack.Render(proj)
+	if err != nil {
+		t.Fatal(err)
+	}
+	agentsDoc := string(rendered["AGENTS.md"].Data)
+	for _, want := range []string{".agents/skills/goairix-cli/SKILL.md", "goairix context --json", "goairix skill install --update"} {
+		if !strings.Contains(agentsDoc, want) {
+			t.Errorf("rendered service AGENTS.md missing %q", want)
+		}
+	}
 }
 
 func TestSkillInstallRejectsEmptyDirectory(t *testing.T) {

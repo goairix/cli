@@ -212,6 +212,7 @@ func renderWorkspaceAgentDoc(m Manifest, rows []agentServiceRow, edges []agentGR
 	sb.WriteString("- Proto 契约版本管理：修改某服务的 `.proto` 后先执行 `goairix stack gen <alias>`；合入主干或发版前在提供方服务执行 `goairix proto release` 打 `api/vX.Y.Z` 标签，再在工作区运行 `goairix stack proto sync` 更新调用方 `go.mod` 版本。\n")
 	sb.WriteString("- 同步拓扑文档：如果手动编辑了 `goairix.stack.yaml`，执行 `goairix stack sync` 即可刷新上方自动维护的拓扑块。\n\n")
 	sb.WriteString("## AI Agent 开发与联调守则\n\n")
+	sb.WriteString("- **优先遵循 Goairix CLI 技能**：执行任何脚手架、联调、巡检、升级或镜像构建任务前，先读取并遵循工作区内置技能 [`.agents/skills/goairix-cli/SKILL.md`](.agents/skills/goairix-cli/SKILL.md)（及同目录 `references/` 深度参考手册；若落后可执行 `goairix skill install --update` 同步）。\n")
 	sb.WriteString("- **先读快照再动手**：优先运行 `goairix context --json`（或 `goairix stack context --json`），一次获取工作区运行状态、路由、gRPC 调用边、各服务组件、Proto 契约状态与架构告警，无需多次拼凑只读命令。\n")
 	sb.WriteString("- **非交互防阻塞红线**：在无 TTY 的自动化环境或 Agent 工具调用中，**禁止直接前台运行**会阻塞/占用终端的交互命令（`stack dash`、`stack web`、`stack up --watch`、`stack logs -f`、`stack shell`、`goairix dev`）；改用 `goairix context --json`、`stack status/routes/check --json`、`stack logs <target> --tail 100`、`stack open --no-browser` 与 `--dry-run`。\n")
 	sb.WriteString("- **禁止手改自动生成物**：`go.work`、`.goairix/`、`internal/di/wire_gen.go`、`api/generated/` 及上方 `goairix:topology` 标记块均由工具维护，修改源码或清单后应运行对应生成/同步命令。\n")

@@ -1,11 +1,11 @@
-# app c6df8c94cd70495d871ef09152029bc5dad3da91
+# app af4e3a6f1cb95742a72681211c08e595692a3275
 # git blob | selection (or reason for replacement) | comparison | app path
 4a27900d955c09aebb767b393e4ae94a80db4e6e	base	blob	.dockerignore
 53af66386fc92d5df48d28ac29e1ec52998ff3d4	base	path	.env.example
 0fd271daac94a7fecabdb5778b68a0f88e73cbea	base	path	.gitattributes
 cf3670691283acf9fd93006ef92ea4401776599c	base	path	.gitignore
 85fa40cd77d609619976a407463807394cb90b33	base	blob	.golangci.yml
-ab6676ac8d7a57875f09ad61063b550a59e8494c	base	path	AGENTS.md
+7f5dc02d4a5e23dbf5b8d0e80bbf34f900078281	base	path	AGENTS.md
 05ef66ed82138068aa74c9375a600c673470747b	base	path	Dockerfile
 285e0f5b36b49281317758e0d5b7c48b034eeb66	base	blob	GEMINI.md
 f68588caeccaaebd096549d08b0e53df18b3f1cd	base	blob	LICENSE

@@ -49,7 +49,7 @@ func TestWorkspaceAgentDocsLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"# agent 工作区指南", agentTopologyStart, agentTopologyEnd, "etcd-manager", "postgres", "redis", "暂未注册业务服务", "AI Agent 开发与联调守则", "goairix context --json", "禁止手改自动生成物"} {
+	for _, want := range []string{"# agent 工作区指南", agentTopologyStart, agentTopologyEnd, "etcd-manager", "postgres", "redis", "暂未注册业务服务", "AI Agent 开发与联调守则", ".agents/skills/goairix-cli/SKILL.md", "goairix context --json", "禁止手改自动生成物"} {
 		if !strings.Contains(string(initial), want) {
 			t.Errorf("initial AGENTS.md missing %q", want)
 		}
