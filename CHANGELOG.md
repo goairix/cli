@@ -2,6 +2,17 @@
 
 本项目遵循 [Semantic Versioning 2.0.0](https://semver.org/)，版本兼容承诺见 [docs/compatibility.md](docs/compatibility.md)。
 
+## [v1.3.4] - 2026-12-22
+
+### Added
+- **全面升级内嵌 AI Agent 技能 `goairix-cli` 为三层渐进式披露结构（`SKILL.md` + `references/`）**：
+  - 精炼主指南 [skills/goairix-cli/SKILL.md](skills/goairix-cli/SKILL.md)（201 行），强化中英双语触发描述、单服务/多微服务心智模型、非交互阻塞安全红线、9 条高频踩坑速避、任务路由表与 8 套端到端剧本（Playbooks A–H）；
+  - 新增 4 份按需加载参考手册：`references/commands.md`（全量命令/参数/环境变量）、`references/stack-schema.md`（`goairix.stack.yaml` `schemaVersion: 2` 全字段与 `etcd` 增量合并语义）、`references/components-ddd.md`（13 组件与 3 别名依赖图、`module add`/`proto` 规范与 DDD AST 红线）、`references/json-contracts.md`（16 个 JSON 契约、退出码与故障排查决策表）；
+  - `skills.CLISkillFiles()`、`scaffold.InstallSkillWithOptions`、`goairix new --dry-run` 与 `goairix skill install [--update]` 全面支持多文件技能目录原子安装与覆盖升级（保持 CRLF 容忍、并发安装安全与符号链接防护）；
+  - `goairix check` / `goairix stack check` 的 `skill_status` 升级为校验整套 `SKILL.md` 与 `references/*.md` 新鲜度，并新增自动化单测守卫确保全部 CLI 命令与模板组件在技能中零遗漏。
+- **在服务与工作区 `AGENTS.md` 中引导 AI Agent 优先使用 CLI 技能（对齐 `app@af4e3a6`）**：
+  - 服务模板 [AGENTS.md.tmpl](internal/scaffold/templates/base/AGENTS.md.tmpl)（与上游 `goairix/app` 零漂移对齐）和工作区指南生成模板（`goairix stack init` / `stack sync`）均显式引导 AI Agent 优先阅读并遵循 `.agents/skills/goairix-cli/SKILL.md` 及 `references/` 参考手册开展脚手架、联调、巡检与构建工作。
+
 ## [v1.3.3] - 2026-12-21
 
 ### Fixed
