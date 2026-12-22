@@ -101,7 +101,7 @@ goairix stack web             # 启动内置本地 Web 管理控制台（浏览�
 
 - **单次全局只读快照**：在工作区或单服务目录运行 `goairix context --json`（或 `goairix stack context --json`），一次工具调用即可拿到运行状态、端口、HTTP 路由、gRPC 调用边、各服务组件清单、Proto 契约版本、DDD/依赖漂移告警与 Agent 文档状态。
 - **自动维护的上下文文档**：`stack init` 自动生成工作区级 `AGENTS.md`（内置自动刷新的服务拓扑块，绝不覆盖自定义内容）与 `CLAUDE.md` / `GEMINI.md`（`@./AGENTS.md`），并在 `service new/add/remove`、`link`、`sync` 时持续同步。
-- **开箱即用的 Agent 技能**：新建服务与工作区自动安装 [.agents/skills/goairix-cli/SKILL.md](skills/goairix-cli/SKILL.md)，内置非交互防阻塞红线与 6 套高频任务剧本；已有项目可执行 `goairix skill install --update` 同步最新技能。
+- **开箱即用的 Agent 技能**：新建服务与工作区自动安装 [.agents/skills/goairix-cli/](skills/goairix-cli/SKILL.md)（精炼主指南 + `references/` 渐进式参考手册，内置非交互防阻塞红线、高频踩坑避险与 8 套端到端任务剧本）；已有项目可执行 `goairix skill install --update` 同步最新技能。
 - **稳定机器可读契约**：全部 16 个 `--json` 命令受 `json_contract_test.go` 契约锁保护；变更类命令均支持 `--dry-run` 预检与统一的 `--flag=true|false` 布尔解析。
 
 ---
@@ -154,7 +154,7 @@ goairix stack web             # 启动内置本地 Web 管理控制台（浏览�
 - [CLI 使用手册](docs/user-guide.md) · 组件详解、DDD 模块扩展、多微服务工作区、容器镜像构建、本地中间件、IDE 断点调试与 [Shell 命令补全](docs/user-guide.md#命令补全)。
 - [工作区完整配置参考](docs/goairix.stack.example.yaml) · `goairix.stack.yaml`（`schemaVersion: 2`）全字段注释示例（容器镜像格式与私有基础镜像、本地/外部中间件、共享库与单服务覆盖、网关与 gRPC 绑定）。
 - [兼容性与版本契约](docs/compatibility.md) · SemVer 1.x 承诺、退出码、16 个 `--json` 字段契约、清单 `v1 -> v2` 迁移与模板升级保障。
-- [AI Agent CLI 技能](skills/goairix-cli/SKILL.md) · 非交互安全红线与 6 套端到端任务剧本（`goairix skill install --update` 安装/更新）。
+- [AI Agent CLI 技能](skills/goairix-cli/SKILL.md) · 渐进式披露结构（`SKILL.md` + `references/`）、非交互安全红线与 8 套端到端任务剧本（`goairix skill install --update` 安装/更新）。
 - [变更日志](CHANGELOG.md) · 各版本功能演进与缺陷修复记录。
 - [安全政策](SECURITY.md) · 私密漏洞报告渠道、SHA-256 与 GitHub 构建溯源校验指南。
 - [example-order](https://github.com/goairix/example-order) & [example-user](https://github.com/goairix/example-user) · 跨服务 HTTP → gRPC 联调参考仓库。

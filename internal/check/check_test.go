@@ -337,3 +337,34 @@ func TestDoctorGoToolBuildVersionCheckAndBadges(t *testing.T) {
 		t.Fatalf("expected OPTIONAL badge for missing optional tool:\n%s", text)
 	}
 }
+
+func TestInspectSkillStatusDetectsMissingAndOutdatedReferences(t *testing.T) {
+	dir := t.TempDir()
+	if got := inspectSkillStatus(dir); got != "missing" {
+		t.Fatalf("empty dir skill_status = %q, want missing", got)
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = root.Close() }()
+	if err := scaffold.InstallSkill(root); err != nil {
+		t.Fatal(err)
+	}
+	if got := inspectSkillStatus(dir); got != "ok" {
+		t.Fatalf("freshly installed skill_status = %q, want ok", got)
+	}
+	refPath := filepath.Join(dir, filepath.FromSlash(scaffold.SkillDir), "references", "commands.md")
+	if err := os.Remove(refPath); err != nil {
+		t.Fatal(err)
+	}
+	if got := inspectSkillStatus(dir); got != "outdated" {
+		t.Fatalf("missing reference skill_status = %q, want outdated", got)
+	}
+	if err := scaffold.InstallSkillWithOptions(root, true); err != nil {
+		t.Fatal(err)
+	}
+	if got := inspectSkillStatus(dir); got != "ok" {
+		t.Fatalf("updated skill_status = %q, want ok", got)
+	}
+}

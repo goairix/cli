@@ -336,7 +336,7 @@ func create(ctx context.Context, lang locale.Language, root string, args []strin
 		if err != nil {
 			return err
 		}
-		paths = append(paths, scaffold.SkillPath)
+		paths = append(paths, scaffold.SkillPaths()...)
 		paths = append(paths, outputs...)
 		slices.Sort(paths)
 		for _, p := range paths {

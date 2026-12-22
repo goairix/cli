@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -94,7 +93,7 @@ func CheckService(ctx context.Context, serviceDir string) (ServiceReport, error)
 	}
 	deps := readGoairixDeps(filepath.Join(abs, "go.mod"), p.Module)
 	localReplaces, placeholders := inspectGoModHygiene(filepath.Join(abs, "go.mod"), p.Module)
-	skillStatus := inspectSkillStatus(filepath.Join(abs, scaffold.SkillPath))
+	skillStatus := inspectSkillStatus(abs)
 	hooksOK := inspectHooksConfigured(ctx, abs)
 	_, lintErr := os.Stat(filepath.Join(abs, ".golangci.yml"))
 
@@ -405,18 +404,22 @@ func readGoairixDeps(goModPath, ownModule string) map[string]string {
 	return out
 }
 
-func inspectSkillStatus(path string) string {
-	b, err := os.ReadFile(path)
-	if errors.Is(err, os.ErrNotExist) {
+func inspectSkillStatus(projectDir string) string {
+	mainPath := filepath.Join(projectDir, filepath.FromSlash(scaffold.SkillPath))
+	if _, err := os.ReadFile(mainPath); err != nil {
 		return "missing"
 	}
-	if err != nil {
-		return "missing"
+	for _, f := range skills.CLISkillFiles() {
+		p := filepath.Join(projectDir, filepath.FromSlash(scaffold.SkillDir), filepath.FromSlash(f.Path))
+		b, err := os.ReadFile(p)
+		if err != nil {
+			return "outdated"
+		}
+		if !bytes.Equal(bytes.ReplaceAll(b, []byte("\r\n"), []byte("\n")), bytes.ReplaceAll(f.Data, []byte("\r\n"), []byte("\n"))) {
+			return "outdated"
+		}
 	}
-	if bytes.Equal(bytes.ReplaceAll(b, []byte("\r\n"), []byte("\n")), bytes.ReplaceAll([]byte(skills.CLIGuide()), []byte("\r\n"), []byte("\n"))) {
-		return "ok"
-	}
-	return "outdated"
+	return "ok"
 }
 
 func inspectGoModHygiene(goModPath, ownModule string) ([]string, []string) {

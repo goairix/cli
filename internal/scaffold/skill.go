@@ -6,45 +6,92 @@ import (
 	"io/fs"
 	"os"
 	"path"
+	"slices"
 
 	"github.com/goairix/cli/internal/locale"
 	"github.com/goairix/cli/skills"
 )
 
-// SkillPath is the repository-relative location discovered by project-aware agents.
-const SkillPath = ".agents/skills/goairix-cli/SKILL.md"
+const (
+	// SkillDir is the repository-relative directory discovered by project-aware agents.
+	SkillDir = ".agents/skills/goairix-cli"
+	// SkillPath is the main entry file of the bundled goairix-cli skill.
+	SkillPath = SkillDir + "/SKILL.md"
+)
 
-// InstallSkill publishes a complete guide without replacing an existing project file.
+// SkillPaths returns all repository-relative paths installed for the bundled goairix-cli skill.
+func SkillPaths() []string {
+	bundled := skills.CLISkillFiles()
+	paths := make([]string, 0, len(bundled))
+	for _, f := range bundled {
+		paths = append(paths, path.Join(SkillDir, f.Path))
+	}
+	return paths
+}
+
+// InstallSkill publishes the complete bundled skill (SKILL.md and references/) without replacing edited files.
 func InstallSkill(root *os.Root) error {
 	return InstallSkillWithOptions(root, false)
 }
 
-// InstallSkillWithOptions installs the bundled skill guide.
-// When update is true, an existing differing skill file is atomically replaced.
+// InstallSkillWithOptions installs the bundled skill guide and its reference documents.
+// When update is true, existing differing skill files are atomically replaced.
 func InstallSkillWithOptions(root *os.Root, update bool) error {
-	guide := []byte(skills.CLIGuide())
-	installed := func() (bool, error) {
-		current, err := readState(root, SkillPath)
+	bundled := skills.CLISkillFiles()
+	type pendingFile struct {
+		target string
+		data   []byte
+	}
+	var toWrite []pendingFile
+	for _, f := range bundled {
+		target := path.Join(SkillDir, f.Path)
+		current, err := readState(root, target)
 		if err != nil {
-			return false, err
+			return err
 		}
-		if current.Present && !sameTemplateText(current.Data, guide) {
-			if update {
-				return false, nil
+		if current.Present {
+			if sameTemplateText(current.Data, f.Data) {
+				continue
 			}
-			return true, locale.Errorf("existing skill differs from bundled guide at %s (pass --update to replace)", "已有技能内容不同，已保留 %s（传入 --update 可覆盖升级）", SkillPath)
+			if !update {
+				return locale.Errorf("existing skill differs from bundled guide at %s (pass --update to replace)", "已有技能内容不同，已保留 %s（传入 --update 可覆盖升级）", target)
+			}
 		}
-		return current.Present, nil
+		toWrite = append(toWrite, pendingFile{target: target, data: f.Data})
 	}
-	if exists, err := installed(); exists || err != nil {
-		return err
+	if len(toWrite) == 0 {
+		return nil
 	}
-	dir := path.Dir(SkillPath)
-	if err := root.MkdirAll(dir, 0755); err != nil {
-		return err
+
+	synced := map[string]bool{}
+	for _, item := range toWrite {
+		dir := path.Dir(item.target)
+		if err := root.MkdirAll(dir, 0755); err != nil {
+			return err
+		}
+		if err := writeSkillFile(root, item.target, item.data, update); err != nil {
+			return err
+		}
+		synced[dir] = true
 	}
+
+	dirs := make([]string, 0, len(synced))
+	for d := range synced {
+		dirs = append(dirs, d)
+	}
+	slices.Sort(dirs)
+	for _, d := range dirs {
+		if err := SyncDirectory(root, d); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func writeSkillFile(root *os.Root, target string, data []byte, update bool) error {
+	dir := path.Dir(target)
 	tmp := path.Join(dir, ".goairix-skill-"+rand.Text())
-	err := persist(root, tmp, guide, 0644)
+	err := persist(root, tmp, data, 0644)
 	if errors.Is(err, fs.ErrExist) {
 		return err
 	}
@@ -53,19 +100,23 @@ func InstallSkillWithOptions(root *os.Root, update bool) error {
 		return err
 	}
 	if update {
-		if err := root.Rename(tmp, SkillPath); err != nil {
-			return err
-		}
-		return SyncDirectory(root, dir)
+		return root.Rename(tmp, target)
 	}
-	if err := root.Link(tmp, SkillPath); err != nil {
+	if err := root.Link(tmp, target); err != nil {
 		if !errors.Is(err, fs.ErrExist) {
 			return err
 		}
-		if exists, checkErr := installed(); exists || checkErr != nil {
+		current, checkErr := readState(root, target)
+		if checkErr != nil {
 			return checkErr
+		}
+		if current.Present && sameTemplateText(current.Data, data) {
+			return nil
+		}
+		if current.Present {
+			return locale.Errorf("existing skill differs from bundled guide at %s (pass --update to replace)", "已有技能内容不同，已保留 %s（传入 --update 可覆盖升级）", target)
 		}
 		return err
 	}
-	return SyncDirectory(root, dir)
+	return nil
 }
