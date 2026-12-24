@@ -189,16 +189,16 @@ func WorkspaceRun(ctx context.Context, root, action string, targets []string, la
 		writeProgress(out, lang, "No services registered in workspace %s.\n", "工作区 %s 中尚未登记服务。\n", m.Name)
 		return nil
 	}
-	goWork := ResolveStackGoWork(root)
 	var failed []string
 	for _, s := range selected {
 		writeProgress(out, lang, "==> %s (%s)\n", "==> %s（%s）\n", s.Alias, s.Binding.Path)
+		svcGoWork := ResolveServiceStackGoWork(root, s.Binding)
 		var runErr error
 		switch action {
 		case "test":
-			runErr = runServiceTestWithWork(ctx, s.Path, goWork, lang, out)
+			runErr = runServiceTestWithWork(ctx, s.Path, svcGoWork, lang, out)
 		case "lint":
-			runErr = runServiceLintWithWork(ctx, s.Path, goWork, lang, out)
+			runErr = runServiceLintWithWork(ctx, s.Path, svcGoWork, lang, out)
 		case "gen":
 			runErr = RunServiceGen(ctx, s.Path, lang, out)
 		default:

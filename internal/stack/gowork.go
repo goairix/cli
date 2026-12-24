@@ -27,6 +27,15 @@ func ResolveStackGoWork(root string) string {
 	return "off"
 }
 
+// ResolveServiceStackGoWork returns the workspace go.work path for s,
+// or "off" when goWork: false is configured on the service or no go.work exists.
+func ResolveServiceStackGoWork(root string, s Service) string {
+	if !s.GoWorkEnabled() {
+		return "off"
+	}
+	return ResolveStackGoWork(root)
+}
+
 // resolveServiceGoWork checks whether serviceDir belongs to a goairix stack
 // workspace that has a managed go.work file. Outside a stack, returns "off".
 func resolveServiceGoWork(serviceDir string) string {
@@ -34,12 +43,20 @@ func resolveServiceGoWork(serviceDir string) string {
 	if err != nil {
 		return "off"
 	}
+	canonService, _ := canonicalPath(cur)
 	for range 3 {
 		parent := filepath.Dir(cur)
 		if parent == cur {
 			break
 		}
 		if _, err := os.Stat(filepath.Join(parent, ManifestFile)); err == nil {
+			if m, loadErr := Load(parent); loadErr == nil && canonService != "" {
+				for _, s := range m.Services {
+					if target, err := canonicalPath(servicePath(parent, s.Path)); err == nil && target == canonService {
+						return ResolveServiceStackGoWork(parent, s)
+					}
+				}
+			}
 			return ResolveStackGoWork(parent)
 		}
 		cur = parent
@@ -64,8 +81,14 @@ func SyncWorkspaceGoWork(root string) (string, []string, error) {
 		return "", nil, err
 	}
 
+	type remoteReplace struct {
+		newPath    string
+		newVersion string
+	}
 	var useDirs []string
 	seen := map[string]bool{}
+	workspaceModules := map[string]bool{}
+	remoteReplaces := map[string]remoteReplace{}
 	maxGo := ""
 	recordDir := func(absDir string) {
 		modPath := filepath.Join(absDir, "go.mod")
@@ -73,11 +96,30 @@ func SyncWorkspaceGoWork(root string) (string, []string, error) {
 		if err != nil {
 			return
 		}
-		if f, err := modfile.Parse(modPath, raw, nil); err == nil && f.Go != nil {
-			v := strings.TrimSpace(f.Go.Version)
-			if v != "" && semver.IsValid("v"+v) {
-				if maxGo == "" || semver.Compare("v"+v, "v"+maxGo) > 0 {
-					maxGo = v
+		if f, err := modfile.Parse(modPath, raw, nil); err == nil {
+			if f.Module != nil && f.Module.Mod.Path != "" {
+				workspaceModules[f.Module.Mod.Path] = true
+			}
+			if f.Go != nil {
+				v := strings.TrimSpace(f.Go.Version)
+				if v != "" && semver.IsValid("v"+v) {
+					if maxGo == "" || semver.Compare("v"+v, "v"+maxGo) > 0 {
+						maxGo = v
+					}
+				}
+			}
+			for _, rep := range f.Replace {
+				// Reconcile versioned remote replaces (e.g. private vanity module -> gitlab.corp/... vX.Y.Z)
+				// into go.work so Go MVS across workspace modules resolves consistently.
+				if rep.New.Version == "" || rep.Old.Path == "" {
+					continue
+				}
+				cur, ok := remoteReplaces[rep.Old.Path]
+				if !ok || compareModVersion(rep.New.Version, cur.newVersion) > 0 {
+					remoteReplaces[rep.Old.Path] = remoteReplace{
+						newPath:    rep.New.Path,
+						newVersion: rep.New.Version,
+					}
 				}
 			}
 		}
@@ -99,7 +141,7 @@ func SyncWorkspaceGoWork(root string) (string, []string, error) {
 		recordDir(plan.Gateway.Path)
 	}
 	for _, s := range plan.Services {
-		if s.PendingClone {
+		if s.PendingClone || !s.Binding.GoWorkEnabled() {
 			continue
 		}
 		recordDir(s.Path)
@@ -147,6 +189,19 @@ func SyncWorkspaceGoWork(root string) (string, []string, error) {
 	for _, d := range useDirs {
 		if err := wf.AddUse(d, ""); err != nil {
 			return "", nil, fmt.Errorf("add use %s to go.work: %w", d, err)
+		}
+	}
+	var replaceKeys []string
+	for oldPath := range remoteReplaces {
+		if !workspaceModules[oldPath] {
+			replaceKeys = append(replaceKeys, oldPath)
+		}
+	}
+	slices.Sort(replaceKeys)
+	for _, oldPath := range replaceKeys {
+		rep := remoteReplaces[oldPath]
+		if err := wf.AddReplace(oldPath, "", rep.newPath, rep.newVersion); err != nil {
+			return "", nil, fmt.Errorf("add replace %s to go.work: %w", oldPath, err)
 		}
 	}
 	wf.Cleanup()

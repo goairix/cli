@@ -186,8 +186,14 @@ type Service struct {
 	Database     string                `yaml:"database,omitempty"`
 	EnvFile      string                `yaml:"envFile,omitempty"`
 	OverrideFile string                `yaml:"overrideFile,omitempty"`
+	GoWork       *bool                 `yaml:"goWork,omitempty"`
 	Image        *ServiceImageOverride `yaml:"image,omitempty"`
 	GRPCClients  map[string]GRPCTarget `yaml:"grpcClients,omitempty"`
+}
+
+// GoWorkEnabled reports whether this service participates in the workspace go.work file (default true).
+func (s Service) GoWorkEnabled() bool {
+	return s.GoWork == nil || *s.GoWork
 }
 
 // Route maps a gateway HTTP prefix to a service.

@@ -187,6 +187,71 @@ services:
 	}
 }
 
+func TestGoWorkReconcilesRemoteReplacesAndServiceIsolation(t *testing.T) {
+	root := t.TempDir()
+	svcA := filepath.Join(root, "svc-a")
+	svcB := filepath.Join(root, "svc-b")
+	svcIso := filepath.Join(root, "svc-isolated")
+
+	writeMinimalService(t, svcA, "svc-a", "hxsyai.com/med/svc-a", []string{"http"})
+	writeMinimalService(t, svcB, "svc-b", "hxsyai.com/med/svc-b", []string{"http"})
+	writeMinimalService(t, svcIso, "svc-isolated", "hxsyai.com/med/svc-isolated", []string{"http"})
+
+	writeTestFile(t, filepath.Join(svcA, "go.mod"), `module hxsyai.com/med/svc-a
+
+go 1.25.0
+
+replace hxsyai.com/med/pkg v0.1.20 => gitlab.example.com/med/pkg.git v0.1.20
+`)
+	writeTestFile(t, filepath.Join(svcB, "go.mod"), `module hxsyai.com/med/svc-b
+
+go 1.25.0
+
+replace hxsyai.com/med/pkg v0.1.21 => gitlab.example.com/med/pkg.git v0.1.21
+`)
+	writeTestFile(t, filepath.Join(svcIso, "go.mod"), `module hxsyai.com/med/svc-isolated
+
+go 1.25.0
+
+replace hxsyai.com/med/pkg v0.1.18 => gitlab.example.com/med/pkg.git v0.1.18
+`)
+
+	writeTestFile(t, filepath.Join(root, ManifestFile), `schemaVersion: 2
+name: medwork
+services:
+  svc-a:
+    path: ./svc-a
+  svc-b:
+    path: ./svc-b
+  svc-isolated:
+    path: ./svc-isolated
+    goWork: false
+`)
+
+	workPath, dirs, err := SyncWorkspaceGoWork(root)
+	if err != nil {
+		t.Fatalf("SyncWorkspaceGoWork failed: %v", err)
+	}
+	if slices.Contains(dirs, "./svc-isolated") {
+		t.Fatalf("svc-isolated (goWork: false) must not be added to go.work: %v", dirs)
+	}
+	raw, err := os.ReadFile(workPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantRep := "replace hxsyai.com/med/pkg => gitlab.example.com/med/pkg.git v0.1.21"
+	if !strings.Contains(string(raw), wantRep) {
+		t.Fatalf("expected unified highest remote replace %q in go.work:\n%s", wantRep, raw)
+	}
+	if got := resolveServiceGoWork(svcIso); got != "off" {
+		t.Fatalf("resolveServiceGoWork(svc-isolated) = %q, want off", got)
+	}
+	gotWork, err := canonicalPath(resolveServiceGoWork(svcA))
+	if err != nil || gotWork != workPath {
+		t.Fatalf("resolveServiceGoWork(svc-a) = %q (%v), want %q", gotWork, err, workPath)
+	}
+}
+
 func TestLegacyAndModernMinIOCredentialBinding(t *testing.T) {
 	root := t.TempDir()
 	legacyDir := filepath.Join(root, "file-legacy")

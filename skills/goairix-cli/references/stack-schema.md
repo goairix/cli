@@ -92,6 +92,7 @@ services:
       ws: 14001
       health: 15001
     envFile: local/order.env              # 可选，工作区内相对路径，启动时注入环境变量
+    goWork: true                          # 可选，默认 true；设为 false 可将依赖旧版共享库的存量服务隔离在工作区 go.work 之外（以 GOWORK=off 编译运行）
     overrideFile: local/order.override.yaml # 可选，深度合并覆盖服务 configs/config.yaml（优先级最高）
     image: { ... }                        # 可选，覆盖顶层 image 配置
     grpcClients:                          # 可选；开 etcd 时一般无需手写，直接 clients.Dial("<app>.<Service>")
