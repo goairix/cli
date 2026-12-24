@@ -150,6 +150,13 @@ func PlanModuleWithOptions(ctx context.Context, root, name string, opts ModuleOp
 	if err != nil {
 		return c, err
 	}
+	if p.IsAdopted() {
+		return c, locale.Errorf(
+			"project %s is in adopted mode (mode: adopted) without a locked template baseline; `goairix module add` only supports projects created by `goairix new`",
+			"项目 %s 为存量纳管模式（mode: adopted），缺少模板基线锁；`goairix module add` 仅支持 `goairix new` 创建的标准项目",
+			p.Name,
+		)
+	}
 	pack, err := ResolvePack(ctx, p.Template)
 	if err != nil {
 		return c, err

@@ -637,7 +637,7 @@ func gatewayProcessEnv(root string, m Manifest, ports AllocatedPorts) map[string
 }
 
 func loadServiceEnvMap(root string, m Manifest, s ServicePlan, ports AllocatedPorts) (map[string]string, error) {
-	env := map[string]string{"GOWORK": ResolveStackGoWork(root)}
+	env := map[string]string{"GOWORK": ResolveServiceStackGoWork(root, s.Binding)}
 	if m.GoProxy != "" {
 		env["GOPROXY"] = m.GoProxy
 	}
@@ -794,7 +794,7 @@ func buildAndStartService(ctx context.Context, root, goRoot string, m Manifest, 
 	}
 	binPath := filepath.Join(root, ".goairix", "bin", s.Alias+exe)
 	stagePath := binPath + ".new"
-	if err := buildGoBinaryWithWork(ctx, goRoot, ResolveStackGoWork(root), s.Path, ".", stagePath); err != nil {
+	if err := buildGoBinaryWithWork(ctx, goRoot, ResolveServiceStackGoWork(root, s.Binding), s.Path, ".", stagePath); err != nil {
 		_ = os.Remove(stagePath)
 		return ProcessRecord{}, err
 	}

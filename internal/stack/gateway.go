@@ -116,7 +116,7 @@ func SynthesizeGatewayConfig(p WorkspacePlan, ports AllocatedPorts) (fullYAML, r
 	} else {
 		services := map[string]any{}
 		for _, s := range p.Services {
-			if s.PendingClone || s.Binding.Route == nil {
+			if !serviceExposedOnGateway(p, s) {
 				continue
 			}
 			sp := ports.Services[s.Alias]

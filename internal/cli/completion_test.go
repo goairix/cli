@@ -32,7 +32,12 @@ services:
 		t.Fatal(err)
 	}
 	for _, tc := range []struct{ line, want string }{
-		{"", "add build check completion context dev doctor gen help module new proto skill stack upgrade version"},
+		{"", "add adopt build check completion context dev doctor gen help module new proto skill stack upgrade version"},
+		{"adopt --c", "--components"},
+		{"adopt --components http,gr", "http,grpc http,grpc-client http,grpc-server"},
+		{"adopt --d", "--dry-run"},
+		{"adopt --j", "--json"},
+		{"adopt --s", "--skill"},
 		{"s", "skill stack"},
 		{"stack ", "build check context dash deps down env gateway gen go help ide init link lint logs open proto restart routes service shell status sync test up upgrade web"},
 		{"context --j", "--json"},

@@ -132,12 +132,19 @@ func ReadProject(root *os.Root) (Project, error) {
 	if p.CLIVersion == "" {
 		return p, fmt.Errorf("%s: missing cli_version", recordPath)
 	}
+	switch strings.TrimSpace(p.Mode) {
+	case "", ModeManaged, ModeAdopted:
+	default:
+		return p, fmt.Errorf("%s: unsupported mode %q", recordPath, p.Mode)
+	}
 	if err := p.Validate(); err != nil {
 		return p, err
 	}
-	for _, field := range []struct{ name, val string }{{"version", p.Template.Version}, {"sha256", p.Template.SHA256}, {"app_commit", p.Template.AppCommit}} {
-		if field.val == "" {
-			return p, fmt.Errorf("%s: missing template.%s", recordPath, field.name)
+	if !p.IsAdopted() {
+		for _, field := range []struct{ name, val string }{{"version", p.Template.Version}, {"sha256", p.Template.SHA256}, {"app_commit", p.Template.AppCommit}} {
+			if field.val == "" {
+				return p, fmt.Errorf("%s: missing template.%s", recordPath, field.name)
+			}
 		}
 	}
 	mod, err := readState(root, "go.mod")
@@ -146,6 +153,9 @@ func ReadProject(root *os.Root) (Project, error) {
 	}
 	if !mod.Present || modfile.ModulePath(mod.Data) != p.Module {
 		return p, fmt.Errorf("go.mod: module path must match %s", recordPath)
+	}
+	if p.IsAdopted() && p.Template == (TemplateLock{}) {
+		return p, nil
 	}
 	return p, validateLock(p.Template)
 }
@@ -187,6 +197,13 @@ func PlanAdd(ctx context.Context, root string, requested []string) (ChangeSet, e
 	p, err := ReadProject(dir)
 	if err != nil {
 		return c, err
+	}
+	if p.IsAdopted() {
+		return c, locale.Errorf(
+			"project %s is in adopted mode (mode: adopted) without a locked template baseline; `goairix add` only supports projects created by `goairix new`",
+			"项目 %s 为存量纳管模式（mode: adopted），缺少模板基线锁；`goairix add` 仅支持 `goairix new` 创建的标准项目",
+			p.Name,
+		)
 	}
 	pack, err := ResolvePack(ctx, p.Template)
 	if err != nil {

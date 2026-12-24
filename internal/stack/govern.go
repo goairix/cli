@@ -44,6 +44,11 @@ func RunWorkspaceUpgrade(ctx context.Context, root string, targets []string, dry
 			_, _ = fmt.Fprintf(out, lang.Text("  - %s: skipped (not cloned)\n", "  - %s：已跳过（仓库未克隆）\n"), s.Alias)
 			continue
 		}
+		if s.Adopted {
+			skipped++
+			_, _ = fmt.Fprintf(out, lang.Text("  - %s: skipped (adopted service, no template lock)\n", "  - %s：已跳过（存量纳管服务，无模板锁）\n"), s.Alias)
+			continue
+		}
 		if !dryRun {
 			if err := scaffold.RecoverAdd(ctx, s.Path); err != nil {
 				return fmt.Errorf("services.%s: %w", s.Alias, err)

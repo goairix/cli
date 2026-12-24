@@ -36,7 +36,8 @@
 | `goairix version --json` | `cli_version`, `go_version`, `vcs_revision`, `vcs_modified`, `template.{version,sha256,app_commit}` |
 | `goairix doctor --json` | `ok`, `tools[].{name,required,ok,path,version,hint}` |
 | `goairix context --json` | `mode`, `root`, `workspace_root`, `cli`, `workspace`, `service`, `warnings` |
-| `goairix check --json` | `name`, `path`, `module`, `template_version`, `latest_template`, `template_up_to_date`, `skill_status`, `hooks_configured`, `golangci_present`, `goairix_deps`, `ddd_violations`, `local_replace_violations`, `placeholder_deps` |
+| `goairix adopt --json` | `name`, `path`, `module`, `mode`, `config_file`, `app_name`, `components`, `supports_config_flag`, `supports_config_env`, `has_wire`, `has_ddd_layout`, `has_dockerfile`, `has_golangci`, `skill_installed`, `dry_run`, `warnings` |
+| `goairix check --json` | `name`, `path`, `module`, `mode`（仅 `adopted` 时输出）, `template_version`, `latest_template`, `template_up_to_date`, `skill_status`, `hooks_configured`, `golangci_present`, `goairix_deps`, `ddd_violations`, `local_replace_violations`, `placeholder_deps` |
 | `goairix proto status --json` | `alias`, `service_dir`, `api_module`, `latest_tag`, `latest_version`, `unreleased_commits`, `dirty` |
 | `goairix build --json` | `mode`, `dry_run`, `targets[].{alias,app_name,dir,dockerfile,image,tag,platforms,push,output_path,build_args,secrets,ssh,command,built,duration_ms}` |
 | `goairix stack context --json` | `mode`, `root`, `workspace_root`, `cli`, `workspace.{status,routes,check,proto,components,agent_docs}`, `warnings` |
@@ -56,7 +57,8 @@
 
 ### 服务锁文件：`.goairix.yaml`
 - 当前版本：`schema_version: 1`。
-- 记录服务名称、Go 模块路径、已启用组件集合及生成/上次升级所依据的模板包锁（`version` / `sha256` / `app_commit`）。
+- 标准托管服务（默认 `mode: managed`）记录服务名称、Go 模块路径、已启用组件集合及生成/上次升级所依据的模板包锁（`version` / `sha256` / `app_commit`）。
+- 存量纳管服务（`goairix adopt` 生成，`mode: adopted`）省略模板包锁，支持 `stack`、`check`、`context`、`dev`、`gen`、`test`、`lint`、`build`，不支持基于模板锁的 `add` / `upgrade` / `module add`。
 - `v1.x` 全系列保持读取与升级兼容。
 
 ### 多微服务工作区清单：`goairix.stack.yaml`

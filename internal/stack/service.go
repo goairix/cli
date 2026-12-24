@@ -164,7 +164,7 @@ func (a *ServiceAttachment) setDefaults(project scaffold.Project) {
 	if project.Has("config-center") && m.EtcdEnabled() {
 		a.Binding.ConfigMode = "etcd"
 	}
-	if !m.GatewayEnabled() || !a.HTTPEnabled {
+	if !m.GatewayEnabled() || !a.HTTPEnabled || m.Gateway.PreserveRoutes {
 		return
 	}
 	if m.Gateway.EffectiveDiscovery() == "registry" && !project.Has("gateway") {

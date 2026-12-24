@@ -27,19 +27,20 @@ type WorkspacePlan struct {
 
 // ServicePlan describes one resolved service checkout (or gateway) and its capabilities.
 type ServicePlan struct {
-	Alias         string
-	Path          string
-	Name          string // app.name from configs/config.yaml
-	Module        string
-	Components    []string
+	Alias             string
+	Path              string
+	Name              string // app.name from configs/config.yaml
+	Module            string
+	Adopted           bool
+	Components        []string
 	Config            []byte // raw configs/config.yaml
 	WorkspaceDatabase string // optional shared default DB from infra.postgres.database / infra.mysql.database
 	HTTPEnabled       bool
-	GRPCEnabled   bool
-	WSEnabled     bool
-	HealthEnabled bool
-	PendingClone  bool
-	Binding       Service
+	GRPCEnabled       bool
+	WSEnabled         bool
+	HealthEnabled     bool
+	PendingClone      bool
+	Binding           Service
 }
 
 // HasComponent reports whether the service includes the named scaffold component.
@@ -242,6 +243,7 @@ func resolveService(root, alias string, binding Service, m Manifest) (ServicePla
 		Alias:      alias,
 		Path:       target,
 		Module:     p.Module,
+		Adopted:    p.IsAdopted(),
 		Components: p.Components,
 		Binding:    binding,
 	}
@@ -398,7 +400,7 @@ func SynthesizeServiceConfig(root string, p WorkspacePlan, s ServicePlan, ports 
 	m := p.Manifest
 	etcdAddr := fmt.Sprintf("127.0.0.1:%d", ports.Etcd)
 	if s.HasComponent("gateway") {
-		if m.GatewayEnabled() && m.Gateway.EffectiveDiscovery() == "registry" && s.Binding.Route != nil {
+		if m.GatewayEnabled() && m.Gateway.EffectiveDiscovery() == "registry" && serviceExposedOnGateway(p, s) {
 			_ = put(doc, "gateway.enabled", true)
 			_ = put(doc, "gateway.type", "etcd")
 			_ = put(doc, "gateway.etcd.endpoints", []string{etcdAddr})
@@ -538,8 +540,7 @@ func applyInfraBindings(doc map[string]any, m Manifest, s ServicePlan, ports All
 		switch strings.ToLower(strings.TrimSpace(drv)) {
 		case "minio":
 			_ = put(doc, "storage.minio.endpoint", fmt.Sprintf("%s:%d", mi.EffectiveHost(), ports.MinIO))
-			_ = put(doc, "storage.minio.access_key", mi.EffectiveAccessKey())
-			_ = put(doc, "storage.minio.access_secret", mi.EffectiveSecretKey())
+			writeStorageCredentials(doc, "storage.minio", mi.EffectiveAccessKey(), mi.EffectiveSecretKey())
 			_ = put(doc, "storage.minio.use_ssl", false)
 			_ = put(doc, "storage.minio.ensure_bucket", true)
 			if existing, _ := at(doc, "storage.minio.bucket").(string); strings.TrimSpace(existing) == "" {
@@ -547,13 +548,35 @@ func applyInfraBindings(doc map[string]any, m Manifest, s ServicePlan, ports All
 			}
 		case "s3":
 			_ = put(doc, "storage.s3.endpoint", fmt.Sprintf("http://%s:%d", mi.EffectiveHost(), ports.MinIO))
-			_ = put(doc, "storage.s3.access_key", mi.EffectiveAccessKey())
-			_ = put(doc, "storage.s3.access_secret", mi.EffectiveSecretKey())
+			writeStorageCredentials(doc, "storage.s3", mi.EffectiveAccessKey(), mi.EffectiveSecretKey())
 			_ = put(doc, "storage.s3.use_path_style", true)
 			if existing, _ := at(doc, "storage.s3.bucket").(string); strings.TrimSpace(existing) == "" {
 				_ = put(doc, "storage.s3.bucket", bucket)
 			}
 		}
+	}
+}
+
+// writeStorageCredentials populates MinIO/S3 access credentials while preserving legacy
+// access_key_id / access_key_secret keys used by earlier goairix/app configs.
+func writeStorageCredentials(doc map[string]any, prefix, accessKey, secretKey string) {
+	sec, _ := at(doc, prefix).(map[string]any)
+	_, hasLegacyAK := sec["access_key_id"]
+	_, hasModernAK := sec["access_key"]
+	_, hasLegacySK := sec["access_key_secret"]
+	_, hasModernSK := sec["access_secret"]
+
+	if hasLegacyAK {
+		_ = put(doc, prefix+".access_key_id", accessKey)
+	}
+	if hasModernAK || !hasLegacyAK {
+		_ = put(doc, prefix+".access_key", accessKey)
+	}
+	if hasLegacySK {
+		_ = put(doc, prefix+".access_key_secret", secretKey)
+	}
+	if hasModernSK || !hasLegacySK {
+		_ = put(doc, prefix+".access_secret", secretKey)
 	}
 }
 

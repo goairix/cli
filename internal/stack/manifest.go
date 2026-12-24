@@ -37,6 +37,7 @@ type Manifest struct {
 	GoVersion      string             `yaml:"goVersion,omitempty"`
 	GoModulePrefix string             `yaml:"goModulePrefix,omitempty"`
 	GoProxy        string             `yaml:"goProxy,omitempty"`
+	Modules        []string           `yaml:"modules,omitempty"` // optional extra local Go module directories (e.g. ./proto, ./pkg) included in workspace go.work
 	Image          *ImageConfig       `yaml:"image,omitempty"`
 	Infra          *Infra             `yaml:"infra,omitempty"`
 	Gateway        *Gateway           `yaml:"gateway,omitempty"`
@@ -162,15 +163,16 @@ type EtcdUIImages struct {
 
 // Gateway configures the optional host-native local HTTP gateway.
 type Gateway struct {
-	Enabled     bool   `yaml:"enabled"`
-	Path        string `yaml:"path,omitempty"`
-	Repo        string `yaml:"repo,omitempty"`
-	Branch      string `yaml:"branch,omitempty"`
-	Listen      string `yaml:"listen,omitempty"`
-	RoutePrefix string `yaml:"routePrefix,omitempty"` // optional global entry prefix (e.g. /v1), stripped before route matching
-	Discovery   string                `yaml:"discovery,omitempty"`
-	ConfigMode  string                `yaml:"configMode,omitempty"` // "" (auto: etcd if infra.etcd enabled, else local) | local | etcd
-	Image       *ServiceImageOverride `yaml:"image,omitempty"`
+	Enabled        bool                  `yaml:"enabled"`
+	Path           string                `yaml:"path,omitempty"`
+	Repo           string                `yaml:"repo,omitempty"`
+	Branch         string                `yaml:"branch,omitempty"`
+	Listen         string                `yaml:"listen,omitempty"`
+	RoutePrefix    string                `yaml:"routePrefix,omitempty"`    // optional global entry prefix (e.g. /v1), stripped before route matching
+	PreserveRoutes bool                  `yaml:"preserveRoutes,omitempty"` // preserve routes defined in gateway.yaml and still register/expose HTTP services
+	Discovery      string                `yaml:"discovery,omitempty"`
+	ConfigMode     string                `yaml:"configMode,omitempty"` // "" (auto: etcd if infra.etcd enabled, else local) | local | etcd
+	Image          *ServiceImageOverride `yaml:"image,omitempty"`
 }
 
 // Service binds one local Goairix service repository into the workspace.
@@ -184,8 +186,14 @@ type Service struct {
 	Database     string                `yaml:"database,omitempty"`
 	EnvFile      string                `yaml:"envFile,omitempty"`
 	OverrideFile string                `yaml:"overrideFile,omitempty"`
+	GoWork       *bool                 `yaml:"goWork,omitempty"`
 	Image        *ServiceImageOverride `yaml:"image,omitempty"`
 	GRPCClients  map[string]GRPCTarget `yaml:"grpcClients,omitempty"`
+}
+
+// GoWorkEnabled reports whether this service participates in the workspace go.work file (default true).
+func (s Service) GoWorkEnabled() bool {
+	return s.GoWork == nil || *s.GoWork
 }
 
 // Route maps a gateway HTTP prefix to a service.
@@ -673,6 +681,18 @@ func (m Manifest) Validate() error {
 	}
 	if _, err := NormalizeGoProxy(m.GoProxy); err != nil {
 		return err
+	}
+	seenModules := map[string]bool{}
+	for _, raw := range m.Modules {
+		mod := strings.TrimSpace(raw)
+		if mod == "" {
+			return locale.Errorf("modules entries must not be empty", "modules 配置项不能为空")
+		}
+		norm := filepath.ToSlash(filepath.Clean(mod))
+		if seenModules[norm] {
+			return locale.Errorf("duplicate modules entry %q", "modules 中存在重复项 %q", raw)
+		}
+		seenModules[norm] = true
 	}
 	usedPorts := map[int]string{}
 	reservePort := func(port int, owner string) error {

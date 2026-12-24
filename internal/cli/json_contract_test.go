@@ -441,6 +441,19 @@ func TestJSONContracts(t *testing.T) {
 			[]string{"app_name", "push", "output_path", "build_args", "secrets", "ssh", "duration_ms"},
 		)
 	})
+
+	t.Run("adopt", func(t *testing.T) {
+		legacyDir := filepath.Join(t.TempDir(), "legacy-svc")
+		createUnadoptedServiceFixture(t, legacyDir, "legacy-svc", "example.com/shop/legacy-svc")
+		var out bytes.Buffer
+		if err := Run(t.Context(), legacyDir, []string{"adopt", "--dry-run", "--json"}, nil, &out, false); err != nil {
+			t.Fatalf("adopt --dry-run --json: %v\n%s", err, out.String())
+		}
+		assertJSONKeys(t, out.Bytes(),
+			[]string{"name", "path", "module", "mode", "config_file", "components", "supports_config_flag", "supports_config_env", "has_wire", "has_ddd_layout", "has_dockerfile", "has_golangci"},
+			[]string{"app_name", "skill_installed", "dry_run", "warnings"},
+		)
+	})
 }
 
 func TestUnifiedBoolFlagParsing(t *testing.T) {
@@ -505,6 +518,9 @@ func TestUnifiedBoolFlagParsing(t *testing.T) {
 		flag string
 	}{
 		{"check --staged", userDir, []string{"check", "--staged=maybe"}, "--staged"},
+		{"adopt --dry-run", userDir, []string{"adopt", "--dry-run=maybe"}, "--dry-run"},
+		{"adopt --force", userDir, []string{"adopt", "--force=maybe"}, "--force"},
+		{"adopt --skill", userDir, []string{"adopt", "--skill=maybe"}, "--skill"},
 		{"add --dry-run", userDir, []string{"add", "redis", "--dry-run=maybe"}, "--dry-run"},
 		{"upgrade --dry-run", userDir, []string{"upgrade", "--dry-run=maybe"}, "--dry-run"},
 		{"module add --dry-run", userDir, []string{"module", "add", "billing", "--dry-run=maybe"}, "--dry-run"},

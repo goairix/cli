@@ -25,6 +25,7 @@ import (
 
 const helpZH = `用法：goairix [--lang=zh] <命令>
   new <名称>         创建服务并选择组件
+  adopt [--dry-run]  纳管已有的 Goairix 风格存量服务并生成 .goairix.yaml（mode: adopted）
   add <组件...>      为已有服务追加组件
   upgrade [--dry-run] 将已有服务的框架层与规范文件安全升级到最新模板
   module add <名称>  添加 DDD 业务模块（自动注册 DI 与仓储层）
@@ -48,7 +49,7 @@ const protoUsage = "goairix proto new <name> [--dry-run] [--no-gen]"
 
 const protoAllUsage = "goairix proto new <name> [--dry-run] [--no-gen] | status [--json] | release [patch|minor|major|vX.Y.Z] [--dry-run] [--skip-breaking]"
 
-const usage = "goairix new <name> --go-module <path> [--components <list>] [--dry-run]\ngoairix add <component...> [--dry-run]\ngoairix upgrade [--dry-run]\n" + moduleUsage + "\n" + protoAllUsage + "\ngoairix dev [--config <path>] [--no-watch]\ngoairix build [--tag <tag>] [--platform <list>] [--registry <prefix>] [--format <tpl>] [--image <ref>] [--file <path>] [--build-arg K=V] [--push] [--output <dir>] [--no-cache] [--dry-run] [--json]\ngoairix gen\ngoairix check [--staged] [--json]\ngoairix doctor [--json]\ngoairix context [--json]\n" + stackUsage + "\n" + skillUsage + "\n" + completionUsage + "\ngoairix version [--json]"
+const usage = "goairix new <name> --go-module <path> [--components <list>] [--dry-run]\ngoairix adopt [--name <name>] [--components <list>] [--skill] [--force] [--dry-run] [--json]\ngoairix add <component...> [--dry-run]\ngoairix upgrade [--dry-run]\n" + moduleUsage + "\n" + protoAllUsage + "\ngoairix dev [--config <path>] [--no-watch]\ngoairix build [--tag <tag>] [--platform <list>] [--registry <prefix>] [--format <tpl>] [--image <ref>] [--file <path>] [--build-arg K=V] [--push] [--output <dir>] [--no-cache] [--dry-run] [--json]\ngoairix gen\ngoairix check [--staged] [--json]\ngoairix doctor [--json]\ngoairix context [--json]\n" + stackUsage + "\n" + skillUsage + "\n" + completionUsage + "\ngoairix version [--json]"
 
 // Run executes one command in root. Interactive prompts share flag validation.
 func Run(ctx context.Context, root string, args []string, in io.Reader, out io.Writer, tty bool) (result error) {
@@ -139,6 +140,8 @@ func Run(ctx context.Context, root string, args []string, in io.Reader, out io.W
 		return nil
 	case "new":
 		return create(ctx, lang, root, args[1:], in, out, tty)
+	case "adopt":
+		return runAdoptCommand(ctx, lang, root, args[1:], out)
 	case "module":
 		return addModule(ctx, lang, root, args[1:], out)
 	case "proto":

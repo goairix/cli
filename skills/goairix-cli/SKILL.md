@@ -88,8 +88,9 @@ description: Expert guide for using `goairix` CLI to scaffold, extend, verify, r
 - **在工作区新建供团队检出的服务**（先预览再创建）：
   - 预览：`goairix stack service new catalog --go-module example.com/team/catalog --components http,grpc-server,config-center --repo https://github.com/YOUR-ORG/catalog.git --branch main --dry-run`
   - 创建：去掉 `--dry-run` 执行，自动建仓、首次提交、写入 `goairix.stack.yaml`、同步 `go.work` 与 `AGENTS.md` 拓扑。
-- **纳管已有外部服务 / 移除登记**：
-  - 纳管：`goairix stack service add ../greeter --as greeter --dry-run` → 去掉 `--dry-run`
+- **纳管已有外部服务 / 存量 Goairix 风格服务 / 移除登记**：
+  - 存量服务认领（尚无 `.goairix.yaml` 的早期演进服务，在服务目录执行）：`goairix adopt --dry-run --json` → `goairix adopt [--skill]`（生成 `mode: adopted` 的 `.goairix.yaml`，支持 `stack`/`check`/`context`/`gen`/`test`/`lint`/`build`，不执行 `add`/`upgrade` 三方模板合并）
+  - 登记到工作区：`goairix stack service add ../greeter --as greeter --dry-run` → 去掉 `--dry-run`
   - 移除登记（**保留本地源码目录**）：`goairix stack service remove greeter`
 
 ### 剧本 B：在已有服务中新增 DDD 业务模块
