@@ -2,6 +2,19 @@
 
 本项目遵循 [Semantic Versioning 2.0.0](https://semver.org/)，版本兼容承诺见 [docs/compatibility.md](docs/compatibility.md)。
 
+## [v1.4.0] - 2026-12-24
+
+### Added
+- **存量 Goairix 风格服务纳管（`goairix adopt` 与 `.goairix.yaml` `mode: adopted`）**：
+  - 新增 `goairix adopt [--name <name>] [--components <list>] [--skill] [--force] [--dry-run] [--json]` 命令（完整接入中英双语帮助、Shell Tab 补全、内嵌 AI 技能文档与 JSON 契约锁），自动扫描既有服务的 `go.mod`、`configs/config.yaml` 与源码，推断启用组件并探测 `-config`、`CONFIG_CENTER_TYPE`（含 Viper `AutomaticEnv`）、Wire、DDD 目录、`Dockerfile` 与 `.golangci.yml` 能力，生成 `mode: adopted` 的 `.goairix.yaml`；
+  - 严格保护标准托管项目：`mode: managed`（缺省）的渲染与校验保持字节级兼容，`goairix adopt` 即使传入 `--force` 亦拒绝覆盖已有 `managed` 项目；`goairix add` / `upgrade` / `module add` 明确拦截 `adopted` 项目，`goairix stack upgrade` 自动跳过 `adopted` 服务；
+  - `goairix check` / `goairix stack check` 与 `goairix context` 全面兼容 `adopted` 服务：照常执行 DDD 分层红线、`go.mod` 跨仓库 `replace` 与跨服务依赖漂移巡检，且不再产生无意义的模板升级告警（`managed` 服务 JSON 输出零变更）。
+- **多微服务工作区对存量项目的 4 项兼容性增强**：
+  - **共享 Go 模块纳入 `go.work`**：`goairix.stack.yaml` 新增可选顶层 `modules` 列表（如 `./proto`、`./pkg`），`stack sync` 自动纳入工作区 `go.work` 实现跨仓库本地联调；
+  - **远端版本化 `replace` 自动汇总与单服务 `goWork: false` 隔离**：`SyncWorkspaceGoWork` 自动取工作区最高 semver 汇总私有虚拟模块的远端 `replace`（不影响无远端 `replace` 的标准工作区），并支持在 `services.<alias>` 上配置 `goWork: false` 将依赖不兼容旧库的个别存量服务以 `GOWORK=off` 隔离编跑；
+  - **托管网关路由保留与自动注册解耦**：`gateway` 新增可选 `preserveRoutes: true`（同时自动识别 `gateway.yaml` 路由显式引用的服务名），在不覆盖既有 `gateway.yaml` 鉴权方案与复杂路由的前提下照常启用服务网关注册（`registry`）或注入静态上游（`static`）；
+  - **兼容旧版 MinIO / S3 凭证键名**：`applyInfraBindings` 自动检测目标配置是否使用旧键名 `access_key_id` / `access_key_secret` 并按原键写入，不污染新版 `access_key` / `access_secret` 配置。
+
 ## [v1.3.4] - 2026-12-22
 
 ### Added
