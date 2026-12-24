@@ -254,7 +254,7 @@ func summarizeServiceWarnings(label string, svc check.ServiceReport) []string {
 	if len(svc.PlaceholderDeps) > 0 {
 		out = append(out, fmt.Sprintf("service %q references unreleased local api placeholder(s): %s", label, strings.Join(svc.PlaceholderDeps, ", ")))
 	}
-	if !svc.TemplateUpToDate {
+	if svc.Mode != scaffold.ModeAdopted && !svc.TemplateUpToDate {
 		out = append(out, fmt.Sprintf("service %q template %s is behind %s (run `goairix upgrade --dry-run`)", label, svc.TemplateVersion, svc.LatestTemplate))
 	}
 	return out

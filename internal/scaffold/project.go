@@ -17,6 +17,12 @@ import (
 // Version identifies the CLI that writes a new project record.
 const Version = "v1.3.4"
 
+// Project management modes stored in .goairix.yaml.
+const (
+	ModeManaged = "managed"
+	ModeAdopted = "adopted"
+)
+
 // TemplateLock identifies the exact archive and upstream layout used at creation.
 type TemplateLock struct {
 	Version   string `yaml:"version" json:"version"`
@@ -28,11 +34,25 @@ type TemplateLock struct {
 type Project struct {
 	SchemaVersion int          `yaml:"schema_version"`
 	CLIVersion    string       `yaml:"cli_version"`
+	Mode          string       `yaml:"mode,omitempty"`
 	Name          string       `yaml:"name"`
 	Module        string       `yaml:"module"`
 	Components    []string     `yaml:"components"`
-	Template      TemplateLock `yaml:"template"`
+	Template      TemplateLock `yaml:"template,omitempty"`
 	Database      string       `yaml:"-"` // optional initial database.database override for configs/config.yaml
+}
+
+// EffectiveMode returns "adopted" for adopted legacy/existing services and "managed" otherwise.
+func (p Project) EffectiveMode() string {
+	if strings.TrimSpace(p.Mode) == ModeAdopted {
+		return ModeAdopted
+	}
+	return ModeManaged
+}
+
+// IsAdopted reports whether this service was onboarded via `goairix adopt` without a template lock.
+func (p Project) IsAdopted() bool {
+	return p.EffectiveMode() == ModeAdopted
 }
 
 var validName = regexp.MustCompile(`^[a-z][a-z0-9]*(-[a-z0-9]+)*$`)

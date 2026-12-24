@@ -22,6 +22,9 @@ name: mall                            # 必填，^[a-z][a-z0-9-]*$，最长 63 �
 goVersion: "1.26.11"                  # 可选，需 >= 1.26.11；留空默认 1.26.11
 goModulePrefix: github.com/acme/mall  # 可选，stack service new 省略 --go-module 时自动拼接 /<name>
 goProxy: https://goproxy.cn,direct    # 可选，工作区统一 GOPROXY（建服务/测试/构建镜像自动生效）
+modules:                              # 可选，额外纳入工作区 go.work 的本地共享 Go 模块目录（如 ./proto、./pkg）
+  - ./proto
+  - ./pkg
 image: { ... }                        # 可选，工作区默认镜像构建配置
 infra: { ... }                        # 可选，本地单节点容器或外部共享中间件
 gateway: { ... }                      # 可选，宿主机原生 HTTP 网关
@@ -59,6 +62,7 @@ gateway:
   branch: main                                 # 可选，配合 repo
   listen: 127.0.0.1:8080                       # 默认 127.0.0.1:8080
   routePrefix: /v1                             # 可选，全局入口前缀（匹配业务路由前剥离）；留空不启用
+  preserveRoutes: false                        # 可选，设为 true 时保留 gateway.yaml 既有路由表，且自动暴露/注册工作区 HTTP 服务
   discovery: registry                          # static（默认）| registry（需 infra.etcd.enabled: true）
   configMode: etcd                             # local | etcd（省略时：开 etcd 自动 etcd，否则 local）
   image: { ... }                               # 可选，覆盖顶层 image（支持 ServiceImageOverride 全部字段）

@@ -51,6 +51,7 @@
 | 工作目录 | 命令与完整语法 | 说明与关键选项 |
 | --- | --- | --- |
 | 服务**父目录** | `goairix new <name> --go-module <path> [--components <list>] [--database <name>] [--dry-run]` | 创建独立服务。无 TTY 下 `--go-module` 必填；省略 `--components` 默认 `base`（`http,health`）；`full` 选全部 13 个组件；`--database` 需同时启用 `database` 组件。自动 `git init -b main`、装 hooks，有 Git 身份时自动首次提交 |
+| 服务根目录 | `goairix adopt [--name <name>] [--components <list>] [--skill] [--force] [--dry-run] [--json]` | 纳管已有 Goairix 风格存量服务：自动探测 `go.mod` 与 `configs/config.yaml` 组件与能力并生成 `.goairix.yaml`（`mode: adopted`，无模板锁，绝不覆盖 `managed` 项目）；`--skill` 同步安装本技能，`--force` 刷新已有 `adopted` 记录 |
 | 服务根目录 | `goairix add <component...> [--dry-run]` | 增量追加组件（**空格分隔**）。三方安全合并，自动处理上层工作区 `go.work` 临时隔离 |
 | 服务根目录 | `goairix upgrade [--dry-run]` | 基于 `.goairix.yaml` 模板锁三方合并升级框架层到最新内置模板，遇冲突报错并保留现场 |
 | 服务根目录 | `goairix module add <name> [--dry-run] [--no-wire] [--with-repo]` | 生成 DDD 业务模块并 AST 注入 `internal/di/module.go`；自动跑 `wire`（`--no-wire` 跳过）；无 `database` 组件时加 `--with-repo` 生成内存仓储桩 |

@@ -130,3 +130,51 @@ func mergeGatewayRoutes(value any, generated []any) ([]any, error) {
 	}
 	return routes, nil
 }
+
+// gatewayConfigReferencesService reports whether a gateway.yaml document declares
+// at least one route whose target `service` matches serviceName.
+func gatewayConfigReferencesService(source []byte, serviceName string) bool {
+	if len(source) == 0 || strings.TrimSpace(serviceName) == "" {
+		return false
+	}
+	base, err := decodeDocument(source)
+	if err != nil {
+		return false
+	}
+	if err := normalizeConfigKeys(base, "routes"); err != nil {
+		return false
+	}
+	routes, ok := base["routes"].([]any)
+	if !ok {
+		return false
+	}
+	for _, raw := range routes {
+		route, ok := raw.(map[string]any)
+		if !ok {
+			continue
+		}
+		for k, v := range route {
+			if strings.EqualFold(k, "service") {
+				if svc, ok := v.(string); ok && strings.TrimSpace(svc) == serviceName {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+// serviceExposedOnGateway reports whether a workspace HTTP service should register
+// with the gateway (registry mode) or receive a static upstream entry (static mode).
+func serviceExposedOnGateway(p WorkspacePlan, s ServicePlan) bool {
+	if !p.Manifest.GatewayEnabled() || !s.HTTPEnabled || s.PendingClone {
+		return false
+	}
+	if s.Binding.Route != nil {
+		return true
+	}
+	if p.Manifest.Gateway.PreserveRoutes {
+		return true
+	}
+	return p.Gateway != nil && gatewayConfigReferencesService(p.Gateway.Config, s.Name)
+}

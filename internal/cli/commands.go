@@ -43,6 +43,18 @@ var commandSpecs = map[string]commandSpec{
 			{name: "-dry-run"},
 		},
 	},
+	"adopt": {
+		usage:        locale.Message{En: "goairix adopt [--name <name>] [--components <list>] [--skill] [--force] [--dry-run] [--json]", Zh: "goairix adopt [--name <名称>] [--components <组件列表>] [--skill] [--force] [--dry-run] [--json]"},
+		trailingHelp: true,
+		options: []optionSpec{
+			{name: "-name", takesVal: true},
+			{name: "-components", takesVal: true},
+			{name: "--skill"},
+			{name: "--force"},
+			{name: "--dry-run"},
+			{name: "--json"},
+		},
+	},
 	"add": {
 		usage:        locale.Message{En: "goairix add <component...> [--dry-run]", Zh: "goairix add <组件...> [--dry-run]"},
 		trailingHelp: true,

@@ -74,7 +74,7 @@ try:
         setup = "set -u; set -o emacs; bind 'set show-all-if-ambiguous on'; eval \"$(goairix completion bash)\""
     send(setup + "; PS1='READY> '; printf '\\036ready\\037'\r")
     wait_for(b"\x1eready\x1f")
-    menu("goairix ", ["add", "build", "check", "completion", "dev", "doctor", "gen", "help", "module", "new", "proto", "skill", "stack", "upgrade", "version"])
+    menu("goairix ", ["add", "adopt", "build", "check", "completion", "dev", "doctor", "gen", "help", "module", "new", "proto", "skill", "stack", "upgrade", "version"])
     menu("goairix stack ", ["build", "check", "context", "dash", "deps", "down", "env", "gateway", "gen", "go", "help", "ide", "init", "link", "lint", "logs", "open", "proto", "restart", "routes", "service", "shell", "status", "sync", "test", "up", "upgrade", "web"])
     menu("goairix stack gateway ", ["add", "remove"])
     menu("goairix stack service ", ["add", "new", "remove"])

@@ -33,6 +33,13 @@ func planUpgradeTo(ctx context.Context, root string, newPack *Pack) (ChangeSet, 
 	if err != nil {
 		return c, err
 	}
+	if p.IsAdopted() {
+		return c, locale.Errorf(
+			"project %s is in adopted mode (mode: adopted) without a locked template baseline; `goairix upgrade` only supports projects created by `goairix new`",
+			"项目 %s 为存量纳管模式（mode: adopted），缺少模板基线锁；`goairix upgrade` 仅支持 `goairix new` 创建的标准项目",
+			p.Name,
+		)
+	}
 	if p.Template.SHA256 == newPack.Lock.SHA256 {
 		c.Notes = append(c.Notes, locale.Message{
 			En: fmt.Sprintf("Project %s is already on the latest template (%s).", p.Name, newPack.Lock.Version),

@@ -105,6 +105,19 @@ func SyncWorkspaceGoWork(root string) (string, []string, error) {
 		recordDir(s.Path)
 		recordDir(filepath.Join(s.Path, "api"))
 	}
+	for _, modRel := range m.Modules {
+		target, err := canonicalPath(servicePath(real, strings.TrimSpace(modRel)))
+		if err != nil {
+			continue
+		}
+		if _, err := serviceRelativePath(real, target); err != nil {
+			continue
+		}
+		if err := checkAttachmentAncestors(target, real); err != nil {
+			continue
+		}
+		recordDir(target)
+	}
 	slices.Sort(useDirs)
 
 	workPath := filepath.Join(real, GoWorkFile)

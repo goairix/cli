@@ -22,17 +22,18 @@ import (
 
 // ServiceReport summarizes architecture compliance and template/governance freshness for one service.
 type ServiceReport struct {
-	Alias            string            `json:"alias,omitempty"`
-	Name             string            `json:"name"`
-	Path             string            `json:"path"`
-	Module           string            `json:"module"`
-	TemplateVersion  string            `json:"template_version"`
-	LatestTemplate   string            `json:"latest_template"`
-	TemplateUpToDate bool              `json:"template_up_to_date"`
-	StagedOnly       bool              `json:"staged_only,omitempty"`
-	SkillStatus      string            `json:"skill_status,omitempty"` // ok | outdated | missing
-	HooksConfigured  bool              `json:"hooks_configured,omitempty"`
-	GolangciPresent  bool              `json:"golangci_present,omitempty"`
+	Alias                  string            `json:"alias,omitempty"`
+	Name                   string            `json:"name"`
+	Path                   string            `json:"path"`
+	Module                 string            `json:"module"`
+	Mode                   string            `json:"mode,omitempty"`
+	TemplateVersion        string            `json:"template_version"`
+	LatestTemplate         string            `json:"latest_template"`
+	TemplateUpToDate       bool              `json:"template_up_to_date"`
+	StagedOnly             bool              `json:"staged_only,omitempty"`
+	SkillStatus            string            `json:"skill_status,omitempty"` // ok | outdated | missing
+	HooksConfigured        bool              `json:"hooks_configured,omitempty"`
+	GolangciPresent        bool              `json:"golangci_present,omitempty"`
 	GoairixDeps            map[string]string `json:"goairix_deps,omitempty"`
 	DDDViolations          []Violation       `json:"ddd_violations,omitempty"`
 	LocalReplaceViolations []string          `json:"local_replace_violations,omitempty"`
@@ -97,13 +98,23 @@ func CheckService(ctx context.Context, serviceDir string) (ServiceReport, error)
 	hooksOK := inspectHooksConfigured(ctx, abs)
 	_, lintErr := os.Stat(filepath.Join(abs, ".golangci.yml"))
 
+	mode := ""
+	tmplVer := p.Template.Version
+	tmplUpToDate := p.Template.SHA256 == pack.Lock.SHA256
+	if p.IsAdopted() {
+		mode = scaffold.ModeAdopted
+		tmplVer = scaffold.ModeAdopted
+		tmplUpToDate = true
+	}
+
 	return ServiceReport{
 		Name:                   p.Name,
 		Path:                   abs,
 		Module:                 p.Module,
-		TemplateVersion:        p.Template.Version,
+		Mode:                   mode,
+		TemplateVersion:        tmplVer,
 		LatestTemplate:         pack.Lock.Version,
-		TemplateUpToDate:       p.Template.SHA256 == pack.Lock.SHA256,
+		TemplateUpToDate:       tmplUpToDate,
 		SkillStatus:            skillStatus,
 		HooksConfigured:        hooksOK,
 		GolangciPresent:        lintErr == nil,
@@ -141,13 +152,22 @@ func CheckServiceStaged(ctx context.Context, serviceDir string) (ServiceReport, 
 	if stagedMod, ok := readStagedFile(ctx, abs, "go.mod"); ok {
 		localReplaces, placeholders = inspectGoModBytes(stagedMod, filepath.Join(abs, "go.mod"), p.Module)
 	}
+	mode := ""
+	tmplVer := p.Template.Version
+	tmplUpToDate := p.Template.Version == pack.Lock.Version && p.Template.SHA256 == pack.Lock.SHA256
+	if p.IsAdopted() {
+		mode = scaffold.ModeAdopted
+		tmplVer = scaffold.ModeAdopted
+		tmplUpToDate = true
+	}
 	return ServiceReport{
 		Name:                   p.Name,
 		Path:                   abs,
 		Module:                 p.Module,
-		TemplateVersion:        p.Template.Version,
+		Mode:                   mode,
+		TemplateVersion:        tmplVer,
 		LatestTemplate:         pack.Lock.Version,
-		TemplateUpToDate:       p.Template.Version == pack.Lock.Version && p.Template.SHA256 == pack.Lock.SHA256,
+		TemplateUpToDate:       tmplUpToDate,
 		StagedOnly:             true,
 		DDDViolations:          violations,
 		LocalReplaceViolations: localReplaces,
@@ -257,7 +277,9 @@ func WriteServiceReport(r ServiceReport, asJSON bool, lang locale.Language, out 
 		return nil
 	}
 	tmplState := lang.Text("up to date", "最新")
-	if !r.TemplateUpToDate {
+	if r.Mode == scaffold.ModeAdopted {
+		tmplState = lang.Text("no template lock", "存量纳管，无模板锁")
+	} else if !r.TemplateUpToDate {
 		tmplState = fmt.Sprintf(lang.Text("outdated (latest %s)", "落后（最新 %s）"), r.LatestTemplate)
 	}
 	if _, err := fmt.Fprintf(out, lang.Text("Service: %s (%s)\n", "服务：%s（%s）\n"), r.Name, r.Module); err != nil {
@@ -327,7 +349,9 @@ func WriteWorkspaceReport(r WorkspaceReport, asJSON bool, lang locale.Language, 
 			ddd = fmt.Sprintf("%d violation(s)", len(s.DDDViolations))
 		}
 		tmpl := s.TemplateVersion
-		if !s.TemplateUpToDate {
+		if s.Mode == scaffold.ModeAdopted {
+			tmpl = scaffold.ModeAdopted
+		} else if !s.TemplateUpToDate {
 			tmpl += " -> " + s.LatestTemplate
 		}
 		if _, err := fmt.Fprintf(out, "  - %-14s template=%-16s skill=%-8s hooks=%-5t ddd=%s\n",
