@@ -1030,7 +1030,7 @@ func keys[V any](m map[string]V) []string {
 
 func digest(b []byte) string {
 	sum := sha256.Sum256(b)
-	return hex.EncodeToString(sum[:8])
+	return hex.EncodeToString(sum[:])
 }
 
 // marshalYAML2 encodes v as YAML using 2-space indentation (never tabs or 4 spaces).

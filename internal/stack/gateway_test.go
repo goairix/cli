@@ -94,6 +94,38 @@ func TestSynthesizeGatewayConfigStaticAndRegistry(t *testing.T) {
 	}
 }
 
+func TestMergeGatewayConfigSkipsDefaultExampleDigest(t *testing.T) {
+	// If the local sibling gateway checkout is present, verify its v1.0 example gateway.yaml
+	// matches gatewayExampleDigest and is replaced cleanly by synthesized stack bindings.
+	examplePath := filepath.Join("..", "..", "..", "gateway", "gateway.yaml")
+	exampleBytes, err := os.ReadFile(examplePath)
+	if err != nil {
+		t.Skip("standalone checkout; sibling gateway/gateway.yaml not present")
+	}
+	bindings := map[string]any{
+		"server": map[string]any{"listen": "127.0.0.1:18080"},
+		"routes": []any{
+			map[string]any{
+				"name":         "order",
+				"prefix":       "/api/order",
+				"strip_prefix": true,
+				"service":      "order-svc",
+			},
+		},
+	}
+	merged, err := mergeGatewayConfig(exampleBytes, bindings, &Gateway{Enabled: true})
+	if err != nil {
+		t.Fatalf("mergeGatewayConfig on default v1.0 example failed: %v", err)
+	}
+	if _, hasExampleAuth := merged["auth_schemes"]; hasExampleAuth {
+		t.Fatalf("expected default example gateway.yaml to be replaced by stack bindings, got auth_schemes in %v", merged)
+	}
+	routes, _ := merged["routes"].([]any)
+	if len(routes) != 1 {
+		t.Fatalf("expected 1 synthesized stack route, got %d", len(routes))
+	}
+}
+
 func TestWriteInfraComposeOptionalManagerUI(t *testing.T) {
 	root := t.TempDir()
 	m := Manifest{

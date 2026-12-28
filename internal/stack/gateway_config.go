@@ -19,7 +19,7 @@ func mergeGatewayConfig(source []byte, bindings map[string]any, g *Gateway) (map
 		if err != nil {
 			return nil, err
 		}
-		if digest(canonical) == gatewayExampleDigest {
+		if isDefaultGatewayExampleDigest(digest(canonical)) {
 			return bindings, nil
 		}
 	}
