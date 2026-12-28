@@ -29,7 +29,7 @@
 | `websocket` | 入口 | 无 | WebSocket 实时连接服务（含 JWT 鉴权） |
 | `grpc-server` | 入口 | 无 | gRPC 服务端 + 独立 `api/` 子模块（Buf + Proto 生成） |
 | `mq` | 入口 | 无 | 消息队列发布/消费（内置内存驱动与 RabbitMQ 驱动） |
-| `grpc-client` | 能力 | 无 | gRPC 下游客户端连接池（`rpc.ClientPool`） |
+| `grpc-client` | 能力 | 无 | gRPC 下游客户端连接池（`rpc.Client`） |
 | `gateway` | 能力 | **自动引入 `http`** | 将服务 HTTP 实例接入 `goairix/gateway`（含 etcd 注册 SDK） |
 | `registry` | 能力 | **要求至少存在 `grpc-client` 或 `grpc-server` 之一** | 基于 etcd 的 gRPC 服务注册与发现 |
 | `database` | 能力 | 无 | GORM（PostgreSQL / MySQL）+ gormigrate 迁移 + 事务管理端口 |

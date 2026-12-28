@@ -328,7 +328,7 @@ goairix stack proto status
 goairix stack proto sync
 ```
 
-开启本地 `etcd` 后，工作区会自动向带 `registry` 或 `grpc-client` 组件的服务注入 `etcd.grpc` 配置。`order` 业务代码直接调用 `clients.Dial("user.UserService")`（底层由 `rpc.ClientPool` 懒发现并复用连接池），无需在 `goairix.stack.yaml` 填 `grpcClients`，也无需修改 `cmd/app/app.go`。`goairix check`（及 `pre-commit` 钩子）会自动拦截服务 `go.mod` 中的跨仓库本地 `replace`（同仓库内子模块 `./api` 允许），并对未发布的 `v0.0.0` 外部契约占位给出提醒。
+开启本地 `etcd` 后，工作区会自动向带 `registry` 或 `grpc-client` 组件的服务注入 `etcd.grpc` 配置。`order` 业务代码直接调用 `clients.Dial("user.UserService")`（底层由 `rpc.Client` 懒发现并复用连接池），无需在 `goairix.stack.yaml` 填 `grpcClients`，也无需修改 `cmd/app/app.go`。`goairix check`（及 `pre-commit` 钩子）会自动拦截服务 `go.mod` 中的跨仓库本地 `replace`（同仓库内子模块 `./api` 允许），并对未发布的 `v0.0.0` 外部契约占位给出提醒。
 
 ### 控制台（`stack web` / `stack dash`）与实用工具
 

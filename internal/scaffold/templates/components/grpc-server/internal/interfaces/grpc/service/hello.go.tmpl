@@ -6,7 +6,7 @@ import (
 	"errors"
 	"os"
 
-	"github.com/goairix/rpc/metadata"
+	"github.com/goairix/rpc/naming"
 	"go.uber.org/zap"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -20,15 +20,17 @@ import (
 	"{{.Module}}/internal/infrastructure/pkg/logger"
 )
 
+const defaultServiceVersion = "v1.0.0"
+
 // HelloService 将 gRPC 请求交给 Hello 应用服务处理。
 type HelloService struct {
-	metadata.UnimplementedServiceRegister
 	v1.UnimplementedHelloServiceServer
 	commonv1.UnimplementedMetadataServiceServer
 	hello    application.HelloApplicationService
 	log      *zap.Logger
+	appName  string
 	instance string
-	metadata metadata.ServiceRegisterMetadata
+	metadata naming.Instance
 }
 
 func NewHelloService(
@@ -39,17 +41,18 @@ func NewHelloService(
 	return &HelloService{
 		hello:    hello,
 		log:      log,
+		appName:  cfg.App.Name,
 		instance: cmp.Or(os.Getenv("INSTANCE_ID"), cfg.App.Name),
-		metadata: metadata.ServiceRegisterMetadata{
-			AppName:     cfg.App.Name,
+		metadata: naming.Instance{
 			ServiceName: cfg.App.Name + ".HelloService",
-			Version:     cmp.Or(cfg.App.Version, metadata.DefaultVersion),
+			Version:     cmp.Or(cfg.App.Version, defaultServiceVersion),
 			Env:         cfg.App.Environment,
+			Weight:      naming.DefaultWeight,
 		},
 	}
 }
 
-func (h *HelloService) RegisterMetadata() metadata.ServiceRegisterMetadata { return h.metadata }
+func (h *HelloService) RegisterMetadata() naming.Instance { return h.metadata }
 
 // Metadata reports the discovery identity of the Hello handler on this listener.
 func (h *HelloService) Metadata(context.Context, *commonv1.MetadataRequest) (*commonv1.MetadataResponse, error) {
@@ -58,7 +61,7 @@ func (h *HelloService) Metadata(context.Context, *commonv1.MetadataRequest) (*co
 		Code:    commonv1.Code_SUCCESS,
 		Message: "success",
 		Metadata: &commonv1.Metadata{
-			AppName:     meta.AppName,
+			AppName:     h.appName,
 			ServiceName: meta.ServiceName,
 			Version:     meta.Version,
 			Env:         meta.Env,

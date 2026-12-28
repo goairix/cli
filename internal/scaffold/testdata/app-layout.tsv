@@ -1,4 +1,4 @@
-# app af4e3a6f1cb95742a72681211c08e595692a3275
+# app 0633730417c525f8b265038277a20b3119c19ae9
 # git blob | selection (or reason for replacement) | comparison | app path
 4a27900d955c09aebb767b393e4ae94a80db4e6e	base	blob	.dockerignore
 53af66386fc92d5df48d28ac29e1ec52998ff3d4	base	path	.env.example
@@ -31,8 +31,8 @@ d26e819bac8a1579b9ecf662e2a8077529a51323	base	path	cmd/app/app.go
 d3d3affb0f6c8c8b57502889903edffedc4cf13e	health	path	cmd/app/process_test.go
 340c05be5bb2ff9f8652f5b2a230da9c20ee5421	base	path	configs/config.yaml
 71e8804d1184d14feabe6bc442ca89cbfa28a15d	base	blob	dev-run.conf
-58f2b38c12120a67635cf0dfbc0c3d2a6c4c3447	base	path	go.mod
-a15bcf9a7aba7a87863c808566a5ce752421b736	generated	output	go.sum
+41026377e24228517cf3577c19f65a917e904fdc	base	path	go.mod
+a49c11fd9623d2742106c8daf255d525d5cbd696	generated	output	go.sum
 180b55953456df0b33c7eaa7d6e60508287983b9	hello-replaces	-	internal/application/file/decorator/provider.go
 706dadee951927a7f27303382545bb58868fda00	hello-replaces	-	internal/application/file/decorator/traced_file_domain_service.go
 0345cdf142cd9022aa1604f2b6967e2547715ea2	hello-replaces	-	internal/application/file/decorator/traced_uploader_domain_service.go
@@ -58,18 +58,18 @@ a39c21dfbebf9c02a5b6aaaf586e3171693c0af2	hello-replaces	-	internal/application/p
 34ed692afe70a90b87882807a9780e3a8cf7d068	database|storage|mq|redis	path	internal/di/components_test.go
 60da9e09156258ddde8909b4aa565a647f1cd49d	mq	path	internal/di/event/event.go
 277428f7f0812db91d0a4ec9e7ea753b443b8f3e	base	path	internal/di/infrastructure.go
-de3fa5a40fd33c7ba48096206f83647f4e57bd46	app-tests	-	internal/di/integration_test.go
+e240c68c692c74082b115514a07ee056103e1863	app-tests	-	internal/di/integration_test.go
 5006c96d88afbef839c08c5f55016ea15d461bff	base	path	internal/di/module.go
 8fc978cd658b3510e1c9ed85b1b47e6256bad316	hello-replaces	-	internal/di/modules/file.go
 12fdae84269ecf4419dea7df252ca0e951327ad3	hello-replaces	-	internal/di/modules/passport.go
 96b78fc56aaa995e06778b6b32ae570233e8eebe	app-tests	-	internal/di/mq_assembly_test.go
 38f925c59415d04b2839cd5a4d32a680d56364ea	hello-replaces	-	internal/di/multipart_cleanup_test.go
-9daffc5dd56f8bbb5e3db60785a1a58cf29d31e2	app-tests	-	internal/di/provider/endpoint_integration_test.go
-59645ae104a4e79f0737994972b576c38a525ac0	gateway	blob	internal/di/provider/gateway.go
+9035dd77463c5667e8a109867eb4e2ac1f560453	app-tests	-	internal/di/provider/endpoint_integration_test.go
+c7ca9cb2d79c7e2a58301b18e01c8e08f8ba0bc2	gateway	blob	internal/di/provider/gateway.go
 2d9670f9ac76989359b31599d55b741078af892d	gateway	path	internal/di/provider/gateway_test.go
-019c9f51fe90cbb3c525fa1a74add4bebee9afe3	registry+grpc-server	path	internal/di/provider/grpc.go
-596cedb17348a8727dc2deaa8892bb23b80f820c	grpc-client	full-blob	internal/di/provider/grpc_clients.go
-20d062913876283240bd2152df9096ccc760a617	grpc-client	full-blob	internal/di/provider/grpc_clients_test.go
+989840447a56b17ae71c8f336c92a737c236b4ee	registry+grpc-server	path	internal/di/provider/grpc.go
+a80e51bd89bf0295673dcfaa2eef73bde0ef98eb	grpc-client	full-blob	internal/di/provider/grpc_clients.go
+e15a51998290a9cbef4563e9fe50124600b102bf	grpc-client	full-blob	internal/di/provider/grpc_clients_test.go
 49217cc494ddce685bace076063212a04de0fce4	base	path	internal/di/provider/infrastructure.go
 8aa1af304b70bdbb39f599f2758fc8a074e120ad	database|mq	path	internal/di/provider/port.go
 d89ecdb50e19f2416b87a0e9cdcb0e7177fda7bc	app-tests	-	internal/di/provider/publications_test.go
@@ -269,7 +269,7 @@ f9653447e5abe882b69f3ff113cef4cfa1157883	websocket	path	internal/infrastructure/
 4836eef75eff6a56cf2f3f0d851cbae9334dff7d	hello-replaces	-	internal/infrastructure/pkg/wx/wx.go
 6d5795b691ab3d91eaae7e971eacbd4a9babf5ff	app-tests	-	internal/infrastructure/pkg/wx/wx_test.go
 2a32afaf2750ca0600d23d9ab2b4d49a8935ba51	mq	path	internal/infrastructure/server/event/server.go
-d5fa18694d237a970a560be3fe7a71a69236428a	grpc-server	path	internal/infrastructure/server/grpc/server.go
+95c9dc9ac2d761ab53dc72251687cdd799aec913	grpc-server	path	internal/infrastructure/server/grpc/server.go
 686dd92f3f6b33d54bb7d227aeebe99fc3acb8ed	app-tests	-	internal/infrastructure/server/grpc/server_test.go
 70c077b4fb0a3dd9a652693bf69895bb1c83639f	health	path	internal/infrastructure/server/health/server.go
 6030fb4de75cc18ee0c89214b331853beb824579	health	blob	internal/infrastructure/server/health/server_test.go
@@ -280,8 +280,8 @@ ce4dd0c6066aeab1719b4e88d5e16c5695c3c31b	base	blob	internal/infrastructure/serve
 29dac30ff5a7dae47ec2f1872762a9ce2da6ab10	base	blob	internal/infrastructure/server/server.go
 70f279c950de941004b20ae161b29c52403664e7	websocket	path	internal/infrastructure/server/websocket/server.go
 d89abcbd1af0f44ea23767f2445c556e967597bd	app-tests	-	internal/infrastructure/server/websocket/server_test.go
-c0e9e04f172a05d9911dd4599a0c432ef45bbb57	grpc-server	path	internal/interfaces/grpc/grpc.go
-bb398bb8fb0f9a6f18dd3ea2b5e1097d69f1532b	hello-replaces	-	internal/interfaces/grpc/service/file.go
+4ed8009e80f24661f9aa96f5acd7aca2003322c0	grpc-server	path	internal/interfaces/grpc/grpc.go
+ed2c93623466365944c4a693feede555adfff6f2	hello-replaces	-	internal/interfaces/grpc/service/file.go
 9cce3fc8056df1eaa596956fa18e9c88f718f74d	hello-replaces	-	internal/interfaces/http/dto/request/file/uploader.go
 466798c456ced39c5bbf09488882d88e2f1f4d58	hello-replaces	-	internal/interfaces/http/dto/request/passport/passport.go
 7311d2cf341c0dacdb1f42caf6b29c7023350e20	http	blob	internal/interfaces/http/dto/response/api/code.go

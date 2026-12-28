@@ -144,9 +144,9 @@ func TestPlanModuleRepositoryGeneration(t *testing.T) {
 		}
 		grpcSrc := string(cs.files["internal/interfaces/grpc/service/product.go"].After.Data)
 		for _, want := range []string{
-			"metadata.UnimplementedServiceRegister",
+			`"github.com/goairix/rpc/naming"`,
 			`ServiceName: cfg.App.Name + ".ProductService"`,
-			"func (s *ProductService) RegisterMetadata() metadata.ServiceRegisterMetadata",
+			"func (s *ProductService) RegisterMetadata() naming.Instance",
 		} {
 			if !strings.Contains(grpcSrc, want) {
 				t.Fatalf("gRPC module adapter missing %q:\n%s", want, grpcSrc)

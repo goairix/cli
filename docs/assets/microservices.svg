@@ -43,7 +43,7 @@
   <text x="354" y="208" font-size="20" fill="#e7f2f5" font-weight="700" class="mono">order</text>
   <text x="354" y="236" font-size="14" fill="#b8cbd6">Gin 中间件 → Hello 用例</text>
   <text x="354" y="260" font-size="13" fill="#e7f2f5" class="mono">clients.Dial("user.HelloService")</text>
-  <text x="354" y="284" font-size="14" fill="#b8cbd6">rpc.ClientPool 零配置发现并缓存</text>
+  <text x="354" y="284" font-size="14" fill="#b8cbd6">rpc.Client 零配置发现并缓存</text>
 
   <!-- Arrow order -> user -->
   <path d="M634 226H688" fill="none" stroke="#83e6d7" stroke-width="2.4" marker-end="url(#flow)"/>

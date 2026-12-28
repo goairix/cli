@@ -1,7 +1,7 @@
 {
   "format": 3,
   "version": "v1.4.0",
-  "app_commit": "af4e3a6f1cb95742a72681211c08e595692a3275",
+  "app_commit": "0633730417c525f8b265038277a20b3119c19ae9",
   "catalog": {
     "components": {
       "config-center": {
@@ -25,10 +25,11 @@
         "since": "v0.1.0",
         "modules": {
           "github.com/google/uuid": "v1.6.0",
-          "github.com/goairix/registry": "v0.1.0",
-          "github.com/goairix/registry/backend/etcd": "v0.1.0",
-          "go.etcd.io/etcd/client/v3": "v3.6.14",
-          "github.com/goairix/gateway/sdk": "v0.3.0"
+          "github.com/goairix/registry": "v1.0.0",
+          "github.com/goairix/registry/backend/etcd": "v1.0.0",
+          "go.etcd.io/etcd/client/v3": "v3.7.5",
+          "github.com/goairix/gateway/sdk": "v1.0.0",
+          "github.com/goairix/gateway/sdk/etcd": "v1.0.0"
         },
         "requires": [
           "http"
@@ -37,7 +38,7 @@
       "grpc-client": {
         "since": "v0.1.0",
         "modules": {
-          "github.com/goairix/rpc": "v0.3.6",
+          "github.com/goairix/rpc": "v1.0.0",
           "google.golang.org/grpc": "v1.84.0",
           "go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc": "v0.70.0",
           "go.opentelemetry.io/otel/metric": "v1.47.0"
@@ -48,7 +49,7 @@
         "modules": {
           "google.golang.org/grpc": "v1.84.0",
           "google.golang.org/protobuf": "v1.36.12",
-          "github.com/goairix/rpc": "v0.3.6",
+          "github.com/goairix/rpc": "v1.0.0",
           "go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc": "v0.70.0",
           "go.opentelemetry.io/otel/metric": "v1.47.0"
         }
@@ -94,9 +95,9 @@
       "registry": {
         "since": "v0.1.0",
         "modules": {
-          "github.com/goairix/registry": "v0.1.0",
-          "github.com/goairix/registry/backend/etcd": "v0.1.0",
-          "go.etcd.io/etcd/client/v3": "v3.6.14"
+          "github.com/goairix/registry": "v1.0.0",
+          "github.com/goairix/registry/backend/etcd": "v1.0.0",
+          "go.etcd.io/etcd/client/v3": "v3.7.5"
         },
         "requires_any": [
           "grpc-client",
@@ -165,7 +166,7 @@
         "registry"
       ],
       "modules": {
-        "github.com/goairix/registry/grpc": "v0.1.0"
+        "github.com/goairix/registry/grpc": "v1.0.0"
       }
     },
     {

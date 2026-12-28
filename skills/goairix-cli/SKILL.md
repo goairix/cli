@@ -122,7 +122,7 @@ description: Expert guide for using `goairix` CLI to scaffold, extend, verify, r
    goairix stack link <调用方> <提供方> --static # 仅在未启用 etcd 需静态直连时添加
    ```
    查看全部关联：`goairix stack link`；解除：`goairix stack link <调用方> <提供方> --unlink`。
-3. **业务代码调用**：开启本地 `etcd` 时直接 `clients.Dial("<提供方app名>.<Service>")` 零配置服务发现并复用 `rpc.ClientPool`，无需在 `goairix.stack.yaml` 手写 `grpcClients`。
+3. **业务代码调用**：开启本地 `etcd` 时直接 `clients.Dial("<提供方app名>.<Service>")` 零配置服务发现并复用 `rpc.Client`，无需在 `goairix.stack.yaml` 手写 `grpcClients`。
 4. **提测/发版闭环**：
    - 提交提供方 `api/` 下所有改动（`proto release` 要求 `api/` 干净）。
    - 提供方根目录：`goairix proto status --json` → `goairix proto release --dry-run` → `goairix proto release [patch|minor|major|vX.Y.Z]`（自动执行 `buf lint` + `buf breaking` 并打附注标签 `api/vX.Y.Z`，首次默认 `v0.1.0`，之后默认 `patch`；确认需要破坏性变更时升级 `major` 或显式 `--skip-breaking`）。
