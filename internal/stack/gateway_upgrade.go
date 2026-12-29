@@ -11,7 +11,10 @@ import (
 	"path/filepath"
 	"strings"
 
+	"golang.org/x/mod/modfile"
+
 	"github.com/goairix/cli/internal/locale"
+	"github.com/goairix/cli/internal/scaffold"
 )
 
 type gatewayUpgradeTarget struct {
@@ -42,12 +45,13 @@ func upgradeGateway(
 	ctx context.Context,
 	root string,
 	m Manifest,
-	gw *ServicePlan,
+	plan WorkspacePlan,
 	target gatewayUpgradeTarget,
 	dryRun bool,
 	lang locale.Language,
 	out io.Writer,
 ) (gatewayUpgradeStatus, error) {
+	gw := plan.Gateway
 	if gw == nil {
 		return gatewaySkipped, nil
 	}
@@ -58,10 +62,20 @@ func upgradeGateway(
 		))
 		return gatewaySkipped, nil
 	}
-	if _, err := runGitOutput(ctx, gw.Path, "rev-parse", "--git-dir"); err != nil {
+	topLevel, err := runGitOutput(ctx, gw.Path, "rev-parse", "--show-toplevel")
+	if err != nil {
 		_, _ = fmt.Fprintln(out, lang.Text(
 			"  - gateway: skipped (not a git repository)",
 			"  - gateway：已跳过（非 Git 仓库）",
+		))
+		return gatewaySkipped, nil
+	}
+	canonTop, errTop := canonicalPath(topLevel)
+	canonGW, errGW := canonicalPath(gw.Path)
+	if errTop != nil || errGW != nil || canonTop != canonGW {
+		_, _ = fmt.Fprintln(out, lang.Text(
+			"  - gateway: skipped (not a standalone git repository)",
+			"  - gateway：已跳过（非独立 Git 仓库）",
 		))
 		return gatewaySkipped, nil
 	}
@@ -106,6 +120,14 @@ func upgradeGateway(
 		)
 	}
 
+	if inProg := gitInProgressOp(ctx, gw.Path); inProg != "" {
+		return gatewaySkipped, locale.Errorf(
+			"a git %s is already in progress; finish or abort it before upgrading to %s",
+			"当前存在未完成的 git %s 操作，请先完成或中止后再升级至 %s",
+			inProg, target.Version,
+		)
+	}
+
 	statusOut, err := runGitOutput(ctx, gw.Path, "status", "--porcelain")
 	if err != nil {
 		return gatewaySkipped, locale.Errorf("inspect git status: %w", "检查 Git 工作区状态失败：%w", err)
@@ -141,7 +163,7 @@ func upgradeGateway(
 		if _, err := runGitOutput(ctx, gw.Path, "merge", "--ff-only", target.Commit); err != nil {
 			return gatewaySkipped, locale.Errorf("fast-forward to %s: %w", "快进升级至 %s 失败：%w", target.Version, err)
 		}
-		if err := verifyGatewayBuild(ctx, root, m, gw.Path); err != nil {
+		if err := verifyGatewayBuild(ctx, root, m, plan, gw.Path); err != nil {
 			_, _ = runGitOutput(ctx, gw.Path, "reset", "--hard", oldHEAD)
 			return gatewaySkipped, locale.Errorf(
 				"upgraded to %s but `go build ./...` failed (rolled back to %s): %w",
@@ -154,6 +176,13 @@ func upgradeGateway(
 
 	// Case 2: Forked repository with local commits -> verify shared history & simulate 3-way merge.
 	if _, err := runGitOutput(ctx, gw.Path, "merge-base", oldHEAD, target.Commit); err != nil {
+		if shallow, serr := runGitOutput(ctx, gw.Path, "rev-parse", "--is-shallow-repository"); serr == nil && shallow == "true" {
+			return gatewaySkipped, locale.Errorf(
+				"repository is a shallow clone and cannot find a common ancestor with upstream %s (%s); run `cd %s && git fetch --unshallow` first",
+				"当前网关仓库为浅克隆（shallow clone），无法找到与上游 %s（%s）的共同祖先；请先执行 `cd %s && git fetch --unshallow`",
+				target.Version, shortTarget, relPath,
+			)
+		}
 		return gatewaySkipped, locale.Errorf(
 			"local history is unrelated to upstream %s (%s); merge manually if intended: %s",
 			"本地提交历史与上游 %s（%s）无共同祖先，无法自动合并；如确需合并请手动执行：%s",
@@ -201,7 +230,7 @@ func upgradeGateway(
 		"  - gateway：正在三方合并上游 %s（%s）\n",
 	), target.Version, shortTarget)
 	mergeMsg := fmt.Sprintf("chore(gateway): merge upstream %s (%s)", target.Version, shortTarget)
-	if _, err := runGitOutput(ctx, gw.Path, "merge", "--no-edit", "-m", mergeMsg, target.Commit); err != nil {
+	if _, err := runGitOutput(ctx, gw.Path, "merge", "--no-ff", "--no-edit", "-m", mergeMsg, target.Commit); err != nil {
 		_, _ = runGitOutput(ctx, gw.Path, "merge", "--abort")
 		return gatewaySkipped, locale.Errorf(
 			"merge upstream %s failed (aborted): %w\n    Merge manually: %s",
@@ -209,7 +238,7 @@ func upgradeGateway(
 			target.Version, err, manualHint,
 		)
 	}
-	if err := verifyGatewayBuild(ctx, root, m, gw.Path); err != nil {
+	if err := verifyGatewayBuild(ctx, root, m, plan, gw.Path); err != nil {
 		_, _ = runGitOutput(ctx, gw.Path, "reset", "--hard", oldHEAD)
 		return gatewaySkipped, locale.Errorf(
 			"merged upstream %s cleanly, but `go build ./...` failed (rolled back to %s): %w\n    Merge and adapt manually: %s",
@@ -384,7 +413,21 @@ func simulateThreeWayMergeFallback(ctx context.Context, dir, targetCommit string
 	return conflicts, nil
 }
 
-func verifyGatewayBuild(ctx context.Context, root string, m Manifest, gwPath string) error {
+func gitInProgressOp(ctx context.Context, dir string) string {
+	for _, item := range []struct{ ref, name string }{
+		{"MERGE_HEAD", "merge"},
+		{"REBASE_HEAD", "rebase"},
+		{"CHERRY_PICK_HEAD", "cherry-pick"},
+		{"REVERT_HEAD", "revert"},
+	} {
+		if _, err := runGitOutput(ctx, dir, "rev-parse", "--verify", "-q", item.ref); err == nil {
+			return item.name
+		}
+	}
+	return ""
+}
+
+func verifyGatewayBuild(ctx context.Context, root string, m Manifest, plan WorkspacePlan, gwPath string) error {
 	if _, err := os.Stat(filepath.Join(gwPath, "go.mod")); errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
@@ -398,23 +441,47 @@ func verifyGatewayBuild(ctx context.Context, root string, m Manifest, gwPath str
 	}
 
 	gowork := "off"
-	if f, err := parseServiceGoMod(gwPath); err == nil && findExternalAPIPlaceholder(f) != "" {
-		if wsGoWork := ResolveStackGoWork(root); wsGoWork != "off" {
-			gowork = wsGoWork
+	if wsGoWork := ResolveStackGoWork(root); wsGoWork != "off" {
+		if f, err := parseServiceGoMod(gwPath); err == nil {
+			if findExternalAPIPlaceholder(f) != "" || hasWorkspacePeerAPIDep(f, collectWorkspacePeerAPIModules(plan)) {
+				gowork = wsGoWork
+			}
 		}
 	}
 
 	cmd := exec.CommandContext(ctx, goBin, "build", "./...")
 	cmd.Dir = gwPath
-	env := map[string]string{"GOWORK": gowork, "GOTOOLCHAIN": "local"}
+	env := scaffold.ApplyGoProxyEnv(ctx, scaffold.ApplyContextProxyEnv(ctx, buildSDKEnvWithGoWork(goRoot, gowork)))
 	if m.GoProxy != "" {
-		env["GOPROXY"] = m.GoProxy
+		env = mergeProcessEnv(env, map[string]string{"GOPROXY": m.GoProxy})
 	}
-	cmd.Env = mergeProcessEnv(os.Environ(), env)
+	cmd.Env = env
 	if outBytes, err := cmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("%w\n%s", err, strings.TrimSpace(string(outBytes)))
 	}
 	return nil
+}
+
+func collectWorkspacePeerAPIModules(plan WorkspacePlan) map[string]bool {
+	mods := map[string]bool{}
+	for _, s := range plan.Services {
+		if s.PendingClone {
+			continue
+		}
+		apiModPath := filepath.Join(s.Path, "api", "go.mod")
+		if f, err := parseGoModFile(apiModPath); err == nil && f.Module != nil {
+			mods[f.Module.Mod.Path] = true
+		}
+	}
+	return mods
+}
+
+func parseGoModFile(path string) (*modfile.File, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	return modfile.Parse(path, b, nil)
 }
 
 func shortSHA(sha string) string {

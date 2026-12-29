@@ -176,6 +176,10 @@ func TestUpgradeGatewayForkCleanThreeWayMerge(t *testing.T) {
 	commitGatewayFiles(t, gwDir, map[string]string{
 		"custom_auth.go": "package main\n\nfunc CustomAuth() string { return \"grpc-jwt\" }\n",
 	}, "feat(auth): add custom grpc-jwt plugin", "")
+	// Ensure user's global/local `merge.ff=only` config does not break clean 3-way fork merges.
+	if _, err := runGitOutput(t.Context(), gwDir, "config", "merge.ff", "only"); err != nil {
+		t.Fatal(err)
+	}
 
 	target := gatewayUpgradeTarget{Version: "v1.0.0", Commit: v2SHA, Repo: upstreamDir}
 
@@ -304,5 +308,50 @@ func TestUpgradeGatewaySafetyGuards(t *testing.T) {
 	err = runWorkspaceUpgradeWithGatewayTarget(t.Context(), noGWRoot, []string{"gateway"}, true, locale.English, &buf, target)
 	if err == nil || !strings.Contains(err.Error(), "not enabled") {
 		t.Fatalf("expected gateway not enabled error, got: %v", err)
+	}
+
+	// Detached HEAD must be rejected cleanly.
+	if _, err := runGitOutput(t.Context(), gwDir, "checkout", "--", "gateway.yaml"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runGitOutput(t.Context(), gwDir, "checkout", "--detach", "HEAD"); err != nil {
+		t.Fatal(err)
+	}
+	err = runWorkspaceUpgradeWithGatewayTarget(t.Context(), wsRoot, []string{"gateway"}, false, locale.English, &buf, target)
+	if err == nil || !strings.Contains(err.Error(), "detached") {
+		t.Fatalf("expected detached HEAD error, got: %v", err)
+	}
+
+	// A non-git gateway directory nested inside a parent git workspace must be skipped
+	// and never operate on the parent workspace repo.
+	nestedBase := t.TempDir()
+	nestedRoot := filepath.Join(nestedBase, "ws")
+	if err := Init(nestedBase, Manifest{
+		SchemaVersion: CurrentSchemaVersion,
+		Name:          "ws",
+		Gateway: &Gateway{
+			Enabled:   true,
+			Path:      "./gateway",
+			Listen:    "127.0.0.1:8080",
+			Discovery: "static",
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	nestedGW := filepath.Join(nestedRoot, "gateway")
+	if err := os.MkdirAll(nestedGW, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(nestedGW, "gateway.yaml"), []byte("server:\n  listen: \":8080\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	initGatewayFixtureRepo(t, nestedRoot, map[string]string{"README.md": "# parent ws\n"}, "")
+
+	buf.Reset()
+	if err := runWorkspaceUpgradeWithGatewayTarget(t.Context(), nestedRoot, []string{"gateway"}, false, locale.English, &buf, target); err != nil {
+		t.Fatalf("expected nested non-standalone gateway to skip cleanly, got error: %v", err)
+	}
+	if !strings.Contains(buf.String(), "not a standalone git repository") {
+		t.Fatalf("expected standalone git repository skip message, got:\n%s", buf.String())
 	}
 }

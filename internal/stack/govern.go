@@ -89,7 +89,7 @@ func runWorkspaceUpgradeWithGatewayTarget(ctx context.Context, root string, targ
 	}
 
 	if includeGateway {
-		status, err := upgradeGateway(ctx, root, m, plan.Gateway, gwTarget, dryRun, lang, out)
+		status, err := upgradeGateway(ctx, root, m, plan, gwTarget, dryRun, lang, out)
 		if err != nil {
 			return locale.Errorf("gateway: %w", "gateway：%w", err)
 		}
