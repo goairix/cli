@@ -71,7 +71,7 @@ services:
 		{"build --output ", ":directories"},
 		{"stack build ", "gateway order user"},
 		{"stack build order --p", "--platform --push"},
-		{"stack upgrade ", "order user"},
+		{"stack upgrade ", "gateway order user"},
 		{"stack upgrade --d", "--dry-run"},
 		{"stack deps ", "sync"},
 		{"stack deps sync ", "order user"},

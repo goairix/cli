@@ -12,6 +12,7 @@ import (
 
 // The default gateway commit is pinned so a fresh local checkout is reproducible.
 const (
+	gatewayVersion             = "v1.0.0"
 	gatewayCommit              = "d3715b8b82d2a6e44512d3f6f3895cc948e6c403"
 	gatewayRepo                = "https://github.com/goairix/gateway.git"
 	gatewayExampleDigest       = "0ba1efc09c1fab5a3dd21af75c9407ba987069d4cabfe8a58e2d21520d533439"
@@ -29,7 +30,7 @@ func (g *Gateway) source() Service {
 	}
 	if s.Repo == "" {
 		s.Repo = gatewayRepo
-		s.Branch = "v1.0.0"
+		s.Branch = gatewayVersion
 	}
 	return s
 }

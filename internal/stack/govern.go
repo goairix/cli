@@ -18,8 +18,13 @@ import (
 	"github.com/goairix/cli/internal/scaffold"
 )
 
-// RunWorkspaceUpgrade runs 3-way template upgrades across all or selected checked-out services in the workspace.
+// RunWorkspaceUpgrade runs 3-way template upgrades across all or selected checked-out services
+// in the workspace, and safely upgrades the enabled managed gateway repository when included.
 func RunWorkspaceUpgrade(ctx context.Context, root string, targets []string, dryRun bool, lang locale.Language, out io.Writer) error {
+	return runWorkspaceUpgradeWithGatewayTarget(ctx, root, targets, dryRun, lang, out, defaultGatewayUpgradeTarget)
+}
+
+func runWorkspaceUpgradeWithGatewayTarget(ctx context.Context, root string, targets []string, dryRun bool, lang locale.Language, out io.Writer, gwTarget gatewayUpgradeTarget) error {
 	root, err := checkStackDirectory(root)
 	if err != nil {
 		return err
@@ -32,7 +37,7 @@ func RunWorkspaceUpgrade(ctx context.Context, root string, targets []string, dry
 	if err != nil {
 		return err
 	}
-	selected, err := selectServices(m, plan.Services, targets)
+	selected, includeGateway, err := selectUpgradeTargets(m, plan, targets)
 	if err != nil {
 		return err
 	}
@@ -81,6 +86,21 @@ func RunWorkspaceUpgrade(ctx context.Context, root string, targets []string, dry
 			}
 		}
 		upgraded++
+	}
+
+	if includeGateway {
+		status, err := upgradeGateway(ctx, root, m, plan.Gateway, gwTarget, dryRun, lang, out)
+		if err != nil {
+			return locale.Errorf("gateway: %w", "gateway：%w", err)
+		}
+		switch status {
+		case gatewayUpgraded:
+			upgraded++
+		case gatewayUpToDate:
+			upToDate++
+		case gatewaySkipped:
+			skipped++
+		}
 	}
 
 	if dryRun {
@@ -289,6 +309,36 @@ func hasWorkspacePeerAPIDep(f *modfile.File, peerAPIModules map[string]bool) boo
 		}
 	}
 	return false
+}
+
+func selectUpgradeTargets(m Manifest, plan WorkspacePlan, targets []string) ([]ServicePlan, bool, error) {
+	if len(targets) == 0 {
+		return plan.Services, plan.Gateway != nil, nil
+	}
+	var serviceTargets []string
+	includeGateway := false
+	for _, t := range targets {
+		if t == "gateway" {
+			if plan.Gateway == nil {
+				return nil, false, locale.Errorf(
+					"gateway is not enabled in %s",
+					"%s 中未启用托管网关",
+					ManifestFile,
+				)
+			}
+			includeGateway = true
+			continue
+		}
+		serviceTargets = append(serviceTargets, t)
+	}
+	if len(serviceTargets) == 0 {
+		return nil, includeGateway, nil
+	}
+	selected, err := selectServices(m, plan.Services, serviceTargets)
+	if err != nil {
+		return nil, false, err
+	}
+	return selected, includeGateway, nil
 }
 
 func selectServices(m Manifest, all []ServicePlan, targets []string) ([]ServicePlan, error) {

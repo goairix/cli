@@ -47,13 +47,13 @@ const stackHelpZH = `用法：goairix stack <命令>
   gen [别名...]          对工作区全部或指定服务运行 Wire / Proto 代码生成
   go [status|list|use|install|env|clean] 管理工作区 Go SDK 版本与本地绑定
   check [--json]         巡检工作区各服务的 DDD 分层、模板版本与 goairix/* 依赖漂移
-  upgrade [--dry-run]    批量对工作区服务执行三方安全模板升级
+  upgrade [--dry-run]    批量对工作区服务执行三方安全模板升级，并同步升级托管网关（可指定 gateway）
   deps sync [--dry-run]  统一对齐工作区各服务的 goairix/* 框架依赖版本
   link [调用方 目标服务]  通过工作区 go.work 关联/解绑跨服务 api 契约（静态直连加 --static）
   proto status|sync      查看全工作区 Proto 契约版本状态并同步调用方 go.mod
   down [--clean]         停止工作区进程与本地底座（--clean 同时清理本地数据）`
 
-const stackUsage = "goairix stack init <name> | service add|new|remove | gateway add|remove | sync | up [alias...] [--exclude <list>] [--watch] | restart <alias|gateway> | logs [target] | status [--json] | routes [--json] | context [--json] | dash [alias...] | web [--listen <addr>] [--no-browser] | ide <vscode|goland|all> [--open] | open [target] | shell <postgres|mysql|redis> [alias] | env <alias|gateway> | build [alias...] [--tag <tag>] [--platform <list>] [--push] [--output <dir>] [--dry-run] [--json] | test|lint|gen [alias...] | go [status|list|use|install|env|clean] | check [--json] | upgrade [--dry-run] [alias...] | deps sync [--dry-run] [alias...] | link [<caller> <peer>] [--static] [--unlink] | proto status|sync | down [--clean]"
+const stackUsage = "goairix stack init <name> | service add|new|remove | gateway add|remove | sync | up [alias...] [--exclude <list>] [--watch] | restart <alias|gateway> | logs [target] | status [--json] | routes [--json] | context [--json] | dash [alias...] | web [--listen <addr>] [--no-browser] | ide <vscode|goland|all> [--open] | open [target] | shell <postgres|mysql|redis> [alias] | env <alias|gateway> | build [alias...] [--tag <tag>] [--platform <list>] [--push] [--output <dir>] [--dry-run] [--json] | test|lint|gen [alias...] | go [status|list|use|install|env|clean] | check [--json] | upgrade [--dry-run] [alias|gateway...] | deps sync [--dry-run] [alias...] | link [<caller> <peer>] [--static] [--unlink] | proto status|sync | down [--clean]"
 
 func stackCommand(ctx context.Context, lang locale.Language, root string, args []string, in io.Reader, out io.Writer, tty bool) error {
 	help := lang.Text(stackUsage, stackHelpZH)

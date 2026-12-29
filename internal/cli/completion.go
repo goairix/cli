@@ -348,7 +348,7 @@ func serviceChoices(root, path string) []string {
 	for name := range m.Services {
 		names = append(names, name)
 	}
-	if path != "stack service remove" && path != "stack test" && path != "stack lint" && path != "stack gen" && path != "stack upgrade" && path != "stack deps sync" && path != "stack proto sync" && path != "stack shell" && path != "stack link" && m.GatewayEnabled() {
+	if path != "stack service remove" && path != "stack test" && path != "stack lint" && path != "stack gen" && path != "stack deps sync" && path != "stack proto sync" && path != "stack shell" && path != "stack link" && m.GatewayEnabled() {
 		names = append(names, "gateway")
 	}
 	if path == "stack logs" {

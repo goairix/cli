@@ -426,7 +426,7 @@ var commandSpecs = map[string]commandSpec{
 		},
 	},
 	"stack upgrade": {
-		usage:        locale.Message{En: "goairix stack upgrade [--dry-run] [alias...]", Zh: "goairix stack upgrade [--dry-run] [服务别名...]"},
+		usage:        locale.Message{En: "goairix stack upgrade [--dry-run] [alias|gateway...]", Zh: "goairix stack upgrade [--dry-run] [服务别名|gateway...]"},
 		trailingHelp: true,
 		options: []optionSpec{
 			{name: "--dry-run"},

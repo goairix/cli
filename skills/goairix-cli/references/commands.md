@@ -107,7 +107,7 @@
 | `goairix stack lint [alias...]` | 批量运行 Lint |
 | `goairix stack gen [alias...]` | 批量运行 Buf Proto + Wire 代码生成 |
 | `goairix stack check [--json]` | 全工作区巡检 DDD 红线、模板版本、技能状态、`goairix/*` 依赖漂移与共享数据库多服务迁移警告 |
-| `goairix stack upgrade [--dry-run] [alias...]` | 批量三方安全升级服务模板 |
+| `goairix stack upgrade [--dry-run] [alias\|gateway...]` | 批量三方安全升级服务模板并同步升级托管网关（支持快进、无冲突三方合并及冲突只读预演，编译失败自动回滚） |
 | `goairix stack deps sync [--dry-run] [--no-tidy] [alias...]` | 统一对齐工作区内服务的 `github.com/goairix/*` 框架依赖版本 |
 | `goairix stack go [status [--json] \| list [--json] \| use <ver\|stack\|system\|path> \| install [ver] \| env [--format shell\|env\|json] \| clean [--all]]` | 管理工作区 Go SDK（本机 SDK 或 `.go/` 私有 SDK）并同步各服务 `.goairix.local.mk`；`stack go --json` 等同 `stack go status --json` |
 | `goairix stack build [alias...] [--tag <tag>] [--platform <list>] [--registry <prefix>] [--format <tpl>] [--image <ref>] [--file\|-f <path>] [--builder-image <img>] [--runtime-image <img>] [--alpine-mirror <host>] [--build-arg K=V] [--secret <spec>] [--ssh <spec>] [--push] [--output <dir>] [--no-cache] [--dry-run] [--json]` | 构建全部或指定服务/网关（`gateway` 别名）容器镜像；同批次共享同一时间戳 |
