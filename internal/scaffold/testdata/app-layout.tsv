@@ -1,4 +1,4 @@
-# app f862e9575c4a3ef582b82305caef9031d7d413ce
+# app 94f811f38b12ba539ba91cf45b8e5e9b6428036a
 # git blob | selection (or reason for replacement) | comparison | app path
 4a27900d955c09aebb767b393e4ae94a80db4e6e	base	blob	.dockerignore
 53af66386fc92d5df48d28ac29e1ec52998ff3d4	base	path	.env.example
@@ -267,12 +267,12 @@ c36bf5dbe2a9c0c6735ceac6f6d96219d4d87d46	websocket	path	internal/infrastructure/
 559bea9020f0eca651c2d1e05ac813a9fd863176	base	blob	internal/infrastructure/pkg/validator/idcard/idcard.go
 21bee8124820b216f150d664394cff4ae226f9cf	base	blob	internal/infrastructure/pkg/validator/validator.go
 2692e3ff7d802347971499fcb995e80adfa2d792	websocket	path	internal/infrastructure/pkg/websocket/bytes.go
-ba46af98b1a16fd67bc10e98cdf0ed57d927cb41	websocket	path	internal/infrastructure/pkg/websocket/client.go
-aa9f314829fab861014b0fc817006a024a0eb2cb	websocket	path	internal/infrastructure/pkg/websocket/hub.go
-8000726e4cb00d460c2ffa71142b9f9fce20f87a	websocket	path	internal/infrastructure/pkg/websocket/hub_test.go
+fdd62b41054b336002a337b8445dd331b56c9d60	websocket	path	internal/infrastructure/pkg/websocket/client.go
+12f13adc848dbe877514198be03d21a1f47e469f	websocket	path	internal/infrastructure/pkg/websocket/hub.go
+2301ae38c7b705dc3b38f67000c75e95f1b91559	websocket	path	internal/infrastructure/pkg/websocket/hub_test.go
 65a4d9d25483732ae0995c1afe35fc8a7ff7a3f2	websocket	blob	internal/infrastructure/pkg/websocket/message/message.go
 5f771789914bdc85b57819416c920960ae49c7ff	websocket	path	internal/infrastructure/pkg/websocket/send.go
-f9653447e5abe882b69f3ff113cef4cfa1157883	websocket	path	internal/infrastructure/pkg/websocket/serve.go
+8c730ffc7e130a7a40b0c6f7eddf5de745327aef	websocket	path	internal/infrastructure/pkg/websocket/serve.go
 4836eef75eff6a56cf2f3f0d851cbae9334dff7d	hello-replaces	-	internal/infrastructure/pkg/wx/wx.go
 6d5795b691ab3d91eaae7e971eacbd4a9babf5ff	app-tests	-	internal/infrastructure/pkg/wx/wx_test.go
 2a32afaf2750ca0600d23d9ab2b4d49a8935ba51	mq	path	internal/infrastructure/server/event/server.go
@@ -285,7 +285,7 @@ dcfaedd0b443df368b1e602a76ace7e3378eb527	health	path	internal/infrastructure/ser
 ea20ffbc61c7c5f281c699fdf2cc39a44cdf9e28	base	blob	internal/infrastructure/server/listener.go
 7aa815dcc2ecaf920258410d309769597c589ec7	base	blob	internal/infrastructure/server/listener_test.go
 29dac30ff5a7dae47ec2f1872762a9ce2da6ab10	base	blob	internal/infrastructure/server/server.go
-70f279c950de941004b20ae161b29c52403664e7	websocket	path	internal/infrastructure/server/websocket/server.go
+6b6fb6582453fd724d1cd7d04730d9cdd0a48a35	websocket	path	internal/infrastructure/server/websocket/server.go
 d89abcbd1af0f44ea23767f2445c556e967597bd	app-tests	-	internal/infrastructure/server/websocket/server_test.go
 4ed8009e80f24661f9aa96f5acd7aca2003322c0	grpc-server	path	internal/interfaces/grpc/grpc.go
 efa69d8a0d8fb17b5b027de25e5cb111b3dcb08c	hello-replaces	-	internal/interfaces/grpc/service/file.go

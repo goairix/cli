@@ -64,16 +64,21 @@ func (s *Server) Start() error {
 }
 
 func (s *Server) Stop(ctx context.Context) error {
+	done := s.handler.Drain(ctx)
 	s.cancel()
-	err := s.handler.Shutdown(ctx)
+	var err error
 	if e := s.wsServer.Shutdown(ctx); e != nil {
 		err = errors.Join(err, e, s.wsServer.Close())
 	}
-	if s.serving == nil {
-		return err
+	if s.serving != nil {
+		select {
+		case <-s.serving.Done:
+		case <-ctx.Done():
+			return errors.Join(err, ctx.Err())
+		}
 	}
 	select {
-	case <-s.serving.Done:
+	case <-done:
 		return err
 	case <-ctx.Done():
 		return errors.Join(err, ctx.Err())
