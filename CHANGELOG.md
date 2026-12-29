@@ -2,6 +2,17 @@
 
 本项目遵循 [Semantic Versioning 2.0.0](https://semver.org/)，版本兼容承诺见 [docs/compatibility.md](docs/compatibility.md)。
 
+## [v1.6.0] - 2026-12-29
+
+### Added
+- **将工作区托管网关 `gateway` 纳入 `goairix stack upgrade` 升级体系**：
+  - `goairix stack upgrade` 默认覆盖全部已登记服务与已启用的托管 `gateway`，并支持 `goairix stack upgrade gateway` 单独升级及 Shell Tab 补全；
+  - 已包含目标上游提交（`v1.0.0` / `d3715b8`）时纯离线返回最新状态；线性历史自动 `git merge --ff-only` 快进升级，私有定制 Fork 通过内存级 `git merge-tree --write-tree` 预演三方合并（零冲突自动合并，有冲突列出文件清单与手动合并指引且绝不污染工作区）；
+  - 合并后自动执行 `go build ./...` 校验（自动对齐工作区 Go SDK、代理及 `go.work` 契约依赖），编译失败自动 `git reset --hard` 回滚；内置独立仓库根校验、进行中 Git 操作拦截、浅克隆提示及确认期 TOCTOU 防护。
+- **为 `goairix upgrade` 与 `goairix stack upgrade` 增加全量只读预检与二次确认门禁**：
+  - 即使不带 `--dry-run` 直接执行升级，也先对全部选中服务与托管网关完成只读预检并输出完整报告；任一目标预检失败即中止且零文件修改，同时提示其余预检通过目标的单独升级命令；
+  - 预检全部通过后，交互终端默认弹出二次确认（默认选“否”，防止误按回车）；非交互终端（CI / 脚本 / AI Agent）不阻塞等待输入，须显式传入 `--yes` / `-y` 方可执行写入。
+
 ## [v1.5.2] - 2026-12-29
 
 ### Fixed
