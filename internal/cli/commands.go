@@ -68,7 +68,6 @@ var commandSpecs = map[string]commandSpec{
 		options: []optionSpec{
 			{name: "--dry-run"},
 			{name: "--yes"},
-			{name: "-y"},
 		},
 	},
 	"module": {
@@ -433,7 +432,6 @@ var commandSpecs = map[string]commandSpec{
 		options: []optionSpec{
 			{name: "--dry-run"},
 			{name: "--yes"},
-			{name: "-y"},
 		},
 	},
 	"stack deps": {

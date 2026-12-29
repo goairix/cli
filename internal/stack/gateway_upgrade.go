@@ -229,6 +229,37 @@ func applyGatewayUpgrade(
 	gw := plan.Gateway
 	shortTarget := shortSHA(gp.Target.Commit)
 
+	// Re-verify HEAD and working tree cleanliness right before mutating git state to guard against
+	// edits or commits made while waiting on interactive confirmation (TOCTOU protection).
+	curHEAD, err := runGitOutput(ctx, gw.Path, "rev-parse", "--verify", "HEAD")
+	if err != nil {
+		return locale.Errorf("resolve HEAD before apply: %w", "应用前解析 HEAD 失败：%w", err)
+	}
+	if curHEAD != gp.OldHEAD {
+		return locale.Errorf(
+			"HEAD changed during confirmation (%s -> %s); re-run `goairix stack upgrade`",
+			"等待确认期间 HEAD 已发生变化（%s -> %s），已中止以防覆盖，请重新执行 `goairix stack upgrade`",
+			shortSHA(gp.OldHEAD), shortSHA(curHEAD),
+		)
+	}
+	if inProg := gitInProgressOp(ctx, gw.Path); inProg != "" {
+		return locale.Errorf(
+			"a git %s started during confirmation; aborting upgrade",
+			"等待确认期间检测到正在进行的 git %s 操作，已中止升级",
+			inProg,
+		)
+	}
+	statusOut, err := runGitOutput(ctx, gw.Path, "status", "--porcelain")
+	if err != nil {
+		return locale.Errorf("inspect git status before apply: %w", "应用前检查 Git 工作区状态失败：%w", err)
+	}
+	if statusOut != "" {
+		return locale.Errorf(
+			"working tree changed during confirmation; commit or stash changes and re-run `goairix stack upgrade`",
+			"等待确认期间工作区出现未提交改动，已中止以防覆盖，请提交或暂存后重新执行 `goairix stack upgrade`",
+		)
+	}
+
 	switch gp.Mode {
 	case gatewayModeFastForward:
 		_, _ = fmt.Fprintf(out, lang.Text(

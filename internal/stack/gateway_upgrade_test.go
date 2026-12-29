@@ -448,3 +448,40 @@ func TestUpgradePreFlightAbortsAllWhenOneTargetFails(t *testing.T) {
 		t.Fatalf("gateway was mutated despite another target failing pre-flight: got %s want %s", head, v1SHA)
 	}
 }
+
+func TestUpgradeGatewayTOCTOUAbortsIfModifiedDuringConfirmation(t *testing.T) {
+	v1Files := map[string]string{
+		"go.mod":       "module example.com/gateway\n\ngo 1.26.0\n",
+		"gateway.yaml": "server:\n  listen: \":8080\"\n",
+		"main.go":      "package main\n\nfunc Version() string { return \"v0.4.1\" }\nfunc main() {}\n",
+	}
+	v2Files := map[string]string{
+		"main.go": "package main\n\nfunc Version() string { return \"v1.0.0\" }\nfunc main() {}\n",
+	}
+	wsRoot, gwDir, upstreamDir, v1SHA, v2SHA := setupGatewayStack(t, v1Files, v2Files)
+	target := gatewayUpgradeTarget{Version: "v1.0.0", Commit: v2SHA, Repo: upstreamDir}
+
+	const userEdit = "server:\n  listen: \":9999\"\n"
+	var buf bytes.Buffer
+	err := runWorkspaceUpgradeWithGatewayTarget(t.Context(), wsRoot, WorkspaceUpgradeOptions{
+		Targets: []string{"gateway"},
+		Confirm: func([]string) (bool, error) {
+			// Simulate user editing gateway.yaml while the confirmation prompt is open.
+			if werr := os.WriteFile(filepath.Join(gwDir, "gateway.yaml"), []byte(userEdit), 0o644); werr != nil {
+				return false, werr
+			}
+			return true, nil
+		},
+	}, locale.English, &buf, target)
+	if err == nil || !strings.Contains(err.Error(), "changed during confirmation") {
+		t.Fatalf("expected TOCTOU abort error, got: %v", err)
+	}
+	head, _ := runGitOutput(t.Context(), gwDir, "rev-parse", "HEAD")
+	if head != v1SHA {
+		t.Fatalf("expected HEAD unchanged (%s), got %s", v1SHA, head)
+	}
+	got, _ := os.ReadFile(filepath.Join(gwDir, "gateway.yaml"))
+	if string(got) != userEdit {
+		t.Fatalf("user edit made during confirmation was overwritten: got %q", string(got))
+	}
+}

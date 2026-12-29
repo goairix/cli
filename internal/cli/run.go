@@ -473,7 +473,12 @@ func upgrade(ctx context.Context, lang locale.Language, root string, args []stri
 			return errors.New(commandUsage(lang, "upgrade"))
 		}
 	}
-	// Always perform a full read-only pre-flight check before modifying any files.
+	if !dry {
+		if err := scaffold.RecoverAdd(ctx, root); err != nil {
+			return err
+		}
+	}
+	// Perform a full read-only pre-flight check before modifying any files.
 	changes, err := scaffold.PlanUpgrade(ctx, root)
 	if err != nil {
 		return err
@@ -524,9 +529,6 @@ func upgrade(ctx context.Context, lang locale.Language, root string, args []stri
 			))
 			return nil
 		}
-	}
-	if err := scaffold.RecoverAdd(ctx, root); err != nil {
-		return err
 	}
 	return scaffold.ApplyAdd(ctx, root, changes)
 }

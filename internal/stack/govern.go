@@ -86,6 +86,13 @@ func runWorkspaceUpgradeWithGatewayTarget(ctx context.Context, root string, opts
 			sp.Status = serviceUpgradeSkipped
 			sp.SkipReason = locale.Message{En: "adopted service, no template lock", Zh: "存量纳管服务，无模板锁"}
 		default:
+			if !opts.DryRun {
+				if rerr := scaffold.RecoverAdd(ctx, s.Path); rerr != nil {
+					sp.Status = serviceUpgradeFailed
+					sp.Err = rerr
+					break
+				}
+			}
 			changes, perr := scaffold.PlanUpgrade(ctx, s.Path)
 			if perr != nil {
 				sp.Status = serviceUpgradeFailed
@@ -215,9 +222,6 @@ func runWorkspaceUpgradeWithGatewayTarget(ctx context.Context, root string, opts
 			continue
 		}
 		_, _ = fmt.Fprintf(out, lang.Text("  - %s: applying %d file(s)…\n", "  - %s：正在应用 %d 个文件变更…\n"), sp.Service.Alias, len(sp.Changes.Paths()))
-		if err := scaffold.RecoverAdd(ctx, sp.Service.Path); err != nil {
-			return fmt.Errorf("services.%s: %w", sp.Service.Alias, err)
-		}
 		if err := scaffold.ApplyAdd(ctx, sp.Service.Path, sp.Changes); err != nil {
 			return fmt.Errorf("services.%s: %w", sp.Service.Alias, err)
 		}
