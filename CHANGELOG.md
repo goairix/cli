@@ -2,6 +2,12 @@
 
 本项目遵循 [Semantic Versioning 2.0.0](https://semver.org/)，版本兼容承诺见 [docs/compatibility.md](docs/compatibility.md)。
 
+## [v1.5.2] - 2026-12-29
+
+### Fixed
+- **修复 `goairix upgrade` / `goairix stack upgrade` 迁移 `grpc.go` 时的泛型类型推断报错**：自动迁移 `srv.Bind(impl, pkg.RegisterFooServer)` 为 `rpc.RegisterService` 时，显式生成接口类型参数（如 `rpc.RegisterService[authv1.AuthServiceServer](...)`），避免传入具体实现指针 `*service.AuthService` 时 Go 泛型无法自动放宽至接口类型导致编译失败。
+- **自动迁移存量测试与自定义文件中的 `rpc/config` 与 `rpc.NewLocalServer`**：升级至 `rpc v1+` 时扫描 `cmd/`、`internal/`、`pkg/` 下的用户 `.go` 文件（含 `*_test.go`），自动移除已废弃的 `github.com/goairix/rpc/config` 导入，将 `rpc.LocalServer` 替换为 `rpc.Server`，并将 `rpc.NewLocalServer(nil / &ServerConfig{ServiceAddr, ServiceReflection})` 迁移为 `rpc.NewServer(rpc.WithAddress(...), rpc.WithReflection(...))` 及无冲突错误检查，无需用户手动修改 `grpc_test.go` 等文件。
+
 ## [v1.5.1] - 2026-12-29
 
 ### Fixed

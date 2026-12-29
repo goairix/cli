@@ -15,7 +15,7 @@ import (
 )
 
 // Version identifies the CLI that writes a new project record.
-const Version = "v1.5.1"
+const Version = "v1.5.2"
 
 // Project management modes stored in .goairix.yaml.
 const (
