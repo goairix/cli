@@ -5,7 +5,7 @@
 ## [v1.5.0] - 2026-12-29
 
 ### Added
-- **全面对齐 `rpc` / `registry` / `gateway` `v1.0.0` GA 生态（对齐 `app@94f811f`）**：
+- **全面对齐 `rpc` / `registry` / `gateway` `v1.0.0` GA 生态（对齐 `app@2a52095`）**：
   - 模板依赖升级至 `github.com/goairix/rpc v1.0.0`、`github.com/goairix/registry v1.0.0`（含 `backend/etcd`、`grpc`）、`github.com/goairix/gateway/sdk v1.0.0`（含 `sdk/etcd`）与 `go.etcd.io/etcd/client/v3 v3.7.5`；
   - 服务模板同步更新为 `rpc.RegisterService`、`rpc/naming.Instance`、`rpc.Client` 与 gRPC 停机自愈配置快照；工作区托管网关同步钉选至 `goairix/gateway v1.0.0` 并对齐段边界路由匹配与示例配置摘要校验。
 - **内置应用生命周期管理 `lifecycle`、K8s 探针服务与零中断滚动摘流**：
