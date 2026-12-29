@@ -174,6 +174,23 @@ func hasLeadingCommaToken(slice []byte) bool {
 	}
 }
 
+// inferGRPCServerInterfaceType derives the protoc-gen-go-grpc Server interface type from a
+// Register<Name>Server function expression (e.g. "authv1.RegisterAuthServiceServer" -> "authv1.AuthServiceServer").
+// Explicit type arguments are required because Go generic type inference does not widen a concrete
+// *Service pointer argument to match an interface parameter in func(grpc.ServiceRegistrar, T).
+func inferGRPCServerInterfaceType(regFnStr string) string {
+	if pkg, fn, ok := strings.Cut(regFnStr, "."); ok {
+		if iface, ok := strings.CutPrefix(fn, "Register"); ok && strings.HasSuffix(iface, "Server") {
+			return pkg + "." + iface
+		}
+		return ""
+	}
+	if iface, ok := strings.CutPrefix(regFnStr, "Register"); ok && strings.HasSuffix(iface, "Server") {
+		return iface
+	}
+	return ""
+}
+
 func isRemovedLegacyMetadataSymbol(name string) bool {
 	switch name {
 	case "ServiceRegisterMetadata", "UnimplementedServiceRegister", "DefaultVersion":
@@ -815,6 +832,10 @@ func migrateLegacyGRPCRegistry(local []byte) ([]byte, bool) {
 			condStr := string(local[offset(x.Cond.Pos()):offset(x.Cond.End())])
 			bodyStr := string(local[offset(x.Body.Pos()):offset(x.Body.End())])
 
+			var typeArg string
+			if iface := inferGRPCServerInterfaceType(regFnStr); iface != "" {
+				typeArg = "[" + iface + "]"
+			}
 			var replacement string
 			if metaServices[implStr] && !isMetadataSvc && !attachedMeta[implStr] {
 				attachedMeta[implStr] = true
@@ -824,7 +845,7 @@ func migrateLegacyGRPCRegistry(local []byte) ([]byte, bool) {
 				}
 				replacement = fmt.Sprintf(`{
 	%s := %s.RegisterMetadata()
-	if %s %s rpc.RegisterService(
+	if %s %s rpc.RegisterService%s(
 		%s,
 		%s,
 		%s,
@@ -835,13 +856,13 @@ func migrateLegacyGRPCRegistry(local []byte) ([]byte, bool) {
 		rpc.WithServiceTags(%s.Tags...),
 		rpc.WithServiceMetadata(%s.Metadata),
 	); %s %s
-}`, metaVar, implStr, errVar, assign.Tok.String(), srvName, regFnStr, implStr, metaVar, metaVar, metaVar, metaVar, metaVar, metaVar, condStr, bodyStr)
+}`, metaVar, implStr, errVar, assign.Tok.String(), typeArg, srvName, regFnStr, implStr, metaVar, metaVar, metaVar, metaVar, metaVar, metaVar, condStr, bodyStr)
 			} else {
-				replacement = fmt.Sprintf(`if %s %s rpc.RegisterService(
+				replacement = fmt.Sprintf(`if %s %s rpc.RegisterService%s(
 	%s,
 	%s,
 	%s,
-); %s %s`, errVar, assign.Tok.String(), srvName, regFnStr, implStr, condStr, bodyStr)
+); %s %s`, errVar, assign.Tok.String(), typeArg, srvName, regFnStr, implStr, condStr, bodyStr)
 			}
 			edits = append(edits, goEdit{
 				start: offset(x.Pos()),
