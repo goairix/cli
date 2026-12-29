@@ -6,6 +6,7 @@ import (
 	"go/ast"
 	"go/format"
 	"go/parser"
+	"go/scanner"
 	"go/token"
 	"io/fs"
 	"os"
@@ -58,7 +59,9 @@ func projectUsesLegacyRPCMetadata(dir *os.Root, pack *Pack) bool {
 	return false
 }
 
-// listGRPCServiceFiles returns relative paths of non-test .go files under internal/interfaces/grpc/service.
+// listGRPCServiceFiles returns relative paths of all .go files (including tests) under
+// internal/interfaces/grpc/service so legacy rpc/metadata imports in both service adapters
+// and custom unit tests are migrated or surfaced before build/test validation.
 func listGRPCServiceFiles(dir *os.Root) ([]string, error) {
 	const baseDir = "internal/interfaces/grpc/service"
 	entries, err := fs.ReadDir(dir.FS(), baseDir)
@@ -74,13 +77,110 @@ func listGRPCServiceFiles(dir *os.Root) ([]string, error) {
 			continue
 		}
 		name := entry.Name()
-		if !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
+		if !strings.HasSuffix(name, ".go") {
 			continue
 		}
 		out = append(out, path.Join(baseDir, name))
 	}
 	slices.Sort(out)
 	return out, nil
+}
+
+// chooseNamingIdent picks a non-colliding package identifier for github.com/goairix/rpc/naming.
+// If the file already imports another package or declares an identifier named "naming", it falls
+// back to an explicit alias such as "rpcnaming".
+func chooseNamingIdent(file *ast.File, metaImport *ast.ImportSpec, hasNamingImport bool, existingNamingIdent string) (ident string, needAlias bool) {
+	if hasNamingImport {
+		return existingNamingIdent, false
+	}
+	used := map[string]bool{}
+	for _, imp := range file.Imports {
+		if imp == metaImport {
+			continue
+		}
+		if imp.Name != nil {
+			if imp.Name.Name != "_" && imp.Name.Name != "." {
+				used[imp.Name.Name] = true
+			}
+			continue
+		}
+		if p, err := strconv.Unquote(imp.Path.Value); err == nil {
+			used[path.Base(p)] = true
+		}
+	}
+	ast.Inspect(file, func(n ast.Node) bool {
+		switch x := n.(type) {
+		case *ast.Field:
+			for _, name := range x.Names {
+				used[name.Name] = true
+			}
+		case *ast.ValueSpec:
+			for _, name := range x.Names {
+				used[name.Name] = true
+			}
+		case *ast.TypeSpec:
+			used[x.Name.Name] = true
+		case *ast.FuncDecl:
+			used[x.Name.Name] = true
+		case *ast.AssignStmt:
+			if x.Tok == token.DEFINE {
+				for _, lhs := range x.Lhs {
+					if id, ok := lhs.(*ast.Ident); ok {
+						used[id.Name] = true
+					}
+				}
+			}
+		}
+		return true
+	})
+	if !used["naming"] {
+		return "naming", false
+	}
+	if !used["rpcnaming"] {
+		return "rpcnaming", true
+	}
+	for i := 1; ; i++ {
+		cand := fmt.Sprintf("rpcnaming%d", i)
+		if !used[cand] {
+			return cand, true
+		}
+	}
+}
+
+func formatNamingImportSpec(ident string, needAlias bool) string {
+	if needAlias {
+		return ident + " " + strconv.Quote(v1RPCNamingPath)
+	}
+	return strconv.Quote(v1RPCNamingPath)
+}
+
+// hasLeadingCommaToken reports whether the first non-comment Go token in slice is ','.
+func hasLeadingCommaToken(slice []byte) bool {
+	var s scanner.Scanner
+	fset := token.NewFileSet()
+	file := fset.AddFile("", fset.Base(), len(slice))
+	s.Init(file, slice, nil, 0)
+	for {
+		_, tok, _ := s.Scan()
+		switch tok {
+		case token.COMMA:
+			return true
+		case token.SEMICOLON:
+			// Ignore auto-inserted semicolons caused by newlines before checking further tokens.
+			continue
+		default:
+			return false
+		}
+	}
+}
+
+func isRemovedLegacyMetadataSymbol(name string) bool {
+	switch name {
+	case "ServiceRegisterMetadata", "UnimplementedServiceRegister", "DefaultVersion":
+		return true
+	default:
+		return false
+	}
 }
 
 // migrateLegacyGRPCServiceAdapter rewrites a user/module-generated gRPC service adapter
@@ -98,7 +198,7 @@ func migrateLegacyGRPCServiceAdapter(filePath string, src []byte) ([]byte, bool,
 	var metaImport *ast.ImportSpec
 	var metaImportDecl *ast.GenDecl
 	metaIdent := "metadata"
-	namingIdent := "naming"
+	existingNamingIdent := "naming"
 	hasNamingImport := false
 
 	for _, decl := range file.Decls {
@@ -128,7 +228,7 @@ func migrateLegacyGRPCServiceAdapter(filePath string, src []byte) ([]byte, bool,
 			case v1RPCNamingPath:
 				hasNamingImport = true
 				if imp.Name != nil && imp.Name.Name != "_" && imp.Name.Name != "." {
-					namingIdent = imp.Name.Name
+					existingNamingIdent = imp.Name.Name
 				}
 			}
 		}
@@ -137,10 +237,11 @@ func migrateLegacyGRPCServiceAdapter(filePath string, src []byte) ([]byte, bool,
 		return src, false, nil
 	}
 
+	namingIdent, needNamingAlias := chooseNamingIdent(file, metaImport, hasNamingImport, existingNamingIdent)
 	offset := func(pos token.Pos) int { return fset.Position(pos).Offset }
 
 	// Track struct fields and local/param identifiers typed as metadata.ServiceRegisterMetadata
-	// so we can detect unsupported reads like s.meta.AppName or meta.AppName.
+	// (including copies such as `m := s.meta`) so we can detect unsupported reads like `.AppName`.
 	metaTypedNames := map[string]bool{}
 	isMetaSelector := func(expr ast.Expr, sel string) bool {
 		s, ok := expr.(*ast.SelectorExpr)
@@ -151,6 +252,7 @@ func migrateLegacyGRPCServiceAdapter(filePath string, src []byte) ([]byte, bool,
 		return ok && id.Name == metaIdent && s.Sel.Name == sel
 	}
 
+	// Pass 1: collect explicitly typed fields and var/const declarations.
 	ast.Inspect(file, func(n ast.Node) bool {
 		switch x := n.(type) {
 		case *ast.Field:
@@ -165,29 +267,51 @@ func migrateLegacyGRPCServiceAdapter(filePath string, src []byte) ([]byte, bool,
 					metaTypedNames[name.Name] = true
 				}
 			}
-		case *ast.AssignStmt:
+		}
+		return true
+	})
+	// Pass 2: propagate through assignments (composite literals, RegisterMetadata(), and copies like m := s.meta).
+	for changed := true; changed; {
+		changed = false
+		ast.Inspect(file, func(n ast.Node) bool {
+			x, ok := n.(*ast.AssignStmt)
+			if !ok {
+				return true
+			}
 			for i, rhs := range x.Rhs {
 				if i >= len(x.Lhs) {
 					continue
 				}
 				id, ok := x.Lhs[i].(*ast.Ident)
-				if !ok {
+				if !ok || metaTypedNames[id.Name] {
 					continue
 				}
 				switch r := rhs.(type) {
 				case *ast.CompositeLit:
 					if isMetaSelector(r.Type, "ServiceRegisterMetadata") {
 						metaTypedNames[id.Name] = true
+						changed = true
 					}
 				case *ast.CallExpr:
 					if sel, ok := r.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "RegisterMetadata" {
 						metaTypedNames[id.Name] = true
+						changed = true
+					}
+				case *ast.Ident:
+					if metaTypedNames[r.Name] {
+						metaTypedNames[id.Name] = true
+						changed = true
+					}
+				case *ast.SelectorExpr:
+					if metaTypedNames[r.Sel.Name] {
+						metaTypedNames[id.Name] = true
+						changed = true
 					}
 				}
 			}
-		}
-		return true
-	})
+			return true
+		})
+	}
 
 	var unresolved []string
 	var edits []goEdit
@@ -204,7 +328,7 @@ func migrateLegacyGRPCServiceAdapter(filePath string, src []byte) ([]byte, bool,
 		edits = append(edits, goEdit{
 			start: offset(metaImport.Pos()),
 			end:   offset(metaImport.End()),
-			text:  strconv.Quote(v1RPCNamingPath),
+			text:  formatNamingImportSpec(namingIdent, needNamingAlias),
 		})
 	}
 
@@ -220,7 +344,7 @@ func migrateLegacyGRPCServiceAdapter(filePath string, src []byte) ([]byte, bool,
 			for _, field := range x.Fields.List {
 				if len(field.Names) == 0 && isMetaSelector(field.Type, "UnimplementedServiceRegister") {
 					handledExprs[field.Type] = true
-					start, end := lineSpan(src, offset(field.Pos()), offset(field.End()))
+					start, end := structFieldSpan(src, offset(field.Pos()), offset(field.End()))
 					edits = append(edits, goEdit{start: start, end: end, text: ""})
 				}
 			}
@@ -236,14 +360,17 @@ func migrateLegacyGRPCServiceAdapter(filePath string, src []byte) ([]byte, bool,
 			})
 			hasWeight := false
 			keyed := true
+			var keptElts []ast.Expr
 			for _, elt := range x.Elts {
 				kv, ok := elt.(*ast.KeyValueExpr)
 				if !ok {
 					keyed = false
+					keptElts = append(keptElts, elt)
 					continue
 				}
 				keyIdent, ok := kv.Key.(*ast.Ident)
 				if !ok {
+					keptElts = append(keptElts, elt)
 					continue
 				}
 				switch keyIdent.Name {
@@ -252,6 +379,9 @@ func migrateLegacyGRPCServiceAdapter(filePath string, src []byte) ([]byte, bool,
 					edits = append(edits, goEdit{start: start, end: end, text: ""})
 				case "Weight":
 					hasWeight = true
+					keptElts = append(keptElts, elt)
+				default:
+					keptElts = append(keptElts, elt)
 				}
 			}
 			if !keyed && len(x.Elts) > 0 {
@@ -260,17 +390,12 @@ func migrateLegacyGRPCServiceAdapter(filePath string, src []byte) ([]byte, bool,
 			}
 			if !hasWeight && len(x.Elts) > 0 {
 				rbrace := offset(x.Rbrace)
-				// Ensure a trailing comma exists after the last kept element.
 				insertText := fmt.Sprintf("\tWeight: %s.DefaultWeight,\n", namingIdent)
-				last := x.Elts[len(x.Elts)-1]
-				if kv, ok := last.(*ast.KeyValueExpr); ok {
-					if keyIdent, ok := kv.Key.(*ast.Ident); ok && keyIdent.Name == "AppName" && len(x.Elts) >= 2 {
-						last = x.Elts[len(x.Elts)-2]
+				if len(keptElts) > 0 {
+					lastKept := keptElts[len(keptElts)-1]
+					if !hasLeadingCommaToken(src[offset(lastKept.End()):rbrace]) {
+						insertText = ",\n" + insertText
 					}
-				}
-				between := string(src[offset(last.End()):rbrace])
-				if !strings.Contains(between, ",") {
-					insertText = ",\n" + insertText
 				}
 				edits = append(edits, goEdit{start: rbrace, end: rbrace, text: insertText})
 			}
@@ -345,20 +470,25 @@ func migrateLegacyGRPCServiceAdapter(filePath string, src []byte) ([]byte, bool,
 			return src, false, []string{"legacy metadata import remained after migration"}
 		}
 	}
-	if metaIdent != namingIdent {
-		var leftover string
-		ast.Inspect(checkFile, func(n ast.Node) bool {
-			if sel, ok := n.(*ast.SelectorExpr); ok {
-				if id, ok := sel.X.(*ast.Ident); ok && id.Name == metaIdent {
-					leftover = fmt.Sprintf("%s.%s", id.Name, sel.Sel.Name)
-					return false
-				}
-			}
+	var leftover string
+	ast.Inspect(checkFile, func(n ast.Node) bool {
+		sel, ok := n.(*ast.SelectorExpr)
+		if !ok {
 			return true
-		})
-		if leftover != "" {
-			return src, false, []string{"remaining legacy reference " + leftover}
 		}
+		id, ok := sel.X.(*ast.Ident)
+		if !ok {
+			return true
+		}
+		if (metaIdent != namingIdent && id.Name == metaIdent) ||
+			(id.Name == namingIdent && isRemovedLegacyMetadataSymbol(sel.Sel.Name)) {
+			leftover = fmt.Sprintf("%s.%s", id.Name, sel.Sel.Name)
+			return false
+		}
+		return true
+	})
+	if leftover != "" {
+		return src, false, []string{"remaining legacy reference " + leftover}
 	}
 
 	if bytes.Equal(formatted, src) {
@@ -380,7 +510,7 @@ func migrateLegacyGRPCRegistry(local []byte) ([]byte, bool) {
 	var metaImport *ast.ImportSpec
 	var metaImportDecl *ast.GenDecl
 	metaIdent := "metadata"
-	namingIdent := "naming"
+	existingNamingIdent := "naming"
 	hasNamingImport := false
 	for _, decl := range file.Decls {
 		gen, ok := decl.(*ast.GenDecl)
@@ -409,7 +539,7 @@ func migrateLegacyGRPCRegistry(local []byte) ([]byte, bool) {
 			case v1RPCNamingPath:
 				hasNamingImport = true
 				if imp.Name != nil && imp.Name.Name != "_" && imp.Name.Name != "." {
-					namingIdent = imp.Name.Name
+					existingNamingIdent = imp.Name.Name
 				}
 			}
 		}
@@ -417,6 +547,7 @@ func migrateLegacyGRPCRegistry(local []byte) ([]byte, bool) {
 	if metaImport == nil {
 		return nil, false
 	}
+	namingIdent, needNamingAlias := chooseNamingIdent(file, metaImport, hasNamingImport, existingNamingIdent)
 
 	var bindFn *ast.FuncDecl
 	for _, decl := range file.Decls {
@@ -484,7 +615,7 @@ func migrateLegacyGRPCRegistry(local []byte) ([]byte, bool) {
 		edits = append(edits, goEdit{
 			start: offset(metaImport.Pos()),
 			end:   offset(metaImport.End()),
-			text:  strconv.Quote(v1RPCNamingPath),
+			text:  formatNamingImportSpec(namingIdent, needNamingAlias),
 		})
 	}
 
@@ -542,20 +673,24 @@ func migrateLegacyGRPCRegistry(local []byte) ([]byte, bool) {
 			var replacement string
 			if metaServices[implStr] && !isMetadataSvc && !attachedMeta[implStr] {
 				attachedMeta[implStr] = true
+				metaVar := "meta"
+				if implStr == "meta" {
+					metaVar = "svcMeta"
+				}
 				replacement = fmt.Sprintf(`{
-	meta := %s.RegisterMetadata()
+	%s := %s.RegisterMetadata()
 	if %s %s rpc.RegisterService(
 		%s,
 		%s,
 		%s,
-		rpc.WithServiceName(meta.ServiceName),
-		rpc.WithServiceVersion(meta.Version),
-		rpc.WithServiceEnv(meta.Env),
-		rpc.WithServiceWeight(meta.Weight),
-		rpc.WithServiceTags(meta.Tags...),
-		rpc.WithServiceMetadata(meta.Metadata),
+		rpc.WithServiceName(%s.ServiceName),
+		rpc.WithServiceVersion(%s.Version),
+		rpc.WithServiceEnv(%s.Env),
+		rpc.WithServiceWeight(%s.Weight),
+		rpc.WithServiceTags(%s.Tags...),
+		rpc.WithServiceMetadata(%s.Metadata),
 	); %s %s
-}`, implStr, errVar, assign.Tok.String(), srvName, regFnStr, implStr, condStr, bodyStr)
+}`, metaVar, implStr, errVar, assign.Tok.String(), srvName, regFnStr, implStr, metaVar, metaVar, metaVar, metaVar, metaVar, metaVar, condStr, bodyStr)
 			} else {
 				replacement = fmt.Sprintf(`if %s %s rpc.RegisterService(
 	%s,
@@ -609,6 +744,7 @@ func migrateLegacyGRPCRegistry(local []byte) ([]byte, bool) {
 			return true
 		}
 		if (metaIdent != namingIdent && id.Name == metaIdent) ||
+			(id.Name == namingIdent && isRemovedLegacyMetadataSymbol(sel.Sel.Name)) ||
 			(id.Name == "rpc" && sel.Sel.Name == "LocalServer") ||
 			(id.Name == srvName && sel.Sel.Name == "Bind") {
 			clean = false
@@ -627,6 +763,16 @@ func migrateLegacyGRPCRegistry(local []byte) ([]byte, bool) {
 // replacing the hello sample entity). It preserves the user's Seed() while still applying all other template
 // upgrades (withMigrationLock, migrationLockName, Migrate lock wrapping, and imports).
 func mergeMigrationGoPreservingCustomSeed(base, local, target []byte) ([]byte, bool) {
+	// Normalize template baselines with gofmt (matching mergeContent) so whitespace-only
+	// formatting differences in historical templates (such as v1.4.0's migration.go.tmpl)
+	// never cause false conflicts on migrations() or Rollback().
+	if formatted, err := format.Source(base); err == nil {
+		base = formatted
+	}
+	if formatted, err := format.Source(target); err == nil {
+		target = formatted
+	}
+
 	b, err := parseUnits("internal/infrastructure/migration/migration.go", base)
 	if err != nil {
 		return nil, false
@@ -679,6 +825,20 @@ func lineSpan(src []byte, start, end int) (int, int) {
 		e++
 	}
 	return s, e
+}
+
+// structFieldSpan expands an embedded struct field span, handling both multi-line fields and
+// single-line semicolon-separated fields such as `struct { metadata.UnimplementedServiceRegister; x int }`.
+func structFieldSpan(src []byte, start, end int) (int, int) {
+	e := end
+	for e < len(src) && (src[e] == ' ' || src[e] == '\t') {
+		e++
+	}
+	if e < len(src) && src[e] == ';' {
+		e++
+		return start, e
+	}
+	return lineSpan(src, start, end)
 }
 
 // entrySpan expands [start, end) of a struct literal key-value entry to include its trailing comma and line.

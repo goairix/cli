@@ -373,3 +373,322 @@ func TestPlanModuleOnLatestPackUsesRPCNaming(t *testing.T) {
 		t.Fatalf("expected v1 rpc/naming in new project module adapter, got:\n%s", billingGRPC)
 	}
 }
+
+func TestMergeMigrationGoPreservingCustomSeedFromUnformattedV140Template(t *testing.T) {
+	// Exact unformatted v1.4.0 migration.go.tmpl rendering (2-space indent in migrations, compact Rollback).
+	base := []byte(`package migration
+
+import (
+	"context"
+
+	"github.com/go-gormigrate/gormigrate/v2"
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
+
+	"example.com/team/demo/internal/infrastructure/persistence/entity/hello"
+)
+
+// migrations returns fresh steps for every startup, including a retry after failure.
+func migrations() []*gormigrate.Migration {
+	return []*gormigrate.Migration{
+  {
+		ID: "0001_hello_greeting",
+		Migrate: func(db *gorm.DB) error { return db.AutoMigrate(&hello.HelloGreeting{}) },
+		Rollback: func(db *gorm.DB) error { return db.Migrator().DropTable(&hello.HelloGreeting{}) },
+	},
+ }
+}
+
+func Migrate(ctx context.Context, db *gorm.DB) error {
+	return gormigrate.New(db.WithContext(ctx), gormigrate.DefaultOptions, migrations()).Migrate()
+}
+
+func Rollback(ctx context.Context, db *gorm.DB, version ...string) error {
+	m := gormigrate.New(db.WithContext(ctx), gormigrate.DefaultOptions, migrations())
+	if len(version)>0 { return m.RollbackTo(version[0]) }
+	return m.RollbackLast()
+}
+
+// Seed leaves a project's existing greeting intact across restarts.
+func Seed(ctx context.Context, db *gorm.DB) error {
+	return db.WithContext(ctx).Clauses(clause.OnConflict{DoNothing:true}).
+		Create(&hello.HelloGreeting{ID:1,Text:"Hello, {name}!"}).Error
+}
+`)
+
+	// User replaced hello entity with order entity, ran gofmt, and customized Seed().
+	local := []byte(`package migration
+
+import (
+	"context"
+
+	"github.com/go-gormigrate/gormigrate/v2"
+	"gorm.io/gorm"
+
+	"example.com/team/demo/internal/infrastructure/persistence/entity/order"
+)
+
+func migrations() []*gormigrate.Migration {
+	return []*gormigrate.Migration{
+		{
+			ID:       "0001_order",
+			Migrate:  func(db *gorm.DB) error { return db.AutoMigrate(&order.Order{}) },
+			Rollback: func(db *gorm.DB) error { return db.Migrator().DropTable(&order.Order{}) },
+		},
+	}
+}
+
+func Migrate(ctx context.Context, db *gorm.DB) error {
+	return gormigrate.New(db.WithContext(ctx), gormigrate.DefaultOptions, migrations()).Migrate()
+}
+
+func Rollback(ctx context.Context, db *gorm.DB, version ...string) error {
+	m := gormigrate.New(db.WithContext(ctx), gormigrate.DefaultOptions, migrations())
+	if len(version) > 0 {
+		return m.RollbackTo(version[0])
+	}
+	return m.RollbackLast()
+}
+
+func Seed(ctx context.Context, db *gorm.DB) error {
+	return nil
+}
+`)
+
+	pack, err := EmbeddedPack()
+	if err != nil {
+		t.Fatal(err)
+	}
+	proj, err := NewProject(pack, "demo", "example.com/team/demo", []string{"database", "health"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	files, err := pack.Render(proj)
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := files["internal/infrastructure/migration/migration.go"].Data
+
+	merged, ok := mergeMigrationGoPreservingCustomSeed(base, local, target)
+	if !ok {
+		t.Fatal("expected mergeMigrationGoPreservingCustomSeed to succeed on unformatted v1.4.0 baseline")
+	}
+	out := string(merged)
+	if _, err := parser.ParseFile(token.NewFileSet(), "migration.go", out, parser.ParseComments); err != nil {
+		t.Fatalf("merged migration.go failed to parse: %v\n%s", err, out)
+	}
+	for _, want := range []string{
+		"lifecycle.WithPGAdvisoryLock",
+		"withMigrationLock(ctx, db",
+		`"0001_order"`,
+		"func Seed(ctx context.Context, db *gorm.DB) error {\n\treturn nil\n}",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("merged migration.go missing %q:\n%s", want, out)
+		}
+	}
+}
+
+func TestMigrateLegacyGRPCServiceAdapterEdgeCases(t *testing.T) {
+	t.Run("single-line composite literal with only AppName and no trailing comma", func(t *testing.T) {
+		src := `package service
+
+import "github.com/goairix/rpc/metadata"
+
+type Svc struct {
+	metadata.UnimplementedServiceRegister
+	meta metadata.ServiceRegisterMetadata
+}
+
+func NewSvc() *Svc {
+	return &Svc{meta: metadata.ServiceRegisterMetadata{AppName: "demo"}}
+}
+`
+		got, changed, unresolved := migrateLegacyGRPCServiceAdapter("svc.go", []byte(src))
+		if !changed || len(unresolved) > 0 {
+			t.Fatalf("expected clean migration, changed=%v unresolved=%v\n%s", changed, unresolved, got)
+		}
+		if _, err := parser.ParseFile(token.NewFileSet(), "svc.go", got, parser.ParseComments); err != nil {
+			t.Fatalf("migrated code failed to parse: %v\n%s", err, got)
+		}
+		if !strings.Contains(string(got), "Weight: naming.DefaultWeight") || strings.Contains(string(got), "AppName") {
+			t.Fatalf("unexpected migrated output:\n%s", got)
+		}
+	})
+
+	t.Run("comment containing comma after last element without trailing comma", func(t *testing.T) {
+		src := `package service
+
+import "github.com/goairix/rpc/metadata"
+
+func NewMeta() metadata.ServiceRegisterMetadata {
+	return metadata.ServiceRegisterMetadata{
+		ServiceName: "demo.Svc" /* a, b */}
+}
+`
+		got, changed, unresolved := migrateLegacyGRPCServiceAdapter("svc.go", []byte(src))
+		if !changed || len(unresolved) > 0 {
+			t.Fatalf("expected clean migration, changed=%v unresolved=%v\n%s", changed, unresolved, got)
+		}
+		if _, err := parser.ParseFile(token.NewFileSet(), "svc.go", got, parser.ParseComments); err != nil {
+			t.Fatalf("migrated code failed to parse: %v\n%s", err, got)
+		}
+		if !strings.Contains(string(got), "Weight:") || !strings.Contains(string(got), "naming.DefaultWeight") {
+			t.Fatalf("expected Weight field added:\n%s", got)
+		}
+	})
+
+	t.Run("naming identifier collision falls back to rpcnaming alias", func(t *testing.T) {
+		src := `package service
+
+import "github.com/goairix/rpc/metadata"
+
+type Svc struct {
+	metadata.UnimplementedServiceRegister
+	meta metadata.ServiceRegisterMetadata
+}
+
+func NewSvc(naming string) *Svc {
+	return &Svc{meta: metadata.ServiceRegisterMetadata{
+		AppName:     "demo",
+		ServiceName: naming,
+		Version:     metadata.DefaultVersion,
+	}}
+}
+`
+		got, changed, unresolved := migrateLegacyGRPCServiceAdapter("svc.go", []byte(src))
+		if !changed || len(unresolved) > 0 {
+			t.Fatalf("expected clean aliased migration, changed=%v unresolved=%v\n%s", changed, unresolved, got)
+		}
+		out := string(got)
+		if _, err := parser.ParseFile(token.NewFileSet(), "svc.go", out, parser.ParseComments); err != nil {
+			t.Fatalf("migrated code failed to parse: %v\n%s", err, out)
+		}
+		for _, want := range []string{
+			`rpcnaming "github.com/goairix/rpc/naming"`,
+			"meta rpcnaming.Instance",
+			"rpcnaming.DefaultWeight",
+			"ServiceName: naming",
+		} {
+			if !strings.Contains(out, want) {
+				t.Errorf("expected %q in migrated output:\n%s", want, out)
+			}
+		}
+	})
+
+	t.Run("indirect copy m := s.meta followed by m.AppName is rejected", func(t *testing.T) {
+		src := `package service
+
+import "github.com/goairix/rpc/metadata"
+
+type Svc struct {
+	meta metadata.ServiceRegisterMetadata
+}
+
+func (s *Svc) App() string {
+	m := s.meta
+	return m.AppName
+}
+`
+		_, changed, unresolved := migrateLegacyGRPCServiceAdapter("svc.go", []byte(src))
+		if changed || len(unresolved) == 0 {
+			t.Fatalf("expected indirect .AppName read to be rejected, changed=%v unresolved=%v", changed, unresolved)
+		}
+	})
+
+	t.Run("custom test file under internal/interfaces/grpc/service is also migrated", func(t *testing.T) {
+		oldPack, err := readPack(legacy030Archive, TemplateLock{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		dir := t.TempDir()
+		p, err := NewProject(oldPack, "demo", "example.com/team/demo", []string{"grpc-server"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		files, err := oldPack.Render(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for name, f := range files {
+			full := filepath.Join(dir, filepath.FromSlash(name))
+			if err := os.MkdirAll(filepath.Dir(full), 0755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(full, f.Data, f.Mode); err != nil {
+				t.Fatal(err)
+			}
+		}
+		testFile := `package service
+
+import (
+	"testing"
+
+	"github.com/goairix/rpc/metadata"
+)
+
+func TestMeta(t *testing.T) {
+	var m metadata.ServiceRegisterMetadata
+	_ = m.ServiceName
+}
+`
+		if err := os.WriteFile(filepath.Join(dir, "internal/interfaces/grpc/service/custom_test.go"), []byte(testFile), 0644); err != nil {
+			t.Fatal(err)
+		}
+		changes, err := PlanUpgrade(t.Context(), dir)
+		if err != nil {
+			t.Fatalf("PlanUpgrade failed: %v", err)
+		}
+		rep, ok := changes.files["internal/interfaces/grpc/service/custom_test.go"]
+		if !ok {
+			t.Fatal("expected custom_test.go to be included in upgrade ChangeSet")
+		}
+		out := string(rep.After.Data)
+		if !strings.Contains(out, `"github.com/goairix/rpc/naming"`) || !strings.Contains(out, "naming.Instance") {
+			t.Fatalf("expected custom_test.go migrated to rpc/naming, got:\n%s", out)
+		}
+	})
+}
+
+func TestMigrateLegacyGRPCRegistryWithNamingCollision(t *testing.T) {
+	local := []byte(`package grpc
+
+import (
+	"example.com/pkg/naming"
+	"github.com/goairix/rpc"
+	"github.com/goairix/rpc/metadata"
+
+	productv1 "example.com/team/demo/api/generated/go/proto/product/v1"
+	"example.com/team/demo/internal/interfaces/grpc/service"
+)
+
+type ServiceRegistry struct {
+	productService *service.ProductService
+}
+
+func (registry *ServiceRegistry) Bind(srv rpc.LocalServer) ([]metadata.ServiceRegisterMetadata, error) {
+	_ = naming.Format("x")
+	if err := srv.Bind(registry.productService, productv1.RegisterProductServiceServer); err != nil {
+		return nil, err
+	}
+	return []metadata.ServiceRegisterMetadata{registry.productService.RegisterMetadata()}, nil
+}
+`)
+	got, ok := migrateLegacyGRPCRegistry(local)
+	if !ok {
+		t.Fatal("expected migrateLegacyGRPCRegistry to succeed with naming import collision")
+	}
+	out := string(got)
+	if _, err := parser.ParseFile(token.NewFileSet(), "grpc.go", out, parser.ParseComments); err != nil {
+		t.Fatalf("migrated grpc.go failed to parse: %v\n%s", err, out)
+	}
+	for _, want := range []string{
+		`rpcnaming "github.com/goairix/rpc/naming"`,
+		"func (registry *ServiceRegistry) Bind(srv rpc.Server) ([]rpcnaming.Instance, error)",
+		"return []rpcnaming.Instance{registry.productService.RegisterMetadata()}, nil",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("expected %q in migrated grpc.go:\n%s", want, out)
+		}
+	}
+}
