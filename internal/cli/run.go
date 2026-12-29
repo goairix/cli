@@ -49,7 +49,7 @@ const protoUsage = "goairix proto new <name> [--dry-run] [--no-gen]"
 
 const protoAllUsage = "goairix proto new <name> [--dry-run] [--no-gen] | status [--json] | release [patch|minor|major|vX.Y.Z] [--dry-run] [--skip-breaking]"
 
-const usage = "goairix new <name> --go-module <path> [--components <list>] [--dry-run]\ngoairix adopt [--name <name>] [--components <list>] [--skill] [--force] [--dry-run] [--json]\ngoairix add <component...> [--dry-run]\ngoairix upgrade [--dry-run]\n" + moduleUsage + "\n" + protoAllUsage + "\ngoairix dev [--config <path>] [--no-watch]\ngoairix build [--tag <tag>] [--platform <list>] [--registry <prefix>] [--format <tpl>] [--image <ref>] [--file <path>] [--build-arg K=V] [--push] [--output <dir>] [--no-cache] [--dry-run] [--json]\ngoairix gen\ngoairix check [--staged] [--json]\ngoairix doctor [--json]\ngoairix context [--json]\n" + stackUsage + "\n" + skillUsage + "\n" + completionUsage + "\ngoairix version [--json]"
+const usage = "goairix new <name> --go-module <path> [--components <list>] [--dry-run]\ngoairix adopt [--name <name>] [--components <list>] [--skill] [--force] [--dry-run] [--json]\ngoairix add <component...> [--dry-run]\ngoairix upgrade [--dry-run] [--yes|-y]\n" + moduleUsage + "\n" + protoAllUsage + "\ngoairix dev [--config <path>] [--no-watch]\ngoairix build [--tag <tag>] [--platform <list>] [--registry <prefix>] [--format <tpl>] [--image <ref>] [--file <path>] [--build-arg K=V] [--push] [--output <dir>] [--no-cache] [--dry-run] [--json]\ngoairix gen\ngoairix check [--staged] [--json]\ngoairix doctor [--json]\ngoairix context [--json]\n" + stackUsage + "\n" + skillUsage + "\n" + completionUsage + "\ngoairix version [--json]"
 
 // Run executes one command in root. Interactive prompts share flag validation.
 func Run(ctx context.Context, root string, args []string, in io.Reader, out io.Writer, tty bool) (result error) {
@@ -220,7 +220,7 @@ func Run(ctx context.Context, root string, args []string, in io.Reader, out io.W
 	case "add":
 		return add(ctx, lang, root, args[1:], in, out, tty)
 	case "upgrade":
-		return upgrade(ctx, lang, root, args[1:], out)
+		return upgrade(ctx, lang, root, args[1:], in, out, tty)
 	default:
 		return fmt.Errorf(lang.Text("unknown command %q\n%s", "未知命令 %q\n%s"), args[0], help)
 	}
@@ -456,31 +456,30 @@ func add(ctx context.Context, lang locale.Language, root string, args []string, 
 	return scaffold.ApplyAdd(ctx, root, changes)
 }
 
-func upgrade(ctx context.Context, lang locale.Language, root string, args []string, out io.Writer) error {
-	var dry bool
-	if len(args) > 1 {
-		return errors.New(commandUsage(lang, "upgrade"))
-	}
-	if len(args) == 1 {
-		ok, v, ferr := matchBoolFlag(args[0], "dry-run")
-		if ferr != nil {
-			return ferr
-		}
-		if !ok {
+func upgrade(ctx context.Context, lang locale.Language, root string, args []string, in io.Reader, out io.Writer, tty bool) error {
+	var dry, yes bool
+	for _, a := range args {
+		if ok, v, ferr := matchBoolFlag(a, "dry-run"); ok {
+			if ferr != nil {
+				return ferr
+			}
+			dry = v
+		} else if ok, v, ferr := matchYesFlag(a); ok {
+			if ferr != nil {
+				return ferr
+			}
+			yes = v
+		} else {
 			return errors.New(commandUsage(lang, "upgrade"))
 		}
-		dry = v
 	}
-	if !dry {
-		if err := scaffold.RecoverAdd(ctx, root); err != nil {
-			return err
-		}
-	}
+	// Always perform a full read-only pre-flight check before modifying any files.
 	changes, err := scaffold.PlanUpgrade(ctx, root)
 	if err != nil {
 		return err
 	}
-	for _, name := range changes.Paths() {
+	paths := changes.Paths()
+	for _, name := range paths {
 		if _, err := fmt.Fprintln(out, name); err != nil {
 			return err
 		}
@@ -495,8 +494,39 @@ func upgrade(ctx context.Context, lang locale.Language, root string, args []stri
 			return err
 		}
 	}
-	if dry || len(changes.Paths()) == 0 {
+	if dry || len(paths) == 0 {
 		return nil
+	}
+	if !yes {
+		if !tty {
+			return locale.Errorf(
+				"pre-flight check passed (%d file(s) to update), but stdin is not interactive; re-run with --yes (-y) to apply",
+				"预检通过（预计更新 %d 个文件），但当前非交互终端，未执行写入；请附加 --yes（或 -y）确认升级",
+				len(paths),
+			)
+		}
+		prompts := stackPrompts{ctx: ctx, lang: lang, in: in, read: newPromptReader(ctx, lang, in, out), output: out}
+		question := fmt.Sprintf(
+			lang.Text(
+				"Pre-flight check passed (%d file(s) to update). Proceed with upgrade?",
+				"预检通过（预计更新 %d 个文件），确认执行升级？",
+			),
+			len(paths),
+		)
+		ok := prompts.yes(question, false)
+		if prompts.err != nil {
+			return prompts.err
+		}
+		if !ok {
+			_, _ = fmt.Fprintln(out, lang.Text(
+				"Upgrade cancelled; no files were modified.",
+				"已取消升级，未修改任何文件。",
+			))
+			return nil
+		}
+	}
+	if err := scaffold.RecoverAdd(ctx, root); err != nil {
+		return err
 	}
 	return scaffold.ApplyAdd(ctx, root, changes)
 }

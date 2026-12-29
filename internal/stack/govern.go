@@ -18,13 +18,45 @@ import (
 	"github.com/goairix/cli/internal/scaffold"
 )
 
-// RunWorkspaceUpgrade runs 3-way template upgrades across all or selected checked-out services
-// in the workspace, and safely upgrades the enabled managed gateway repository when included.
-func RunWorkspaceUpgrade(ctx context.Context, root string, targets []string, dryRun bool, lang locale.Language, out io.Writer) error {
-	return runWorkspaceUpgradeWithGatewayTarget(ctx, root, targets, dryRun, lang, out, defaultGatewayUpgradeTarget)
+// WorkspaceUpgradeOptions controls two-phase pre-flight checking, confirmation, and application
+// for `goairix stack upgrade`.
+type WorkspaceUpgradeOptions struct {
+	Targets     []string
+	DryRun      bool
+	AutoConfirm bool
+	// Confirm prompts the user after all targets pass pre-flight checks when DryRun and AutoConfirm
+	// are both false. A nil Confirm indicates a non-interactive terminal, refusing writes unless
+	// AutoConfirm (--yes) is set.
+	Confirm func(readyNames []string) (bool, error)
 }
 
-func runWorkspaceUpgradeWithGatewayTarget(ctx context.Context, root string, targets []string, dryRun bool, lang locale.Language, out io.Writer, gwTarget gatewayUpgradeTarget) error {
+type serviceUpgradeStatus int
+
+const (
+	serviceUpgradeReady serviceUpgradeStatus = iota
+	serviceUpgradeUpToDate
+	serviceUpgradeSkipped
+	serviceUpgradeFailed
+)
+
+type serviceUpgradePlan struct {
+	Service    ServicePlan
+	Status     serviceUpgradeStatus
+	SkipReason locale.Message
+	Changes    scaffold.ChangeSet
+	Err        error
+}
+
+// RunWorkspaceUpgrade performs a full read-only pre-flight check across all selected services and
+// the enabled managed gateway before modifying any files. If any target fails pre-flight, zero
+// files are written and a complete report (plus a selective-upgrade hint for passing targets) is
+// shown. Otherwise, when DryRun is false, confirmation is required (interactively or via --yes)
+// before applying changes.
+func RunWorkspaceUpgrade(ctx context.Context, root string, opts WorkspaceUpgradeOptions, lang locale.Language, out io.Writer) error {
+	return runWorkspaceUpgradeWithGatewayTarget(ctx, root, opts, lang, out, defaultGatewayUpgradeTarget)
+}
+
+func runWorkspaceUpgradeWithGatewayTarget(ctx context.Context, root string, opts WorkspaceUpgradeOptions, lang locale.Language, out io.Writer, gwTarget gatewayUpgradeTarget) error {
 	root, err := checkStackDirectory(root)
 	if err != nil {
 		return err
@@ -37,77 +69,169 @@ func runWorkspaceUpgradeWithGatewayTarget(ctx context.Context, root string, targ
 	if err != nil {
 		return err
 	}
-	selected, includeGateway, err := selectUpgradeTargets(m, plan, targets)
+	selected, includeGateway, err := selectUpgradeTargets(m, plan, opts.Targets)
 	if err != nil {
 		return err
 	}
 
-	var upgraded, upToDate, skipped int
+	// Phase 1: Pre-flight check ALL selected targets without touching any working tree.
+	servicePlans := make([]serviceUpgradePlan, 0, len(selected))
 	for _, s := range selected {
-		if s.PendingClone {
-			skipped++
-			_, _ = fmt.Fprintf(out, lang.Text("  - %s: skipped (not cloned)\n", "  - %s：已跳过（仓库未克隆）\n"), s.Alias)
-			continue
-		}
-		if s.Adopted {
-			skipped++
-			_, _ = fmt.Fprintf(out, lang.Text("  - %s: skipped (adopted service, no template lock)\n", "  - %s：已跳过（存量纳管服务，无模板锁）\n"), s.Alias)
-			continue
-		}
-		if !dryRun {
-			if err := scaffold.RecoverAdd(ctx, s.Path); err != nil {
-				return fmt.Errorf("services.%s: %w", s.Alias, err)
+		sp := serviceUpgradePlan{Service: s}
+		switch {
+		case s.PendingClone:
+			sp.Status = serviceUpgradeSkipped
+			sp.SkipReason = locale.Message{En: "not cloned", Zh: "仓库未克隆"}
+		case s.Adopted:
+			sp.Status = serviceUpgradeSkipped
+			sp.SkipReason = locale.Message{En: "adopted service, no template lock", Zh: "存量纳管服务，无模板锁"}
+		default:
+			changes, perr := scaffold.PlanUpgrade(ctx, s.Path)
+			if perr != nil {
+				sp.Status = serviceUpgradeFailed
+				sp.Err = perr
+			} else if len(changes.Paths()) == 0 {
+				sp.Status = serviceUpgradeUpToDate
+			} else {
+				sp.Status = serviceUpgradeReady
+				sp.Changes = changes
 			}
 		}
-		changes, err := scaffold.PlanUpgrade(ctx, s.Path)
-		if err != nil {
-			return fmt.Errorf("services.%s: %w", s.Alias, err)
-		}
-		paths := changes.Paths()
-		if len(paths) == 0 {
+		servicePlans = append(servicePlans, sp)
+	}
+
+	var gwPlan gatewayUpgradePlan
+	if includeGateway {
+		gwPlan = planGatewayUpgrade(ctx, root, plan, gwTarget, lang)
+	}
+
+	// Phase 2: Render the complete pre-flight report before taking any write action.
+	var readyNames, failedNames []string
+	var upToDate, skipped int
+
+	for _, sp := range servicePlans {
+		switch sp.Status {
+		case serviceUpgradeSkipped:
+			skipped++
+			_, _ = fmt.Fprintf(out, lang.Text("  - %s: skipped (%s)\n", "  - %s：已跳过（%s）\n"), sp.Service.Alias, sp.SkipReason.In(lang))
+		case serviceUpgradeUpToDate:
 			upToDate++
-			_, _ = fmt.Fprintf(out, lang.Text("  - %s: up to date\n", "  - %s：已是最新模板\n"), s.Alias)
+			_, _ = fmt.Fprintf(out, lang.Text("  - %s: up to date\n", "  - %s：已是最新模板\n"), sp.Service.Alias)
+		case serviceUpgradeReady:
+			readyNames = append(readyNames, sp.Service.Alias)
+			paths := sp.Changes.Paths()
+			_, _ = fmt.Fprintf(out, lang.Text("  - %s: would update %d file(s)\n", "  - %s：预计更新 %d 个文件\n"), sp.Service.Alias, len(paths))
+			for _, p := range paths {
+				_, _ = fmt.Fprintf(out, "      %s\n", p)
+			}
+			for _, note := range sp.Changes.Notes {
+				_, _ = fmt.Fprintf(out, lang.Text("      note: %s\n", "      提示：%s\n"), note.In(lang))
+			}
+		case serviceUpgradeFailed:
+			failedNames = append(failedNames, sp.Service.Alias)
+			_, _ = fmt.Fprintf(out, lang.Text("  - %s: FAILED\n      %s\n", "  - %s：预检失败\n      %s\n"), sp.Service.Alias, lang.Localize(sp.Err))
+		}
+	}
+
+	if includeGateway {
+		switch {
+		case gwPlan.Err != nil:
+			failedNames = append(failedNames, "gateway")
+			_, _ = fmt.Fprintf(out, lang.Text("  - gateway: FAILED\n      %s\n", "  - gateway：预检失败\n      %s\n"), lang.Localize(gwPlan.Err))
+		case gwPlan.Status == gatewaySkipped:
+			skipped++
+			_, _ = fmt.Fprintf(out, lang.Text("  - gateway: skipped (%s)\n", "  - gateway：已跳过（%s）\n"), gwPlan.SkipReason.In(lang))
+		case gwPlan.Status == gatewayUpToDate:
+			upToDate++
+			_, _ = fmt.Fprintf(out, lang.Text("  - gateway: up to date (%s)\n", "  - gateway：已是最新版本（%s）\n"), gwPlan.Target.Version)
+		case gwPlan.Status == gatewayUpgraded:
+			readyNames = append(readyNames, "gateway")
+			shortTarget := shortSHA(gwPlan.Target.Commit)
+			if gwPlan.Mode == gatewayModeFastForward {
+				_, _ = fmt.Fprintf(out, lang.Text(
+					"  - gateway: would fast-forward to %s (%s, %d file(s))\n",
+					"  - gateway：预计快进升级至 %s（%s，涉及 %d 个文件）\n",
+				), gwPlan.Target.Version, shortTarget, len(gwPlan.ChangedFiles))
+			} else {
+				_, _ = fmt.Fprintf(out, lang.Text(
+					"  - gateway: would merge upstream %s (%s, clean 3-way merge)\n",
+					"  - gateway：预计三方合并上游 %s（%s，预演无冲突）\n",
+				), gwPlan.Target.Version, shortTarget)
+			}
+		}
+	}
+
+	// Abort before writing anything if any target failed pre-flight.
+	if len(failedNames) > 0 {
+		if len(readyNames) > 0 {
+			_, _ = fmt.Fprintf(out, lang.Text(
+				"Hint: %d target(s) passed pre-flight and can be upgraded individually: goairix stack upgrade %s\n",
+				"提示：其余 %d 个目标预检通过，如需单独升级可执行：goairix stack upgrade %s\n",
+			), len(readyNames), strings.Join(readyNames, " "))
+		}
+		return locale.Errorf(
+			"pre-flight check failed for %d target(s) (%s); upgrade aborted (no files were modified)",
+			"预检发现 %d 个目标存在阻塞问题（%s），已中止升级（未修改任何文件）",
+			len(failedNames), strings.Join(failedNames, ", "),
+		)
+	}
+
+	if opts.DryRun {
+		_, _ = fmt.Fprintf(out, lang.Text("Dry-run summary: %d to upgrade, %d up to date, %d skipped.\n", "预览结果：%d 个待升级，%d 个已是最新，%d 个已跳过。\n"), len(readyNames), upToDate, skipped)
+		return nil
+	}
+
+	if len(readyNames) == 0 {
+		_, _ = fmt.Fprintf(out, lang.Text("Upgrade summary: 0 upgraded, %d up to date, %d skipped.\n", "升级完成：0 个已升级，%d 个已是最新，%d 个已跳过。\n"), upToDate, skipped)
+		return nil
+	}
+
+	// Confirmation gate: require explicit user confirmation (interactive prompt or --yes) before writing.
+	if !opts.AutoConfirm {
+		if opts.Confirm == nil {
+			return locale.Errorf(
+				"pre-flight check passed (%d target(s) ready: %s), but stdin is not interactive; re-run with --yes (-y) to apply",
+				"预检通过（%d 个目标可升级：%s），但当前非交互终端，未执行写入；请附加 --yes（或 -y）确认升级",
+				len(readyNames), strings.Join(readyNames, ", "),
+			)
+		}
+		ok, cerr := opts.Confirm(readyNames)
+		if cerr != nil {
+			return cerr
+		}
+		if !ok {
+			_, _ = fmt.Fprintln(out, lang.Text(
+				"Upgrade cancelled; no files were modified.",
+				"已取消升级，未修改任何文件。",
+			))
+			return nil
+		}
+	}
+
+	// Phase 3: Apply all pre-flight verified targets.
+	var upgraded int
+	for _, sp := range servicePlans {
+		if sp.Status != serviceUpgradeReady {
 			continue
 		}
-		if dryRun {
-			_, _ = fmt.Fprintf(out, lang.Text("  - %s: would update %d file(s)\n", "  - %s：预计更新 %d 个文件\n"), s.Alias, len(paths))
-		} else {
-			_, _ = fmt.Fprintf(out, lang.Text("  - %s: updating %d file(s)\n", "  - %s：正在更新 %d 个文件\n"), s.Alias, len(paths))
+		_, _ = fmt.Fprintf(out, lang.Text("  - %s: applying %d file(s)…\n", "  - %s：正在应用 %d 个文件变更…\n"), sp.Service.Alias, len(sp.Changes.Paths()))
+		if err := scaffold.RecoverAdd(ctx, sp.Service.Path); err != nil {
+			return fmt.Errorf("services.%s: %w", sp.Service.Alias, err)
 		}
-		for _, p := range paths {
-			_, _ = fmt.Fprintf(out, "      %s\n", p)
-		}
-		for _, note := range changes.Notes {
-			_, _ = fmt.Fprintf(out, lang.Text("      note: %s\n", "      提示：%s\n"), note.In(lang))
-		}
-		if !dryRun {
-			if err := scaffold.ApplyAdd(ctx, s.Path, changes); err != nil {
-				return fmt.Errorf("services.%s: %w", s.Alias, err)
-			}
+		if err := scaffold.ApplyAdd(ctx, sp.Service.Path, sp.Changes); err != nil {
+			return fmt.Errorf("services.%s: %w", sp.Service.Alias, err)
 		}
 		upgraded++
 	}
 
-	if includeGateway {
-		status, err := upgradeGateway(ctx, root, m, plan, gwTarget, dryRun, lang, out)
-		if err != nil {
+	if includeGateway && gwPlan.Status == gatewayUpgraded {
+		if err := applyGatewayUpgrade(ctx, root, m, plan, gwPlan, lang, out); err != nil {
 			return locale.Errorf("gateway: %w", "gateway：%w", err)
 		}
-		switch status {
-		case gatewayUpgraded:
-			upgraded++
-		case gatewayUpToDate:
-			upToDate++
-		case gatewaySkipped:
-			skipped++
-		}
+		upgraded++
 	}
 
-	if dryRun {
-		_, _ = fmt.Fprintf(out, lang.Text("Dry-run summary: %d to upgrade, %d up to date, %d skipped.\n", "预览结果：%d 个待升级，%d 个已是最新，%d 个已跳过。\n"), upgraded, upToDate, skipped)
-	} else {
-		_, _ = fmt.Fprintf(out, lang.Text("Upgrade summary: %d upgraded, %d up to date, %d skipped.\n", "升级完成：%d 个已升级，%d 个已是最新，%d 个已跳过。\n"), upgraded, upToDate, skipped)
-	}
+	_, _ = fmt.Fprintf(out, lang.Text("Upgrade summary: %d upgraded, %d up to date, %d skipped.\n", "升级完成：%d 个已升级，%d 个已是最新，%d 个已跳过。\n"), upgraded, upToDate, skipped)
 	return nil
 }
 

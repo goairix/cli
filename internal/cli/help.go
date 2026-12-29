@@ -100,3 +100,20 @@ func matchBoolFlag(arg, name string) (matched bool, val bool, err error) {
 	}
 	return false, false, nil
 }
+
+func matchYesFlag(arg string) (matched bool, val bool, err error) {
+	if ok, v, ferr := matchBoolFlag(arg, "yes"); ok {
+		return true, v, ferr
+	}
+	if arg == "-y" {
+		return true, true, nil
+	}
+	if raw, ok := strings.CutPrefix(arg, "-y="); ok {
+		v, perr := strconv.ParseBool(raw)
+		if perr != nil {
+			return true, false, locale.Errorf("invalid boolean value for -y: %q (use true or false)", "-y 的值 %q 无效，请输入 true 或 false", raw)
+		}
+		return true, v, nil
+	}
+	return false, false, nil
+}

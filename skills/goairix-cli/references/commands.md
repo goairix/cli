@@ -53,7 +53,7 @@
 | 服务**父目录** | `goairix new <name> --go-module <path> [--components <list>] [--database <name>] [--dry-run]` | 创建独立服务。无 TTY 下 `--go-module` 必填；省略 `--components` 默认 `base`（`http,health`）；`full` 选全部 13 个组件；`--database` 需同时启用 `database` 组件。自动 `git init -b main`、装 hooks，有 Git 身份时自动首次提交 |
 | 服务根目录 | `goairix adopt [--name <name>] [--components <list>] [--skill] [--force] [--dry-run] [--json]` | 纳管已有 Goairix 风格存量服务：自动探测 `go.mod` 与 `configs/config.yaml` 组件与能力并生成 `.goairix.yaml`（`mode: adopted`，无模板锁，绝不覆盖 `managed` 项目）；`--skill` 同步安装本技能，`--force` 刷新已有 `adopted` 记录 |
 | 服务根目录 | `goairix add <component...> [--dry-run]` | 增量追加组件（**空格分隔**）。三方安全合并，自动处理上层工作区 `go.work` 临时隔离 |
-| 服务根目录 | `goairix upgrade [--dry-run]` | 基于 `.goairix.yaml` 模板锁三方合并升级框架层到最新内置模板，遇冲突报错并保留现场 |
+| 服务根目录 | `goairix upgrade [--dry-run] [--yes\|-y]` | 基于 `.goairix.yaml` 模板锁先做只读预检，确认后三方合并升级框架层到最新内置模板（交互终端默认二次确认，非交互须传 `--yes`/`-y`，遇冲突不写任何文件） |
 | 服务根目录 | `goairix module add <name> [--dry-run] [--no-wire] [--with-repo]` | 生成 DDD 业务模块并 AST 注入 `internal/di/module.go`；自动跑 `wire`（`--no-wire` 跳过）；无 `database` 组件时加 `--with-repo` 生成内存仓储桩 |
 | 服务根目录 | `goairix proto new <name> [--dry-run] [--no-gen]` | 需启用 `grpc-server`。在 `api/proto/<name>/v1/` 生成带项目唯一前缀的 `.proto` 并默认跑 `goairix gen`（`--no-gen` 跳过） |
 | 服务根目录 | `goairix proto status [--json]` | 查看 `api/go.mod` 模块名、最新 `api/v*` 标签、未发布提交数与 `api/` 脏状态 |
@@ -107,7 +107,7 @@
 | `goairix stack lint [alias...]` | 批量运行 Lint |
 | `goairix stack gen [alias...]` | 批量运行 Buf Proto + Wire 代码生成 |
 | `goairix stack check [--json]` | 全工作区巡检 DDD 红线、模板版本、技能状态、`goairix/*` 依赖漂移与共享数据库多服务迁移警告 |
-| `goairix stack upgrade [--dry-run] [alias\|gateway...]` | 批量三方安全升级服务模板并同步升级托管网关（支持快进、无冲突三方合并及冲突只读预演，编译失败自动回滚） |
+| `goairix stack upgrade [--dry-run] [--yes\|-y] [alias\|gateway...]` | 先对全部选中服务与托管网关做只读预检，任一目标存在冲突即中止且零改动（并提示可单独升级的通过目标）；全部通过后需二次确认（非交互传 `--yes`/`-y`）再批量写入 |
 | `goairix stack deps sync [--dry-run] [--no-tidy] [alias...]` | 统一对齐工作区内服务的 `github.com/goairix/*` 框架依赖版本 |
 | `goairix stack go [status [--json] \| list [--json] \| use <ver\|stack\|system\|path> \| install [ver] \| env [--format shell\|env\|json] \| clean [--all]]` | 管理工作区 Go SDK（本机 SDK 或 `.go/` 私有 SDK）并同步各服务 `.goairix.local.mk`；`stack go --json` 等同 `stack go status --json` |
 | `goairix stack build [alias...] [--tag <tag>] [--platform <list>] [--registry <prefix>] [--format <tpl>] [--image <ref>] [--file\|-f <path>] [--builder-image <img>] [--runtime-image <img>] [--alpine-mirror <host>] [--build-arg K=V] [--secret <spec>] [--ssh <spec>] [--push] [--output <dir>] [--no-cache] [--dry-run] [--json]` | 构建全部或指定服务/网关（`gateway` 别名）容器镜像；同批次共享同一时间戳 |

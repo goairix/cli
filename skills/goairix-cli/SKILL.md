@@ -165,11 +165,11 @@ description: Expert guide for using `goairix` CLI to scaffold, extend, verify, r
   - 清理闲置私有 SDK：`goairix stack go clean [--all]`
 
 ### 剧本 G：模板安全升级、依赖对齐与内网镜像
-1. 单服务三方安全升级：`goairix upgrade --dry-run` → `goairix upgrade`（绝不盲覆业务修改，遇冲突报错并保留现场）。
+1. 单服务三方安全升级：`goairix upgrade --dry-run` → `goairix upgrade --yes`（直接运行也会先全量只读预检，有冲突直接中止不写文件；交互终端需二次确认，非交互/脚本需传 `--yes` 或 `-y`）。
 2. 工作区批量升级与对齐 `github.com/goairix/*` 版本：
    ```sh
    goairix stack check --json
-   goairix stack upgrade --dry-run && goairix stack upgrade
+   goairix stack upgrade --dry-run && goairix stack upgrade --yes
    goairix stack deps sync --dry-run && goairix stack deps sync
    ```
 3. **内网/离线历史模板包**：无法直连 GitHub Releases 时，设置 `GOAIRIX_TEMPLATE_BASE_URL` 指向内部镜像基址（支持 `https://` 或本机 `http://127.0.0.1` / `http://localhost` / `http://[::1]`，按 `<base>/<version>/goairix-templates.zip` 拉取并严格校验 `.goairix.yaml` 的 `sha256`）。

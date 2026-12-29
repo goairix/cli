@@ -37,162 +37,154 @@ const (
 	gatewaySkipped
 )
 
-// upgradeGateway safely upgrades a workspace's managed gateway repository to the pinned
-// upstream release commit. Fast-forward upgrades and conflict-free 3-way merges (for forks)
-// are verified with `go build ./...` and automatically rolled back on build failure.
-// Conflicting merges are detected in memory without modifying the working tree.
-func upgradeGateway(
+type gatewayUpgradeMode int
+
+const (
+	gatewayModeNone gatewayUpgradeMode = iota
+	gatewayModeFastForward
+	gatewayModeThreeWayMerge
+)
+
+type gatewayUpgradePlan struct {
+	Status       gatewayUpgradeStatus
+	Mode         gatewayUpgradeMode
+	SkipReason   locale.Message
+	OldHEAD      string
+	Target       gatewayUpgradeTarget
+	ChangedFiles []string
+	RelPath      string
+	ManualHint   string
+	Err          error
+}
+
+// planGatewayUpgrade inspects and simulates upgrading a workspace's managed gateway repository
+// without modifying the working tree or HEAD. Conflicting 3-way merges are detected in memory.
+func planGatewayUpgrade(
 	ctx context.Context,
 	root string,
-	m Manifest,
 	plan WorkspacePlan,
 	target gatewayUpgradeTarget,
-	dryRun bool,
 	lang locale.Language,
-	out io.Writer,
-) (gatewayUpgradeStatus, error) {
+) gatewayUpgradePlan {
 	gw := plan.Gateway
+	res := gatewayUpgradePlan{Status: gatewaySkipped, Target: target}
 	if gw == nil {
-		return gatewaySkipped, nil
+		return res
 	}
 	if gw.PendingClone {
-		_, _ = fmt.Fprintln(out, lang.Text(
-			"  - gateway: skipped (not cloned; run `goairix stack sync` to fetch)",
-			"  - gateway：已跳过（仓库未克隆，可运行 `goairix stack sync` 拉取）",
-		))
-		return gatewaySkipped, nil
+		res.SkipReason = locale.Message{
+			En: "not cloned; run `goairix stack sync` to fetch",
+			Zh: "仓库未克隆，可运行 `goairix stack sync` 拉取",
+		}
+		return res
 	}
 	topLevel, err := runGitOutput(ctx, gw.Path, "rev-parse", "--show-toplevel")
 	if err != nil {
-		_, _ = fmt.Fprintln(out, lang.Text(
-			"  - gateway: skipped (not a git repository)",
-			"  - gateway：已跳过（非 Git 仓库）",
-		))
-		return gatewaySkipped, nil
+		res.SkipReason = locale.Message{En: "not a git repository", Zh: "非 Git 仓库"}
+		return res
 	}
 	canonTop, errTop := canonicalPath(topLevel)
 	canonGW, errGW := canonicalPath(gw.Path)
 	if errTop != nil || errGW != nil || canonTop != canonGW {
-		_, _ = fmt.Fprintln(out, lang.Text(
-			"  - gateway: skipped (not a standalone git repository)",
-			"  - gateway：已跳过（非独立 Git 仓库）",
-		))
-		return gatewaySkipped, nil
+		res.SkipReason = locale.Message{En: "not a standalone git repository", Zh: "非独立 Git 仓库"}
+		return res
 	}
 
 	oldHEAD, err := runGitOutput(ctx, gw.Path, "rev-parse", "--verify", "HEAD")
 	if err != nil {
-		return gatewaySkipped, locale.Errorf("resolve HEAD: %w", "解析 HEAD 失败：%w", err)
+		res.Err = locale.Errorf("resolve HEAD: %w", "解析 HEAD 失败：%w", err)
+		return res
 	}
-	shortTarget := target.Commit
-	if len(shortTarget) > 7 {
-		shortTarget = shortTarget[:7]
-	}
+	res.OldHEAD = oldHEAD
+	shortTarget := shortSHA(target.Commit)
 
 	// Fast path: if target commit is already present and an ancestor of HEAD, avoid network I/O.
 	if gitHasCommit(ctx, gw.Path, target.Commit) && gitIsAncestor(ctx, gw.Path, target.Commit, oldHEAD) {
-		_, _ = fmt.Fprintf(out, lang.Text(
-			"  - gateway: up to date (%s)\n",
-			"  - gateway：已是最新版本（%s）\n",
-		), target.Version)
-		return gatewayUpToDate, nil
+		res.Status = gatewayUpToDate
+		return res
 	}
 
 	if !gitHasCommit(ctx, gw.Path, target.Commit) {
 		if err := gitFetchGatewayCommit(ctx, gw.Path, target); err != nil {
-			return gatewaySkipped, err
+			res.Err = err
+			return res
 		}
 	}
 
 	if gitIsAncestor(ctx, gw.Path, target.Commit, oldHEAD) {
-		_, _ = fmt.Fprintf(out, lang.Text(
-			"  - gateway: up to date (%s)\n",
-			"  - gateway：已是最新版本（%s）\n",
-		), target.Version)
-		return gatewayUpToDate, nil
+		res.Status = gatewayUpToDate
+		return res
 	}
 
 	if _, err := runGitOutput(ctx, gw.Path, "symbolic-ref", "--quiet", "HEAD"); err != nil {
-		return gatewaySkipped, locale.Errorf(
+		res.Err = locale.Errorf(
 			"HEAD is detached; checkout a branch before upgrading to %s",
 			"当前处于游离 HEAD 状态，请先切换到分支后再升级至 %s",
 			target.Version,
 		)
+		return res
 	}
 
 	if inProg := gitInProgressOp(ctx, gw.Path); inProg != "" {
-		return gatewaySkipped, locale.Errorf(
+		res.Err = locale.Errorf(
 			"a git %s is already in progress; finish or abort it before upgrading to %s",
 			"当前存在未完成的 git %s 操作，请先完成或中止后再升级至 %s",
 			inProg, target.Version,
 		)
+		return res
 	}
 
 	statusOut, err := runGitOutput(ctx, gw.Path, "status", "--porcelain")
 	if err != nil {
-		return gatewaySkipped, locale.Errorf("inspect git status: %w", "检查 Git 工作区状态失败：%w", err)
+		res.Err = locale.Errorf("inspect git status: %w", "检查 Git 工作区状态失败：%w", err)
+		return res
 	}
 	if statusOut != "" {
-		return gatewaySkipped, locale.Errorf(
+		res.Err = locale.Errorf(
 			"working tree has uncommitted changes; commit or stash them before upgrading to %s",
 			"工作区存在未提交改动，请先提交或暂存后再升级至 %s",
 			target.Version,
 		)
+		return res
 	}
 
 	relPath := gw.Binding.Path
 	if rel, rerr := filepath.Rel(root, gw.Path); rerr == nil && rel != "" {
 		relPath = filepath.ToSlash(rel)
 	}
-	manualHint := fmt.Sprintf("cd %s && git fetch %s %s && git merge FETCH_HEAD", relPath, target.Repo, target.Version)
+	res.RelPath = relPath
+	res.ManualHint = fmt.Sprintf("cd %s && git fetch %s %s && git merge FETCH_HEAD", relPath, target.Repo, target.Version)
 
 	// Case 1: Linear history (official checkout or un-diverged branch) -> fast-forward.
 	if gitIsAncestor(ctx, gw.Path, oldHEAD, target.Commit) {
-		changedFiles := gitDiffNameOnly(ctx, gw.Path, oldHEAD, target.Commit)
-		if dryRun {
-			_, _ = fmt.Fprintf(out, lang.Text(
-				"  - gateway: would fast-forward to %s (%s, %d file(s))\n",
-				"  - gateway：预计快进升级至 %s（%s，涉及 %d 个文件）\n",
-			), target.Version, shortTarget, len(changedFiles))
-			return gatewayUpgraded, nil
-		}
-		_, _ = fmt.Fprintf(out, lang.Text(
-			"  - gateway: fast-forwarding to %s (%s, %d file(s))\n",
-			"  - gateway：正在快进升级至 %s（%s，涉及 %d 个文件）\n",
-		), target.Version, shortTarget, len(changedFiles))
-		if _, err := runGitOutput(ctx, gw.Path, "merge", "--ff-only", target.Commit); err != nil {
-			return gatewaySkipped, locale.Errorf("fast-forward to %s: %w", "快进升级至 %s 失败：%w", target.Version, err)
-		}
-		if err := verifyGatewayBuild(ctx, root, m, plan, gw.Path); err != nil {
-			_, _ = runGitOutput(ctx, gw.Path, "reset", "--hard", oldHEAD)
-			return gatewaySkipped, locale.Errorf(
-				"upgraded to %s but `go build ./...` failed (rolled back to %s): %w",
-				"升级至 %s 后 `go build ./...` 编译失败（已自动回滚至 %s）：%w",
-				target.Version, shortSHA(oldHEAD), err,
-			)
-		}
-		return gatewayUpgraded, nil
+		res.Status = gatewayUpgraded
+		res.Mode = gatewayModeFastForward
+		res.ChangedFiles = gitDiffNameOnly(ctx, gw.Path, oldHEAD, target.Commit)
+		return res
 	}
 
 	// Case 2: Forked repository with local commits -> verify shared history & simulate 3-way merge.
 	if _, err := runGitOutput(ctx, gw.Path, "merge-base", oldHEAD, target.Commit); err != nil {
 		if shallow, serr := runGitOutput(ctx, gw.Path, "rev-parse", "--is-shallow-repository"); serr == nil && shallow == "true" {
-			return gatewaySkipped, locale.Errorf(
+			res.Err = locale.Errorf(
 				"repository is a shallow clone and cannot find a common ancestor with upstream %s (%s); run `cd %s && git fetch --unshallow` first",
 				"当前网关仓库为浅克隆（shallow clone），无法找到与上游 %s（%s）的共同祖先；请先执行 `cd %s && git fetch --unshallow`",
 				target.Version, shortTarget, relPath,
 			)
+			return res
 		}
-		return gatewaySkipped, locale.Errorf(
+		res.Err = locale.Errorf(
 			"local history is unrelated to upstream %s (%s); merge manually if intended: %s",
 			"本地提交历史与上游 %s（%s）无共同祖先，无法自动合并；如确需合并请手动执行：%s",
-			target.Version, shortTarget, manualHint,
+			target.Version, shortTarget, res.ManualHint,
 		)
+		return res
 	}
 
 	conflicts, err := simulateThreeWayMerge(ctx, gw.Path, oldHEAD, target.Commit)
 	if err != nil {
-		return gatewaySkipped, locale.Errorf("simulate 3-way merge with %s: %w", "预演与 %s 的三方合并失败：%w", target.Version, err)
+		res.Err = locale.Errorf("simulate 3-way merge with %s: %w", "预演与 %s 的三方合并失败：%w", target.Version, err)
+		return res
 	}
 	if len(conflicts) > 0 {
 		const maxShown = 15
@@ -210,43 +202,79 @@ func upgradeGateway(
 		if extra > 0 {
 			_, _ = fmt.Fprintf(&b, lang.Text("\n      ... and %d more file(s)", "\n      …… 另有 %d 个冲突文件"), extra)
 		}
-		return gatewaySkipped, locale.Errorf(
+		res.Err = locale.Errorf(
 			"cannot auto-merge upstream %s (%s): conflicts in %d file(s)%s\n    Merge manually (working tree left untouched): %s",
 			"无法自动合并上游 %s（%s）：检测到 %d 个文件冲突%s\n    工作区未做任何改动，请手动合并并参考上游 MIGRATION.md：%s",
-			target.Version, shortTarget, len(conflicts), b.String(), manualHint,
+			target.Version, shortTarget, len(conflicts), b.String(), res.ManualHint,
 		)
+		return res
 	}
 
-	if dryRun {
+	res.Status = gatewayUpgraded
+	res.Mode = gatewayModeThreeWayMerge
+	return res
+}
+
+// applyGatewayUpgrade executes a previously planned gateway upgrade, verifies `go build ./...`,
+// and automatically rolls back to OldHEAD if compilation fails.
+func applyGatewayUpgrade(
+	ctx context.Context,
+	root string,
+	m Manifest,
+	plan WorkspacePlan,
+	gp gatewayUpgradePlan,
+	lang locale.Language,
+	out io.Writer,
+) error {
+	gw := plan.Gateway
+	shortTarget := shortSHA(gp.Target.Commit)
+
+	switch gp.Mode {
+	case gatewayModeFastForward:
 		_, _ = fmt.Fprintf(out, lang.Text(
-			"  - gateway: would merge upstream %s (%s, clean 3-way merge)\n",
-			"  - gateway：预计三方合并上游 %s（%s，预演无冲突）\n",
-		), target.Version, shortTarget)
-		return gatewayUpgraded, nil
-	}
+			"  - gateway: fast-forwarding to %s (%s, %d file(s))\n",
+			"  - gateway：正在快进升级至 %s（%s，涉及 %d 个文件）\n",
+		), gp.Target.Version, shortTarget, len(gp.ChangedFiles))
+		if _, err := runGitOutput(ctx, gw.Path, "merge", "--ff-only", gp.Target.Commit); err != nil {
+			return locale.Errorf("fast-forward to %s: %w", "快进升级至 %s 失败：%w", gp.Target.Version, err)
+		}
+		if err := verifyGatewayBuild(ctx, root, m, plan, gw.Path); err != nil {
+			_, _ = runGitOutput(ctx, gw.Path, "reset", "--hard", gp.OldHEAD)
+			return locale.Errorf(
+				"upgraded to %s but `go build ./...` failed (rolled back to %s): %w",
+				"升级至 %s 后 `go build ./...` 编译失败（已自动回滚至 %s）：%w",
+				gp.Target.Version, shortSHA(gp.OldHEAD), err,
+			)
+		}
+		return nil
 
-	_, _ = fmt.Fprintf(out, lang.Text(
-		"  - gateway: merging upstream %s (%s)\n",
-		"  - gateway：正在三方合并上游 %s（%s）\n",
-	), target.Version, shortTarget)
-	mergeMsg := fmt.Sprintf("chore(gateway): merge upstream %s (%s)", target.Version, shortTarget)
-	if _, err := runGitOutput(ctx, gw.Path, "merge", "--no-ff", "--no-edit", "-m", mergeMsg, target.Commit); err != nil {
-		_, _ = runGitOutput(ctx, gw.Path, "merge", "--abort")
-		return gatewaySkipped, locale.Errorf(
-			"merge upstream %s failed (aborted): %w\n    Merge manually: %s",
-			"合并上游 %s 失败（已中止还原）：%w\n    请手动合并：%s",
-			target.Version, err, manualHint,
-		)
+	case gatewayModeThreeWayMerge:
+		_, _ = fmt.Fprintf(out, lang.Text(
+			"  - gateway: merging upstream %s (%s)\n",
+			"  - gateway：正在三方合并上游 %s（%s）\n",
+		), gp.Target.Version, shortTarget)
+		mergeMsg := fmt.Sprintf("chore(gateway): merge upstream %s (%s)", gp.Target.Version, shortTarget)
+		if _, err := runGitOutput(ctx, gw.Path, "merge", "--no-ff", "--no-edit", "-m", mergeMsg, gp.Target.Commit); err != nil {
+			_, _ = runGitOutput(ctx, gw.Path, "merge", "--abort")
+			return locale.Errorf(
+				"merge upstream %s failed (aborted): %w\n    Merge manually: %s",
+				"合并上游 %s 失败（已中止还原）：%w\n    请手动合并：%s",
+				gp.Target.Version, err, gp.ManualHint,
+			)
+		}
+		if err := verifyGatewayBuild(ctx, root, m, plan, gw.Path); err != nil {
+			_, _ = runGitOutput(ctx, gw.Path, "reset", "--hard", gp.OldHEAD)
+			return locale.Errorf(
+				"merged upstream %s cleanly, but `go build ./...` failed (rolled back to %s): %w\n    Merge and adapt manually: %s",
+				"已无冲突合并上游 %s，但 `go build ./...` 编译失败（已自动回滚至 %s）：%w\n    请手动合并并完成适配：%s",
+				gp.Target.Version, shortSHA(gp.OldHEAD), err, gp.ManualHint,
+			)
+		}
+		return nil
+
+	default:
+		return nil
 	}
-	if err := verifyGatewayBuild(ctx, root, m, plan, gw.Path); err != nil {
-		_, _ = runGitOutput(ctx, gw.Path, "reset", "--hard", oldHEAD)
-		return gatewaySkipped, locale.Errorf(
-			"merged upstream %s cleanly, but `go build ./...` failed (rolled back to %s): %w\n    Merge and adapt manually: %s",
-			"已无冲突合并上游 %s，但 `go build ./...` 编译失败（已自动回滚至 %s）：%w\n    请手动合并并完成适配：%s",
-			target.Version, shortSHA(oldHEAD), err, manualHint,
-		)
-	}
-	return gatewayUpgraded, nil
 }
 
 func runGitOutput(ctx context.Context, dir string, args ...string) (string, error) {

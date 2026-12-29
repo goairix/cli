@@ -86,7 +86,7 @@ func TestRunWorkspaceDepsSyncAndUpgrade(t *testing.T) {
 
 	// Workspace upgrade dry-run on freshly rendered services should report up to date.
 	buf.Reset()
-	if err := RunWorkspaceUpgrade(t.Context(), root, nil, true, locale.English, &buf); err != nil {
+	if err := RunWorkspaceUpgrade(t.Context(), root, WorkspaceUpgradeOptions{DryRun: true}, locale.English, &buf); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(buf.String(), "2 up to date") {

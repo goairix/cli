@@ -127,7 +127,7 @@ func TestUpgradeGatewayFastForwardAndUpToDate(t *testing.T) {
 
 	// 1. Dry-run should preview fast-forward without changing HEAD.
 	var buf bytes.Buffer
-	if err := runWorkspaceUpgradeWithGatewayTarget(t.Context(), wsRoot, []string{"gateway"}, true, locale.English, &buf, target); err != nil {
+	if err := runWorkspaceUpgradeWithGatewayTarget(t.Context(), wsRoot, WorkspaceUpgradeOptions{Targets: []string{"gateway"}, DryRun: true}, locale.English, &buf, target); err != nil {
 		t.Fatalf("dry-run failed: %v\n%s", err, buf.String())
 	}
 	if !strings.Contains(buf.String(), "would fast-forward to v1.0.0") {
@@ -138,9 +138,42 @@ func TestUpgradeGatewayFastForwardAndUpToDate(t *testing.T) {
 		t.Fatalf("dry-run mutated HEAD: got %s want %s", head, v1SHA)
 	}
 
-	// 2. Real upgrade should fast-forward and pass `go build ./...`.
+	// 1b. Non-interactive apply without --yes must refuse writes after passing pre-flight.
 	buf.Reset()
-	if err := runWorkspaceUpgradeWithGatewayTarget(t.Context(), wsRoot, nil, false, locale.English, &buf, target); err != nil {
+	if err := runWorkspaceUpgradeWithGatewayTarget(t.Context(), wsRoot, WorkspaceUpgradeOptions{Targets: []string{"gateway"}}, locale.English, &buf, target); err == nil || !strings.Contains(err.Error(), "--yes") {
+		t.Fatalf("expected non-interactive confirmation error, got: %v", err)
+	}
+	head, _ = runGitOutput(t.Context(), gwDir, "rev-parse", "HEAD")
+	if head != v1SHA {
+		t.Fatalf("non-interactive refusal mutated HEAD: got %s want %s", head, v1SHA)
+	}
+
+	// 1c. Declining interactive confirmation must cancel with zero mutations.
+	buf.Reset()
+	var confirmedTargets []string
+	if err := runWorkspaceUpgradeWithGatewayTarget(t.Context(), wsRoot, WorkspaceUpgradeOptions{
+		Targets: []string{"gateway"},
+		Confirm: func(ready []string) (bool, error) {
+			confirmedTargets = append([]string(nil), ready...)
+			return false, nil
+		},
+	}, locale.English, &buf, target); err != nil {
+		t.Fatalf("declined confirmation returned error: %v", err)
+	}
+	if len(confirmedTargets) != 1 || confirmedTargets[0] != "gateway" {
+		t.Fatalf("expected Confirm called with [gateway], got %v", confirmedTargets)
+	}
+	if !strings.Contains(buf.String(), "cancelled") {
+		t.Fatalf("expected cancel message, got:\n%s", buf.String())
+	}
+	head, _ = runGitOutput(t.Context(), gwDir, "rev-parse", "HEAD")
+	if head != v1SHA {
+		t.Fatalf("declined confirmation mutated HEAD: got %s want %s", head, v1SHA)
+	}
+
+	// 2. Real upgrade (confirmed via AutoConfirm) should fast-forward and pass `go build ./...`.
+	buf.Reset()
+	if err := runWorkspaceUpgradeWithGatewayTarget(t.Context(), wsRoot, WorkspaceUpgradeOptions{AutoConfirm: true}, locale.English, &buf, target); err != nil {
 		t.Fatalf("upgrade failed: %v\n%s", err, buf.String())
 	}
 	if !strings.Contains(buf.String(), "fast-forwarding to v1.0.0") {
@@ -151,10 +184,10 @@ func TestUpgradeGatewayFastForwardAndUpToDate(t *testing.T) {
 		t.Fatalf("HEAD after fast-forward = %s, want %s", head, v2SHA)
 	}
 
-	// 3. Re-running with unreachable repo URL should report up to date completely offline.
+	// 3. Re-running with unreachable repo URL should report up to date completely offline (and need no confirmation).
 	buf.Reset()
 	offlineTarget := gatewayUpgradeTarget{Version: "v1.0.0", Commit: v2SHA, Repo: "https://invalid.local/unreachable.git"}
-	if err := runWorkspaceUpgradeWithGatewayTarget(t.Context(), wsRoot, []string{"gateway"}, false, locale.English, &buf, offlineTarget); err != nil {
+	if err := runWorkspaceUpgradeWithGatewayTarget(t.Context(), wsRoot, WorkspaceUpgradeOptions{Targets: []string{"gateway"}}, locale.English, &buf, offlineTarget); err != nil {
 		t.Fatalf("offline up-to-date check failed: %v", err)
 	}
 	if !strings.Contains(buf.String(), "up to date (v1.0.0)") {
@@ -185,16 +218,19 @@ func TestUpgradeGatewayForkCleanThreeWayMerge(t *testing.T) {
 
 	// Dry-run should report clean 3-way merge without creating a merge commit.
 	var buf bytes.Buffer
-	if err := runWorkspaceUpgradeWithGatewayTarget(t.Context(), wsRoot, []string{"gateway"}, true, locale.English, &buf, target); err != nil {
+	if err := runWorkspaceUpgradeWithGatewayTarget(t.Context(), wsRoot, WorkspaceUpgradeOptions{Targets: []string{"gateway"}, DryRun: true}, locale.English, &buf, target); err != nil {
 		t.Fatalf("dry-run failed: %v", err)
 	}
 	if !strings.Contains(buf.String(), "clean 3-way merge") {
 		t.Fatalf("expected clean 3-way merge dry-run notice, got:\n%s", buf.String())
 	}
 
-	// Apply should cleanly merge and preserve both upstream v1.0.0 and custom_auth.go.
+	// Apply (via interactive Confirm returning true) should cleanly merge and preserve both upstream v1.0.0 and custom_auth.go.
 	buf.Reset()
-	if err := runWorkspaceUpgradeWithGatewayTarget(t.Context(), wsRoot, []string{"gateway"}, false, locale.English, &buf, target); err != nil {
+	if err := runWorkspaceUpgradeWithGatewayTarget(t.Context(), wsRoot, WorkspaceUpgradeOptions{
+		Targets: []string{"gateway"},
+		Confirm: func(ready []string) (bool, error) { return true, nil },
+	}, locale.English, &buf, target); err != nil {
 		t.Fatalf("3-way merge upgrade failed: %v\n%s", err, buf.String())
 	}
 	if !gitIsAncestor(t.Context(), gwDir, v2SHA, "HEAD") {
@@ -221,12 +257,12 @@ func TestUpgradeGatewayForkConflictLeavesRepoUntouched(t *testing.T) {
 
 	target := gatewayUpgradeTarget{Version: "v1.0.0", Commit: v2SHA, Repo: upstreamDir}
 	var buf bytes.Buffer
-	err := runWorkspaceUpgradeWithGatewayTarget(t.Context(), wsRoot, []string{"gateway"}, false, locale.English, &buf, target)
+	err := runWorkspaceUpgradeWithGatewayTarget(t.Context(), wsRoot, WorkspaceUpgradeOptions{Targets: []string{"gateway"}, AutoConfirm: true}, locale.English, &buf, target)
 	if err == nil {
 		t.Fatal("expected conflict error on incompatible fork edit")
 	}
-	if !strings.Contains(err.Error(), "main.go") || !strings.Contains(err.Error(), "Merge manually") {
-		t.Fatalf("expected conflict error naming main.go and manual merge hint, got: %v", err)
+	if !strings.Contains(buf.String(), "main.go") || !strings.Contains(buf.String(), "Merge manually") {
+		t.Fatalf("expected conflict output naming main.go and manual merge hint, got:\n%s\nerr=%v", buf.String(), err)
 	}
 
 	// Working tree and HEAD must be completely untouched.
@@ -261,7 +297,7 @@ func TestUpgradeGatewayBuildFailureRollsBack(t *testing.T) {
 
 	target := gatewayUpgradeTarget{Version: "v1.0.0", Commit: v2SHA, Repo: upstreamDir}
 	var buf bytes.Buffer
-	err := runWorkspaceUpgradeWithGatewayTarget(t.Context(), wsRoot, []string{"gateway"}, false, locale.English, &buf, target)
+	err := runWorkspaceUpgradeWithGatewayTarget(t.Context(), wsRoot, WorkspaceUpgradeOptions{Targets: []string{"gateway"}, AutoConfirm: true}, locale.English, &buf, target)
 	if err == nil {
 		t.Fatal("expected build failure after semantic breaking change")
 	}
@@ -294,9 +330,9 @@ func TestUpgradeGatewaySafetyGuards(t *testing.T) {
 		t.Fatal(err)
 	}
 	var buf bytes.Buffer
-	err := runWorkspaceUpgradeWithGatewayTarget(t.Context(), wsRoot, []string{"gateway"}, false, locale.English, &buf, target)
-	if err == nil || !strings.Contains(err.Error(), "uncommitted changes") {
-		t.Fatalf("expected dirty working tree error, got: %v", err)
+	err := runWorkspaceUpgradeWithGatewayTarget(t.Context(), wsRoot, WorkspaceUpgradeOptions{Targets: []string{"gateway"}, AutoConfirm: true}, locale.English, &buf, target)
+	if err == nil || !strings.Contains(buf.String(), "uncommitted changes") {
+		t.Fatalf("expected dirty working tree error, got err=%v out=%s", err, buf.String())
 	}
 
 	// Explicitly targeting gateway when gateway is disabled must fail clearly.
@@ -305,7 +341,7 @@ func TestUpgradeGatewaySafetyGuards(t *testing.T) {
 	if err := Init(noGWBase, Manifest{SchemaVersion: CurrentSchemaVersion, Name: "ws"}); err != nil {
 		t.Fatal(err)
 	}
-	err = runWorkspaceUpgradeWithGatewayTarget(t.Context(), noGWRoot, []string{"gateway"}, true, locale.English, &buf, target)
+	err = runWorkspaceUpgradeWithGatewayTarget(t.Context(), noGWRoot, WorkspaceUpgradeOptions{Targets: []string{"gateway"}, DryRun: true}, locale.English, &buf, target)
 	if err == nil || !strings.Contains(err.Error(), "not enabled") {
 		t.Fatalf("expected gateway not enabled error, got: %v", err)
 	}
@@ -317,9 +353,10 @@ func TestUpgradeGatewaySafetyGuards(t *testing.T) {
 	if _, err := runGitOutput(t.Context(), gwDir, "checkout", "--detach", "HEAD"); err != nil {
 		t.Fatal(err)
 	}
-	err = runWorkspaceUpgradeWithGatewayTarget(t.Context(), wsRoot, []string{"gateway"}, false, locale.English, &buf, target)
-	if err == nil || !strings.Contains(err.Error(), "detached") {
-		t.Fatalf("expected detached HEAD error, got: %v", err)
+	buf.Reset()
+	err = runWorkspaceUpgradeWithGatewayTarget(t.Context(), wsRoot, WorkspaceUpgradeOptions{Targets: []string{"gateway"}, AutoConfirm: true}, locale.English, &buf, target)
+	if err == nil || !strings.Contains(buf.String(), "detached") {
+		t.Fatalf("expected detached HEAD error, got err=%v out=%s", err, buf.String())
 	}
 
 	// A non-git gateway directory nested inside a parent git workspace must be skipped
@@ -348,10 +385,66 @@ func TestUpgradeGatewaySafetyGuards(t *testing.T) {
 	initGatewayFixtureRepo(t, nestedRoot, map[string]string{"README.md": "# parent ws\n"}, "")
 
 	buf.Reset()
-	if err := runWorkspaceUpgradeWithGatewayTarget(t.Context(), nestedRoot, []string{"gateway"}, false, locale.English, &buf, target); err != nil {
+	if err := runWorkspaceUpgradeWithGatewayTarget(t.Context(), nestedRoot, WorkspaceUpgradeOptions{Targets: []string{"gateway"}, AutoConfirm: true}, locale.English, &buf, target); err != nil {
 		t.Fatalf("expected nested non-standalone gateway to skip cleanly, got error: %v", err)
 	}
 	if !strings.Contains(buf.String(), "not a standalone git repository") {
 		t.Fatalf("expected standalone git repository skip message, got:\n%s", buf.String())
+	}
+}
+
+func TestUpgradePreFlightAbortsAllWhenOneTargetFails(t *testing.T) {
+	t.Setenv("GOAIRIX_TEMPLATE_BASE_URL", "http://127.0.0.1:1")
+	v1Files := map[string]string{
+		"go.mod":       "module example.com/gateway\n\ngo 1.26.0\n",
+		"gateway.yaml": "server:\n  listen: \":8080\"\n",
+		"main.go":      "package main\n\nfunc Version() string { return \"v0.4.1\" }\nfunc main() {}\n",
+	}
+	v2Files := map[string]string{
+		"main.go": "package main\n\nfunc Version() string { return \"v1.0.0\" }\nfunc main() {}\n",
+	}
+	wsRoot, gwDir, upstreamDir, v1SHA, v2SHA := setupGatewayStack(t, v1Files, v2Files)
+	// Add a service with a broken .goairix.yaml so its pre-flight fails while gateway is ready to fast-forward.
+	brokenSvcDir := filepath.Join(wsRoot, "broken")
+	if err := os.MkdirAll(filepath.Join(brokenSvcDir, "configs"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(brokenSvcDir, "configs", "config.yaml"), []byte("app:\n  name: broken\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(brokenSvcDir, "go.mod"), []byte("module example.com/ws/broken\n\ngo 1.26.0\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(brokenSvcDir, ".goairix.yaml"), []byte("schema_version: 1\ncli_version: v0.0.1\nname: broken\nmodule: example.com/ws/broken\ncomponents:\n  - http\ntemplate:\n  version: v0.0.1\n  sha256: 0000000000000000000000000000000000000000000000000000000000000000\n  app_commit: 0000000000000000000000000000000000000000\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := AddService(t.Context(), wsRoot, "broken", "broken", false); err != nil {
+		t.Fatal(err)
+	}
+
+	target := gatewayUpgradeTarget{Version: "v1.0.0", Commit: v2SHA, Repo: upstreamDir}
+	var buf bytes.Buffer
+	err := runWorkspaceUpgradeWithGatewayTarget(t.Context(), wsRoot, WorkspaceUpgradeOptions{AutoConfirm: true}, locale.English, &buf, target)
+	if err == nil {
+		t.Fatal("expected pre-flight failure when broken service fails")
+	}
+	out := buf.String()
+	// Both broken failure AND gateway readiness AND selective-upgrade hint must appear in output!
+	for _, want := range []string{
+		"broken: FAILED",
+		"gateway: would fast-forward to v1.0.0",
+		"goairix stack upgrade gateway",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("expected %q in pre-flight output:\n%s", want, out)
+		}
+	}
+	if !strings.Contains(err.Error(), "no files were modified") {
+		t.Errorf("expected no files were modified in error, got: %v", err)
+	}
+	// Gateway MUST NOT have been modified because pre-flight aborted everything!
+	head, _ := runGitOutput(t.Context(), gwDir, "rev-parse", "HEAD")
+	if head != v1SHA {
+		t.Fatalf("gateway was mutated despite another target failing pre-flight: got %s want %s", head, v1SHA)
 	}
 }
