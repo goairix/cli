@@ -154,11 +154,12 @@ func planUpgradeTo(ctx context.Context, root string, newPack *Pack) (ChangeSet, 
 					}
 				}
 				if err != nil && k == "internal/infrastructure/migration/migration.go" && upgraded.Has("database") {
-					if migrated, ok := mergeMigrationGoPreservingCustomSeed(bData, local, aData); ok {
+					if migrated, preserved, ok := mergeMigrationGoPreservingCustomHooks(bData, local, aData); ok {
 						merged, keys, err = migrated, nil, nil
+						joined := strings.Join(preserved, ", ")
 						c.Notes = append(c.Notes, locale.Message{
-							En: "Preserved customized Seed() in internal/infrastructure/migration/migration.go; wrap it with withMigrationLock(ctx, db, ...) if multi-replica seeding needs PostgreSQL advisory locking.",
-							Zh: "已保留 internal/infrastructure/migration/migration.go 中自定义的 Seed()；如需多副本 PostgreSQL 迁移锁保护，请按需使用 withMigrationLock(ctx, db, ...) 包裹。",
+							En: fmt.Sprintf("Preserved customized %s in internal/infrastructure/migration/migration.go; wrap with withMigrationLock(ctx, db, ...) if multi-replica PostgreSQL advisory locking is needed.", joined),
+							Zh: fmt.Sprintf("已保留 internal/infrastructure/migration/migration.go 中自定义的 %s；如需多副本 PostgreSQL 迁移锁保护，请按需使用 withMigrationLock(ctx, db, ...) 包裹。", joined),
 						})
 					}
 				}

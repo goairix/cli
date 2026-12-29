@@ -469,9 +469,12 @@ func Seed(ctx context.Context, db *gorm.DB) error {
 	}
 	target := files["internal/infrastructure/migration/migration.go"].Data
 
-	merged, ok := mergeMigrationGoPreservingCustomSeed(base, local, target)
+	merged, preserved, ok := mergeMigrationGoPreservingCustomHooks(base, local, target)
 	if !ok {
-		t.Fatal("expected mergeMigrationGoPreservingCustomSeed to succeed on unformatted v1.4.0 baseline")
+		t.Fatal("expected mergeMigrationGoPreservingCustomHooks to succeed on unformatted v1.4.0 baseline")
+	}
+	if len(preserved) != 1 || preserved[0] != "Seed()" {
+		t.Fatalf("expected preserved=[Seed()], got %v", preserved)
 	}
 	out := string(merged)
 	if _, err := parser.ParseFile(token.NewFileSet(), "migration.go", out, parser.ParseComments); err != nil {
@@ -690,5 +693,258 @@ func (registry *ServiceRegistry) Bind(srv rpc.LocalServer) ([]metadata.ServiceRe
 		if !strings.Contains(out, want) {
 			t.Errorf("expected %q in migrated grpc.go:\n%s", want, out)
 		}
+	}
+}
+
+func TestMergeMigrationGoPreservingCustomMigrateAndSeed(t *testing.T) {
+	pack, err := EmbeddedPack()
+	if err != nil {
+		t.Fatal(err)
+	}
+	proj, err := NewProject(pack, "companion", "example.com/team/companion", []string{"database", "health"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	files, err := pack.Render(proj)
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := files["internal/infrastructure/migration/migration.go"].Data
+
+	base := []byte(`package migration
+
+import (
+	"context"
+
+	"github.com/go-gormigrate/gormigrate/v2"
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
+
+	"example.com/team/companion/internal/infrastructure/persistence/entity/hello"
+)
+
+func migrations() []*gormigrate.Migration {
+	return []*gormigrate.Migration{
+		{
+			ID:       "0001_hello_greeting",
+			Migrate:  func(db *gorm.DB) error { return db.AutoMigrate(&hello.HelloGreeting{}) },
+			Rollback: func(db *gorm.DB) error { return db.Migrator().DropTable(&hello.HelloGreeting{}) },
+		},
+	}
+}
+
+func Migrate(ctx context.Context, db *gorm.DB) error {
+	return gormigrate.New(db.WithContext(ctx), gormigrate.DefaultOptions, migrations()).Migrate()
+}
+
+func Rollback(ctx context.Context, db *gorm.DB, version ...string) error {
+	m := gormigrate.New(db.WithContext(ctx), gormigrate.DefaultOptions, migrations())
+	if len(version) > 0 {
+		return m.RollbackTo(version[0])
+	}
+	return m.RollbackLast()
+}
+
+func Seed(ctx context.Context, db *gorm.DB) error {
+	return db.WithContext(ctx).Clauses(clause.OnConflict{DoNothing: true}).
+		Create(&hello.HelloGreeting{ID: 1, Text: "Hello, {name}!"}).Error
+}
+`)
+
+	local := []byte(`package migration
+
+import (
+	"context"
+
+	"github.com/go-gormigrate/gormigrate/v2"
+	"gorm.io/gorm"
+)
+
+func migrations() []*gormigrate.Migration {
+	return nil
+}
+
+func Migrate(ctx context.Context, db *gorm.DB) error {
+	steps := migrations()
+	if len(steps) == 0 {
+		return nil
+	}
+	return gormigrate.New(db.WithContext(ctx), gormigrate.DefaultOptions, steps).Migrate()
+}
+
+func Rollback(ctx context.Context, db *gorm.DB, version ...string) error {
+	steps := migrations()
+	if len(steps) == 0 {
+		return nil
+	}
+	m := gormigrate.New(db.WithContext(ctx), gormigrate.DefaultOptions, steps)
+	if len(version) > 0 {
+		return m.RollbackTo(version[0])
+	}
+	return m.RollbackLast()
+}
+
+func Seed(_ context.Context, _ *gorm.DB) error {
+	return nil
+}
+`)
+
+	merged, preserved, ok := mergeMigrationGoPreservingCustomHooks(base, local, target)
+	if !ok {
+		t.Fatal("expected mergeMigrationGoPreservingCustomHooks to succeed when both Migrate and Seed are customized")
+	}
+	if len(preserved) != 2 || preserved[0] != "Migrate()" || preserved[1] != "Seed()" {
+		t.Fatalf("expected preserved=[Migrate() Seed()], got %v", preserved)
+	}
+	out := string(merged)
+	if _, err := parser.ParseFile(token.NewFileSet(), "migration.go", out, parser.ParseComments); err != nil {
+		t.Fatalf("merged migration.go failed to parse: %v\n%s", err, out)
+	}
+	for _, want := range []string{
+		"func withMigrationLock(",
+		"lifecycle.WithPGAdvisoryLock",
+		"if len(steps) == 0",
+		"func Seed(_ context.Context, _ *gorm.DB) error",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("merged migration.go missing %q:\n%s", want, out)
+		}
+	}
+}
+
+func TestMigrateLegacyGRPCRegistryNestedConditionalBindings(t *testing.T) {
+	local := []byte(`package grpc
+
+import (
+	"github.com/goairix/rpc"
+	"github.com/goairix/rpc/metadata"
+
+	authv1 "example.com/team/passport/api/generated/go/proto/auth/v1"
+	commonv1 "example.com/team/passport/api/generated/go/proto/common/v1"
+	smsv1 "example.com/team/passport/api/generated/go/proto/sms/v1"
+	"example.com/team/passport/internal/interfaces/grpc/service"
+)
+
+type ServiceRegistry struct {
+	authService *service.AuthService
+	smsService  *service.SmsService
+}
+
+func (registry *ServiceRegistry) Bind(srv rpc.LocalServer) ([]metadata.ServiceRegisterMetadata, error) {
+	registered := make([]metadata.ServiceRegisterMetadata, 0, 2)
+	var metadataOwner commonv1.MetadataServiceServer
+
+	if registry.authService != nil {
+		if err := srv.Bind(registry.authService, authv1.RegisterAuthServiceServer); err != nil {
+			return nil, err
+		}
+		registered = append(registered, registry.authService.RegisterMetadata())
+		metadataOwner = registry.authService
+	}
+	if registry.smsService != nil {
+		if err := srv.Bind(registry.smsService, smsv1.RegisterSmsServiceServer); err != nil {
+			return nil, err
+		}
+		registered = append(registered, registry.smsService.RegisterMetadata())
+		if metadataOwner == nil {
+			metadataOwner = registry.smsService
+		}
+	}
+	if metadataOwner != nil {
+		if err := srv.Bind(metadataOwner, commonv1.RegisterMetadataServiceServer); err != nil {
+			return nil, err
+		}
+	}
+	return registered, nil
+}
+`)
+	got, ok := migrateLegacyGRPCRegistry(local)
+	if !ok {
+		t.Fatal("expected migrateLegacyGRPCRegistry to migrate nested conditional bindings")
+	}
+	out := string(got)
+	if _, err := parser.ParseFile(token.NewFileSet(), "grpc.go", out, parser.ParseComments); err != nil {
+		t.Fatalf("migrated grpc.go failed to parse: %v\n%s", err, out)
+	}
+	for _, want := range []string{
+		`"github.com/goairix/rpc/naming"`,
+		"func (registry *ServiceRegistry) Bind(srv rpc.Server) ([]naming.Instance, error)",
+		"registered := make([]naming.Instance, 0, 2)",
+		"authv1.RegisterAuthServiceServer",
+		"smsv1.RegisterSmsServiceServer",
+		"commonv1.RegisterMetadataServiceServer",
+		"rpc.WithServiceName(meta.ServiceName)",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("migrated grpc.go missing %q:\n%s", want, out)
+		}
+	}
+}
+
+func TestMigrateLegacyGRPCServiceAdapterLiftsAppNameForMetadataMethod(t *testing.T) {
+	src := `package service
+
+import (
+	"cmp"
+	"context"
+
+	"github.com/goairix/rpc/metadata"
+
+	commonv1 "example.com/team/passport/api/generated/go/proto/common/v1"
+	"example.com/team/passport/internal/infrastructure/config"
+)
+
+type AuthService struct {
+	metadata.UnimplementedServiceRegister
+	commonv1.UnimplementedMetadataServiceServer
+	metadata metadata.ServiceRegisterMetadata
+}
+
+func NewAuthService(cfg *config.Config) *AuthService {
+	return &AuthService{
+		metadata: metadata.ServiceRegisterMetadata{
+			AppName:     cfg.App.Name,
+			ServiceName: cfg.App.Name + ".v1.AuthService",
+			Version:     cmp.Or(cfg.App.Version, metadata.DefaultVersion),
+			Env:         cfg.App.Environment,
+		},
+	}
+}
+
+func (s *AuthService) RegisterMetadata() metadata.ServiceRegisterMetadata {
+	return s.metadata
+}
+
+func (s *AuthService) Metadata(context.Context, *commonv1.MetadataRequest) (*commonv1.MetadataResponse, error) {
+	meta := s.RegisterMetadata()
+	return &commonv1.MetadataResponse{
+		Metadata: &commonv1.Metadata{
+			AppName:     meta.AppName,
+			ServiceName: meta.ServiceName,
+		},
+	}, nil
+}
+`
+	got, changed, unresolved := migrateLegacyGRPCServiceAdapter("auth.go", []byte(src))
+	if !changed || len(unresolved) > 0 {
+		t.Fatalf("expected AppName lift migration to succeed, changed=%v unresolved=%v\n%s", changed, unresolved, got)
+	}
+	out := string(got)
+	if _, err := parser.ParseFile(token.NewFileSet(), "auth.go", out, parser.ParseComments); err != nil {
+		t.Fatalf("migrated auth.go failed to parse: %v\n%s", err, out)
+	}
+	for _, want := range []string{
+		`"github.com/goairix/rpc/naming"`,
+		"appName  string",
+		"appName: cfg.App.Name,",
+		"AppName:     s.appName,",
+		"naming.DefaultWeight",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("migrated auth.go missing %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "rpc/metadata") || strings.Contains(out, "meta.AppName") {
+		t.Fatalf("migrated auth.go still contains legacy metadata references:\n%s", out)
 	}
 }

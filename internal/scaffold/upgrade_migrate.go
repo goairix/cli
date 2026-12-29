@@ -316,6 +316,114 @@ func migrateLegacyGRPCServiceAdapter(filePath string, src []byte) ([]byte, bool,
 	var unresolved []string
 	var edits []goEdit
 
+	// Detect the common v1.4.0 hello.go-derived service pattern where a single service struct
+	// initializes `AppName: <expr>` inside `metadata.ServiceRegisterMetadata{...}` in its
+	// constructor and reads `<meta>.AppName` inside receiver methods (such as Metadata()).
+	// When cleanly matched, lift `appName string` onto the struct (matching v1.0 hello.go).
+	type appNameLift struct {
+		structName    string
+		structType    *ast.StructType
+		ctorLit       *ast.CompositeLit
+		appNameExpr   string
+		hasAppNameFld bool
+	}
+	var lift *appNameLift
+	structDefs := map[string]*ast.StructType{}
+	for _, decl := range file.Decls {
+		gen, ok := decl.(*ast.GenDecl)
+		if !ok || gen.Tok != token.TYPE {
+			continue
+		}
+		for _, spec := range gen.Specs {
+			ts, ok := spec.(*ast.TypeSpec)
+			if !ok {
+				continue
+			}
+			if st, ok := ts.Type.(*ast.StructType); ok {
+				structDefs[ts.Name.Name] = st
+			}
+		}
+	}
+	var liftCandidates []appNameLift
+	ast.Inspect(file, func(n ast.Node) bool {
+		lit, ok := n.(*ast.CompositeLit)
+		if !ok {
+			return true
+		}
+		id, ok := lit.Type.(*ast.Ident)
+		if !ok {
+			return true
+		}
+		st, ok := structDefs[id.Name]
+		if !ok {
+			return true
+		}
+		for _, elt := range lit.Elts {
+			kv, ok := elt.(*ast.KeyValueExpr)
+			if !ok {
+				continue
+			}
+			metaLit, ok := kv.Value.(*ast.CompositeLit)
+			if !ok || !isMetaSelector(metaLit.Type, "ServiceRegisterMetadata") {
+				continue
+			}
+			for _, melt := range metaLit.Elts {
+				mkv, ok := melt.(*ast.KeyValueExpr)
+				if !ok {
+					continue
+				}
+				if keyIdent, ok := mkv.Key.(*ast.Ident); ok && keyIdent.Name == "AppName" {
+					hasField := false
+					for _, f := range st.Fields.List {
+						for _, fn := range f.Names {
+							if fn.Name == "appName" {
+								hasField = true
+							}
+						}
+					}
+					liftCandidates = append(liftCandidates, appNameLift{
+						structName:    id.Name,
+						structType:    st,
+						ctorLit:       lit,
+						appNameExpr:   string(src[offset(mkv.Value.Pos()):offset(mkv.Value.End())]),
+						hasAppNameFld: hasField,
+					})
+				}
+			}
+		}
+		return true
+	})
+	if len(liftCandidates) == 1 && !liftCandidates[0].hasAppNameFld {
+		lift = &liftCandidates[0]
+	}
+
+	// Map each method receiver on the lift struct to its receiver identifier so we can safely
+	// rewrite `<meta>.AppName` -> `<recv>.appName` inside methods of that struct only.
+	methodRecvForRange := func(pos token.Pos) string {
+		if lift == nil {
+			return ""
+		}
+		for _, decl := range file.Decls {
+			fn, ok := decl.(*ast.FuncDecl)
+			if !ok || fn.Recv == nil || len(fn.Recv.List) != 1 || fn.Body == nil {
+				continue
+			}
+			if pos < fn.Body.Pos() || pos > fn.Body.End() {
+				continue
+			}
+			recv := fn.Recv.List[0]
+			if len(recv.Names) != 1 || recv.Names[0].Name == "_" {
+				continue
+			}
+			recvType := exprText(recv.Type)
+			if recvType == lift.structName || recvType == "*"+lift.structName {
+				return recv.Names[0].Name
+			}
+		}
+		return ""
+	}
+	liftedAppName := false
+
 	// 1. Replace or drop the legacy metadata import.
 	if hasNamingImport {
 		startPos, endPos := metaImport.Pos(), metaImport.End()
@@ -401,18 +509,35 @@ func migrateLegacyGRPCServiceAdapter(filePath string, src []byte) ([]byte, bool,
 			}
 		case *ast.SelectorExpr:
 			if x.Sel.Name == "AppName" {
+				isMetaAppName := false
+				var label string
 				switch base := x.X.(type) {
 				case *ast.Ident:
 					if metaTypedNames[base.Name] {
-						unresolved = append(unresolved, fmt.Sprintf("uses removed field %s.AppName", base.Name))
+						isMetaAppName = true
+						label = fmt.Sprintf("uses removed field %s.AppName", base.Name)
 					}
 				case *ast.SelectorExpr:
 					if metaTypedNames[base.Sel.Name] {
-						unresolved = append(unresolved, fmt.Sprintf("uses removed field %s.AppName", exprText(base)))
+						isMetaAppName = true
+						label = fmt.Sprintf("uses removed field %s.AppName", exprText(base))
 					}
 				case *ast.CallExpr:
 					if sel, ok := base.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "RegisterMetadata" {
-						unresolved = append(unresolved, "uses removed field RegisterMetadata().AppName")
+						isMetaAppName = true
+						label = "uses removed field RegisterMetadata().AppName"
+					}
+				}
+				if isMetaAppName {
+					if recv := methodRecvForRange(x.Pos()); recv != "" {
+						liftedAppName = true
+						edits = append(edits, goEdit{
+							start: offset(x.Pos()),
+							end:   offset(x.End()),
+							text:  recv + ".appName",
+						})
+					} else {
+						unresolved = append(unresolved, label)
 					}
 				}
 				return true
@@ -446,6 +571,29 @@ func migrateLegacyGRPCServiceAdapter(filePath string, src []byte) ([]byte, bool,
 		}
 		return true
 	})
+
+	if liftedAppName && lift != nil {
+		// Insert `appName string` into the struct definition and `appName: <expr>,` into its constructor literal.
+		stClose := offset(lift.structType.Fields.Closing)
+		edits = append(edits, goEdit{
+			start: stClose,
+			end:   stClose,
+			text:  "\tappName string\n",
+		})
+		ctorRbrace := offset(lift.ctorLit.Rbrace)
+		insertInit := fmt.Sprintf("\tappName: %s,\n", lift.appNameExpr)
+		if len(lift.ctorLit.Elts) > 0 {
+			lastElt := lift.ctorLit.Elts[len(lift.ctorLit.Elts)-1]
+			if !hasLeadingCommaToken(src[offset(lastElt.End()):ctorRbrace]) {
+				insertInit = ",\n" + insertInit
+			}
+		}
+		edits = append(edits, goEdit{
+			start: ctorRbrace,
+			end:   ctorRbrace,
+			text:  insertInit,
+		})
+	}
 
 	if len(unresolved) > 0 {
 		slices.Sort(unresolved)
@@ -564,10 +712,13 @@ func migrateLegacyGRPCRegistry(local []byte) ([]byte, bool) {
 		return nil, false
 	}
 	srvParam := bindFn.Type.Params.List[0]
-	if len(srvParam.Names) != 1 || exprText(srvParam.Type) != "rpc.LocalServer" {
+	if len(srvParam.Names) > 1 || exprText(srvParam.Type) != "rpc.LocalServer" {
 		return nil, false
 	}
-	srvName := srvParam.Names[0].Name
+	srvName := ""
+	if len(srvParam.Names) == 1 {
+		srvName = srvParam.Names[0].Name
+	}
 
 	if bindFn.Type.Results == nil || len(bindFn.Type.Results.List) != 2 {
 		return nil, false
@@ -577,26 +728,17 @@ func migrateLegacyGRPCRegistry(local []byte) ([]byte, bool) {
 		return nil, false
 	}
 
-	// Collect service receiver expressions that expose RegisterMetadata() in return statements.
+	// Collect service receiver expressions that expose RegisterMetadata() anywhere inside Bind
+	// (including direct return literals and slice append statements).
 	metaServices := map[string]bool{}
 	ast.Inspect(bindFn.Body, func(n ast.Node) bool {
-		ret, ok := n.(*ast.ReturnStmt)
-		if !ok || len(ret.Results) == 0 {
+		call, ok := n.(*ast.CallExpr)
+		if !ok || len(call.Args) != 0 {
 			return true
 		}
-		comp, ok := ret.Results[0].(*ast.CompositeLit)
-		if !ok || exprText(comp.Type) != wantRetSlice {
-			return true
-		}
-		for _, elt := range comp.Elts {
-			call, ok := elt.(*ast.CallExpr)
-			if !ok || len(call.Args) != 0 {
-				continue
-			}
-			sel, ok := call.Fun.(*ast.SelectorExpr)
-			if ok && sel.Sel.Name == "RegisterMetadata" {
-				metaServices[exprText(sel.X)] = true
-			}
+		sel, ok := call.Fun.(*ast.SelectorExpr)
+		if ok && sel.Sel.Name == "RegisterMetadata" {
+			metaServices[exprText(sel.X)] = true
 		}
 		return true
 	})
@@ -634,6 +776,9 @@ func migrateLegacyGRPCRegistry(local []byte) ([]byte, bool) {
 
 	attachedMeta := map[string]bool{}
 	matchBindCall := func(expr ast.Expr) (implExpr, regFnExpr ast.Expr, ok bool) {
+		if srvName == "" || srvName == "_" {
+			return nil, nil, false
+		}
 		call, ok := expr.(*ast.CallExpr)
 		if !ok || len(call.Args) != 2 {
 			return nil, nil, false
@@ -649,19 +794,19 @@ func migrateLegacyGRPCRegistry(local []byte) ([]byte, bool) {
 		return call.Args[0], call.Args[1], true
 	}
 
-	for _, stmt := range bindFn.Body.List {
-		switch x := stmt.(type) {
+	ast.Inspect(bindFn.Body, func(n ast.Node) bool {
+		switch x := n.(type) {
 		case *ast.IfStmt:
 			if x.Else != nil {
-				continue
+				return true
 			}
 			assign, ok := x.Init.(*ast.AssignStmt)
 			if !ok || len(assign.Lhs) != 1 || len(assign.Rhs) != 1 {
-				continue
+				return true
 			}
 			implExpr, regFnExpr, ok := matchBindCall(assign.Rhs[0])
 			if !ok {
-				continue
+				return true
 			}
 			implStr := exprText(implExpr)
 			regFnStr := exprText(regFnExpr)
@@ -703,18 +848,19 @@ func migrateLegacyGRPCRegistry(local []byte) ([]byte, bool) {
 				end:   offset(x.End()),
 				text:  replacement,
 			})
-		case *ast.ReturnStmt:
-			if len(x.Results) > 0 {
-				if comp, ok := x.Results[0].(*ast.CompositeLit); ok && exprText(comp.Type) == wantRetSlice {
-					edits = append(edits, goEdit{
-						start: offset(comp.Type.Pos()),
-						end:   offset(comp.Type.End()),
-						text:  "[]" + namingIdent + ".Instance",
-					})
-				}
+			return false
+		case *ast.ArrayType:
+			if x.Len == nil && exprText(x) == wantRetSlice {
+				edits = append(edits, goEdit{
+					start: offset(x.Pos()),
+					end:   offset(x.End()),
+					text:  "[]" + namingIdent + ".Instance",
+				})
+				return false
 			}
 		}
-	}
+		return true
+	})
 
 	edited := editGo(string(local), edits)
 	formatted, err := format.Source([]byte(edited))
@@ -746,7 +892,7 @@ func migrateLegacyGRPCRegistry(local []byte) ([]byte, bool) {
 		if (metaIdent != namingIdent && id.Name == metaIdent) ||
 			(id.Name == namingIdent && isRemovedLegacyMetadataSymbol(sel.Sel.Name)) ||
 			(id.Name == "rpc" && sel.Sel.Name == "LocalServer") ||
-			(id.Name == srvName && sel.Sel.Name == "Bind") {
+			(srvName != "" && srvName != "_" && id.Name == srvName && sel.Sel.Name == "Bind") {
 			clean = false
 			return false
 		}
@@ -758,11 +904,12 @@ func migrateLegacyGRPCRegistry(local []byte) ([]byte, bool) {
 	return formatted, true
 }
 
-// mergeMigrationGoPreservingCustomSeed resolves a conflict on internal/infrastructure/migration/migration.go
-// when the template wraps Seed() in withMigrationLock while the user customized Seed() (for example after
-// replacing the hello sample entity). It preserves the user's Seed() while still applying all other template
-// upgrades (withMigrationLock, migrationLockName, Migrate lock wrapping, and imports).
-func mergeMigrationGoPreservingCustomSeed(base, local, target []byte) ([]byte, bool) {
+// mergeMigrationGoPreservingCustomHooks resolves conflicts on internal/infrastructure/migration/migration.go
+// when the template wraps Migrate() and/or Seed() in withMigrationLock while the user customized
+// Migrate() and/or Seed() (for example adding an empty-steps guard or custom seed logic).
+// It preserves those customized functions verbatim while still installing withMigrationLock,
+// migrationLockName, and all required imports.
+func mergeMigrationGoPreservingCustomHooks(base, local, target []byte) ([]byte, []string, bool) {
 	// Normalize template baselines with gofmt (matching mergeContent) so whitespace-only
 	// formatting differences in historical templates (such as v1.4.0's migration.go.tmpl)
 	// never cause false conflicts on migrations() or Rollback().
@@ -775,40 +922,51 @@ func mergeMigrationGoPreservingCustomSeed(base, local, target []byte) ([]byte, b
 
 	b, err := parseUnits("internal/infrastructure/migration/migration.go", base)
 	if err != nil {
-		return nil, false
+		return nil, nil, false
 	}
 	l, err := parseUnits("internal/infrastructure/migration/migration.go", local)
 	if err != nil {
-		return nil, false
+		return nil, nil, false
 	}
 	t, err := parseUnits("internal/infrastructure/migration/migration.go", target)
 	if err != nil {
-		return nil, false
-	}
-	bSeed, bOk := b.units["func:Seed"]
-	lSeed, lOk := l.units["func:Seed"]
-	tSeed, tOk := t.units["func:Seed"]
-	if !bOk || !lOk || !tOk {
-		return nil, false
-	}
-	// Only apply when the user actually customized Seed and the template introduced withMigrationLock.
-	if lSeed.text == bSeed.text || bSeed.text == tSeed.text {
-		return nil, false
+		return nil, nil, false
 	}
 	if _, hasLock := t.units["func:withMigrationLock"]; !hasLock {
-		return nil, false
+		return nil, nil, false
 	}
-	// Hold target's Seed equal to base's Seed so mergeGo preserves local's custom Seed verbatim.
-	patchedTarget := editGo(string(target), []goEdit{{
-		start: tSeed.start,
-		end:   tSeed.end,
-		text:  bSeed.text,
-	}})
+
+	var edits []goEdit
+	var preserved []string
+	for _, fn := range []struct{ key, label string }{
+		{"func:Migrate", "Migrate()"},
+		{"func:Seed", "Seed()"},
+	} {
+		bUnit, bOk := b.units[fn.key]
+		lUnit, lOk := l.units[fn.key]
+		tUnit, tOk := t.units[fn.key]
+		if !bOk || !lOk || !tOk {
+			continue
+		}
+		if lUnit.text != bUnit.text && bUnit.text != tUnit.text {
+			edits = append(edits, goEdit{
+				start: tUnit.start,
+				end:   tUnit.end,
+				text:  bUnit.text,
+			})
+			preserved = append(preserved, fn.label)
+		}
+	}
+	if len(edits) == 0 {
+		return nil, nil, false
+	}
+
+	patchedTarget := editGo(string(target), edits)
 	merged, err := mergeGo("internal/infrastructure/migration/migration.go", base, local, []byte(patchedTarget))
 	if err != nil {
-		return nil, false
+		return nil, nil, false
 	}
-	return merged, true
+	return merged, preserved, true
 }
 
 // lineSpan expands [start, end) to cover the full line including leading indentation and trailing newline.
