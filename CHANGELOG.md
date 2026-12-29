@@ -2,6 +2,26 @@
 
 本项目遵循 [Semantic Versioning 2.0.0](https://semver.org/)，版本兼容承诺见 [docs/compatibility.md](docs/compatibility.md)。
 
+## [v1.5.0] - 2026-12-29
+
+### Added
+- **全面对齐 `rpc` / `registry` / `gateway` `v1.0.0` GA 生态（对齐 `app@94f811f`）**：
+  - 模板依赖升级至 `github.com/goairix/rpc v1.0.0`、`github.com/goairix/registry v1.0.0`（含 `backend/etcd`、`grpc`）、`github.com/goairix/gateway/sdk v1.0.0`（含 `sdk/etcd`）与 `go.etcd.io/etcd/client/v3 v3.7.5`；
+  - 服务模板同步更新为 `rpc.RegisterService`、`rpc/naming.Instance`、`rpc.Client` 与 gRPC 停机自愈配置快照；工作区托管网关同步钉选至 `goairix/gateway v1.0.0` 并对齐段边界路由匹配与示例配置摘要校验。
+- **内置应用生命周期管理 `lifecycle`、K8s 探针服务与零中断滚动摘流**：
+  - `base` 模板新增纯标准库 `internal/infrastructure/pkg/lifecycle` 包（`Manager`、`ProbeServer`、`State`、`WithPGAdvisoryLock`、`ResolveEnvAdvertiseIP`、`ResolveServiceVersion`）；
+  - `health` 组件升级为标准 HTTP 探针服务（`/startupz`、`/livez`、`/readyz`、`/health`、`/healthz` 与仅限本机的 `POST /-/drain`），`Dockerfile` 健康检查切至 `/readyz`，`cmd/app/app.go` 接入 `lifecycle.Manager` 分阶段摘流（支持 SSE 在途流响应不中断）；
+  - `database` 组件的 `Migrate` / `Seed` 在 PostgreSQL 下自动接入独立连接的会话级 Advisory Lock 防止多副本迁移竞态；
+  - `websocket` 组件新增 `Hub.Drain(ctx)` 优雅摘流：拒新握手（`503`）、等待在途消息处理完成、flush 待发队列、发送 RFC 6455 `1001 CloseGoingAway` 并在预算到期时兜底清理。
+- **存量项目与业务模块平滑升级支持（`goairix upgrade` / `goairix stack upgrade`）**：
+  - `PlanUpgrade` 自动将旧版 `goairix module add` 生成的 `internal/interfaces/grpc/service/*.go`（含自定义单测）及已自定义绑定多服务的 `internal/interfaces/grpc/grpc.go` 经 AST 校验迁移为 `rpc/naming` 与 `rpc.RegisterService`（自动处理 `naming` 标识符冲突别名，无法机械迁移的 `.AppName` 读取安全阻断并给出指引）；
+  - 升级 `internal/infrastructure/migration/migration.go` 时支持保留用户自定义的 `Seed()` 同时补齐迁移锁与 `Migrate` 锁保护；
+  - `goairix module add` 自动识别项目当前 `go.mod` / 模板锁的 `rpc` 主版本，向后兼容尚未升级的 `rpc v0.x` 存量项目。
+
+### Fixed
+- **修复升级移除旧依赖时 `go.mod` 合并触发的空指针崩溃**：`mergeModule` 在 `DropRequire` 后先调用 `Cleanup()` 再执行 `SetRequire()`，避免跨大版本升级丢弃旧依赖时触发 `modfile.(*Require).setVersion` panic。
+- **修复无 `hello` 示例项目执行 `goairix add database` 残留孤立白盒测试的问题**：`PlanAdd` 在某个新包的所有非测试 `.go` 文件均走手动装配时，同步跳过该包的孤立白盒 `*_test.go`（如 `internal/infrastructure/migration/lock_test.go`）。
+
 ## [v1.4.0] - 2026-12-24
 
 ### Added
