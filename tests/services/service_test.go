@@ -114,7 +114,7 @@ func TestTransportProjects(t *testing.T) {
 	root := t.TempDir()
 	bin := filepath.Join(root, "goairix")
 	command(t, "../..", "go", "build", "-o", bin, "./cmd/goairix")
-	for _, c := range []string{"websocket", "grpc-server", "http,grpc-client,registry", "http,gateway,config-center,observability", "grpc-server,registry,observability"} {
+	for _, c := range []string{"health,database", "websocket", "grpc-server", "http,grpc-client,registry", "http,gateway,config-center,observability", "grpc-server,registry,observability"} {
 		t.Run(c, func(t *testing.T) {
 			project := "greet-" + strings.ReplaceAll(c, ",", "-")
 			command(t, root, bin, "new", project, "--go-module", "corp.example/greeter/v2", "--components", c)

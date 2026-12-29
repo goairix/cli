@@ -144,6 +144,24 @@ func planUpgradeTo(ctx context.Context, root string, newPack *Pack) (ChangeSet, 
 					aData, _ = checkoutText(aData)
 				}
 				merged, keys, err := mergeContent(k, bData, local, aData)
+				if err != nil && k == "internal/interfaces/grpc/grpc.go" && upgraded.Has("grpc-server") && targetUsesRPCV1(targets["go.mod"].Data) {
+					if migrated, ok := migrateLegacyGRPCRegistry(local); ok {
+						merged, keys, err = migrated, nil, nil
+						c.Notes = append(c.Notes, locale.Message{
+							En: "Auto-migrated internal/interfaces/grpc/grpc.go from rpc/metadata to rpc/naming (v1.0) while preserving custom service bindings.",
+							Zh: "已自动将 internal/interfaces/grpc/grpc.go 从 rpc/metadata 迁移至 rpc/naming（v1.0），并保留了自定义业务服务绑定。",
+						})
+					}
+				}
+				if err != nil && k == "internal/infrastructure/migration/migration.go" && upgraded.Has("database") {
+					if migrated, ok := mergeMigrationGoPreservingCustomSeed(bData, local, aData); ok {
+						merged, keys, err = migrated, nil, nil
+						c.Notes = append(c.Notes, locale.Message{
+							En: "Preserved customized Seed() in internal/infrastructure/migration/migration.go; wrap it with withMigrationLock(ctx, db, ...) if multi-replica seeding needs PostgreSQL advisory locking.",
+							Zh: "已保留 internal/infrastructure/migration/migration.go 中自定义的 Seed()；如需多副本 PostgreSQL 迁移锁保护，请按需使用 withMigrationLock(ctx, db, ...) 包裹。",
+						})
+					}
+				}
 				if err != nil {
 					conflicts = append(conflicts, fmt.Errorf("%s: %w", k, err))
 					continue
@@ -164,6 +182,50 @@ func planUpgradeTo(ctx context.Context, root string, newPack *Pack) (ChangeSet, 
 			c.files[k] = replacement{k, actual, next}
 		}
 	}
+	// Migrate legacy goairix module add / customized gRPC service adapters from rpc/metadata (v0.x)
+	// to rpc/naming (v1.x) when upgrading a grpc-server project onto rpc v1+.
+	if upgraded.Has("grpc-server") && targetUsesRPCV1(targets["go.mod"].Data) {
+		serviceFiles, err := listGRPCServiceFiles(dir)
+		if err != nil {
+			conflicts = append(conflicts, err)
+		} else {
+			for _, rel := range serviceFiles {
+				if _, planned := c.files[rel]; planned {
+					continue
+				}
+				actual, err := readState(dir, rel)
+				if err != nil {
+					conflicts = append(conflicts, err)
+					continue
+				}
+				if !actual.Present {
+					continue
+				}
+				local, crlf := checkoutText(actual.Data)
+				migrated, changed, unresolved := migrateLegacyGRPCServiceAdapter(rel, local)
+				if len(unresolved) > 0 {
+					conflicts = append(conflicts, fmt.Errorf("%s: cannot auto-migrate legacy %s (%s); migrate to %s manually", rel, legacyRPCMetadataPath, strings.Join(unresolved, "; "), v1RPCNamingPath))
+					continue
+				}
+				if !changed {
+					continue
+				}
+				if crlf {
+					migrated = bytes.ReplaceAll(migrated, []byte("\n"), []byte("\r\n"))
+				}
+				c.files[rel] = replacement{
+					Path:   rel,
+					Before: actual,
+					After:  fileState{Present: true, Mode: actual.Mode, Data: migrated},
+				}
+				c.Notes = append(c.Notes, locale.Message{
+					En: "Auto-migrated " + rel + " from " + legacyRPCMetadataPath + " to " + v1RPCNamingPath + ".",
+					Zh: "已自动将 " + rel + " 从 " + legacyRPCMetadataPath + " 迁移至 " + v1RPCNamingPath + "。",
+				})
+			}
+		}
+	}
+
 	if err := errors.Join(conflicts...); err != nil {
 		return c, err
 	}

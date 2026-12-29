@@ -1,7 +1,7 @@
 {
   "format": 3,
   "version": "v1.4.0",
-  "app_commit": "0af38704d3b11f388cfeb02ffb217f89af384b54",
+  "app_commit": "f862e9575c4a3ef582b82305caef9031d7d413ce",
   "catalog": {
     "components": {
       "config-center": {
@@ -595,6 +595,42 @@
       "mode": 420
     },
     {
+      "source": "base/internal/infrastructure/pkg/lifecycle/lifecycle_test.go.raw",
+      "target": "internal/infrastructure/pkg/lifecycle/lifecycle_test.go",
+      "component": "base",
+      "mode": 420
+    },
+    {
+      "source": "base/internal/infrastructure/pkg/lifecycle/manager.go.raw",
+      "target": "internal/infrastructure/pkg/lifecycle/manager.go",
+      "component": "base",
+      "mode": 420
+    },
+    {
+      "source": "base/internal/infrastructure/pkg/lifecycle/migrate_lock.go.raw",
+      "target": "internal/infrastructure/pkg/lifecycle/migrate_lock.go",
+      "component": "base",
+      "mode": 420
+    },
+    {
+      "source": "base/internal/infrastructure/pkg/lifecycle/netip.go.raw",
+      "target": "internal/infrastructure/pkg/lifecycle/netip.go",
+      "component": "base",
+      "mode": 420
+    },
+    {
+      "source": "base/internal/infrastructure/pkg/lifecycle/probe_server.go.raw",
+      "target": "internal/infrastructure/pkg/lifecycle/probe_server.go",
+      "component": "base",
+      "mode": 420
+    },
+    {
+      "source": "base/internal/infrastructure/pkg/lifecycle/state.go.raw",
+      "target": "internal/infrastructure/pkg/lifecycle/state.go",
+      "component": "base",
+      "mode": 420
+    },
+    {
       "source": "base/internal/infrastructure/pkg/logger/logger.go.tmpl",
       "target": "internal/infrastructure/pkg/logger/logger.go",
       "component": "base",
@@ -795,6 +831,12 @@
     {
       "source": "components/database/internal/infrastructure/config/database_test.go.raw",
       "target": "internal/infrastructure/config/database_test.go",
+      "component": "database",
+      "mode": 420
+    },
+    {
+      "source": "components/database/internal/infrastructure/migration/lock_test.go.raw",
+      "target": "internal/infrastructure/migration/lock_test.go",
       "component": "database",
       "mode": 420
     },

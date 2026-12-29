@@ -6,19 +6,27 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"os"
 	"os/signal"
-	"sync"
+	"strings"
 	"syscall"
 	"time"
 
 	"{{.Module}}/internal/di"
-
-{{if or (.Has "gateway") (and (.Has "registry") (.Has "grpc-server"))}}
+{{- if or (.Has "gateway") (and (.Has "registry") (.Has "grpc-server"))}}
 	"{{.Module}}/internal/di/provider"
-{{end}}
-
+	"{{.Module}}/internal/infrastructure/config"
+{{- end}}
+	"{{.Module}}/internal/infrastructure/pkg/lifecycle"
 	"{{.Module}}/internal/infrastructure/pkg/logger"
 	"{{.Module}}/internal/infrastructure/server"
+)
+
+const (
+{{- if or (.Has "gateway") (and (.Has "registry") (.Has "grpc-server"))}}
+	defaultDrainPropagationWait = 6 * time.Second
+{{- end}}
+	defaultShutdownBudget = 45 * time.Second
 )
 
 func run(ctx context.Context, configPath ...string) (err error) {
@@ -28,42 +36,82 @@ func run(ctx context.Context, configPath ...string) (err error) {
 	stopping := make(chan time.Time, 1)
 	context.AfterFunc(runCtx, func() { stopping <- time.Now() })
 	defer stop(nil)
+
 	app, err := di.InitApp(runCtx, configPath...)
 	if err != nil {
 		return fmt.Errorf("应用初始化失败: %w", err)
 	}
-	var started []server.Server
-{{- if or (.Has "gateway") (and (.Has "registry") (.Has "grpc-server"))}}
-	var pubs *provider.Publications
+
+	drainWait := resolveDrainPropagationWait({{if or (.Has "gateway") (and (.Has "registry") (.Has "grpc-server"))}}app.Config{{end}})
+	opts := lifecycle.Options{
+		DisableProbe:          {{if .Has "health"}}app.HealthServer == nil{{else}}true{{end}},
+		DeregisterTimeout:     5 * time.Second,
+		DrainPropagationWait:  drainWait,
+		IngressDrainTimeout:   30 * time.Second,
+		BackgroundWaitTimeout: 5 * time.Second,
+		CleanupTimeout:        10 * time.Second,
+	}
+{{- if .Has "health"}}
+	if app.HealthServer != nil {
+		opts.Probe = app.HealthServer.Probe()
+	}
 {{- end}}
+	mgr := lifecycle.NewManagerWithContext(runCtx, opts)
+
+	// Cleanup hooks are registered upfront so partial startup failures still release
+	// resources and flush telemetry in strict dependency order.
+	mgr.OnCleanup("app-resources", app.CloseResources)
+	mgr.OnCleanup("telemetry-flush", app.ShutdownMonitor)
+
 	defer func() {
 		stop(err)
-		total, cancel := context.WithDeadline(context.WithoutCancel(ctx), (<-stopping).Add(45*time.Second))
+		budget := defaultShutdownBudget
+		if drainWait > 0 {
+			budget += drainWait
+		}
+		total, cancel := context.WithDeadline(context.WithoutCancel(ctx), (<-stopping).Add(budget))
 		defer cancel()
 		if ctx.Err() != nil && errors.Is(err, context.Canceled) {
 			err = nil
 		}
-		err = errors.Join(err, shutdown(total, started, {{if or (.Has "gateway") (and (.Has "registry") (.Has "grpc-server"))}}pubs.Withdraw{{else}}func(context.Context)error{return nil}{{end}}, app.CloseResources, app.ShutdownMonitor))
+		err = errors.Join(err, mgr.ShutdownWithContext(total))
 	}()
+{{- if .Has "health"}}
+
+	if app.HealthServer != nil {
+		if err = mgr.StartProbe(); err != nil {
+			return fmt.Errorf("%s 服务启动失败: %w", app.HealthServer.Name(), err)
+		}
+		logger.Info(runCtx, app.HealthServer.Name()+" 服务已启动", logger.AddField("addr", app.HealthServer.Addr()))
+	}
+{{- end}}
 {{- if or (.Has "gateway") (and (.Has "registry") (.Has "grpc-server"))}}
-	pubs, err = provider.NewPublications(runCtx, app.Config)
+
+	pubs, err := provider.NewPublications(runCtx, app.Config)
 	if err != nil {
 		return err
 	}
+	mgr.OnDeregister("publications-withdraw", pubs.Withdraw)
 {{- end}}
+
 	for _, svc := range app.Servers() {
+{{- if .Has "health"}}
+		if svc == app.HealthServer {
+			continue
+		}
+{{- end}}
 		if err = context.Cause(runCtx); err != nil {
 			return err
 		}
 		if err = svc.Start(); err != nil {
 			return fmt.Errorf("%s 服务启动失败: %w", svc.Name(), err)
 		}
-		started = append(started, svc)
+		mgr.OnDrain(svc.Name(), svc.Stop)
 {{- if .Has "http"}}
 		if svc == app.HTTPServer {
-			err = publishWhenReady(runCtx, stop, svc.Name(), app.HTTPServer.Serving(), func(ctx context.Context) error {
+			err = publishWhenReady(runCtx, stop, svc.Name(), app.HTTPServer.Serving(), func(pubCtx context.Context) error {
 {{- if .Has "gateway"}}
-				return pubs.PublishHTTP(ctx, svc.Addr())
+				return pubs.PublishHTTP(pubCtx, svc.Addr())
 {{- else}}
 				return nil
 {{- end}}
@@ -72,9 +120,10 @@ func run(ctx context.Context, configPath ...string) (err error) {
 {{- end}}
 {{- if .Has "grpc-server"}}
 		if svc == app.GRPCServer {
-			err = publishWhenReady(runCtx, stop, svc.Name(), app.GRPCServer.Serving(), func(ctx context.Context) error {
+			mgr.OnDeregister("grpc-drain", app.GRPCServer.Drain)
+			err = publishWhenReady(runCtx, stop, svc.Name(), app.GRPCServer.Serving(), func(pubCtx context.Context) error {
 {{- if .Has "registry"}}
-				return pubs.PublishGRPC(ctx, svc.Addr(), app.GRPCServer.Services(), nil)
+				return pubs.PublishGRPC(pubCtx, svc.Addr(), app.GRPCServer.Services(), nil)
 {{- else}}
 				return nil
 {{- end}}
@@ -91,9 +140,14 @@ func run(ctx context.Context, configPath ...string) (err error) {
 		}
 		logger.Info(runCtx, svc.Name()+" 服务已启动", logger.AddField("addr", svc.Addr()))
 	}
-	if err = app.StartConfigWatcher(runCtx); err != nil {
+
+	if err = app.StartConfigWatcher(mgr.Context()); err != nil {
 		return fmt.Errorf("配置热更新启动失败: %w", err)
 	}
+
+	// 所有监听端口就绪并完成注册发布后再标记 /readyz=200，消除冷启动 502。
+	mgr.MarkReady()
+
 	<-runCtx.Done()
 	if ctx.Err() != nil {
 		logger.Info(ctx, "正在关闭服务...")
@@ -102,79 +156,67 @@ func run(ctx context.Context, configPath ...string) (err error) {
 	return context.Cause(runCtx)
 }
 
+func resolveDrainPropagationWait({{if or (.Has "gateway") (and (.Has "registry") (.Has "grpc-server"))}}cfg *config.Config{{end}}) time.Duration {
+	if raw := strings.TrimSpace(os.Getenv("LIFECYCLE_DRAIN_PROPAGATION_WAIT")); raw != "" {
+		if d, err := time.ParseDuration(raw); err == nil {
+			if d <= 0 {
+				return -1
+			}
+			return d
+		}
+	}
+{{- if and (.Has "gateway") (.Has "registry") (.Has "grpc-server")}}
+	if cfg != nil && (cfg.Gateway.Enabled || cfg.PublishGRPC()) {
+		return defaultDrainPropagationWait
+	}
+{{- else if .Has "gateway"}}
+	if cfg != nil && cfg.Gateway.Enabled {
+		return defaultDrainPropagationWait
+	}
+{{- else if and (.Has "registry") (.Has "grpc-server")}}
+	if cfg != nil && cfg.PublishGRPC() {
+		return defaultDrainPropagationWait
+	}
+{{- end}}
+	return -1
+}
+
 // shutdown withdraws endpoints before draining requests, and gives telemetry the
 // remainder of the same deadline. Short budgets still leave time for each phase.
 func shutdown(total context.Context, started []server.Server, withdraw, closeResources, flush func(context.Context) error) error {
-	deadline, hasDeadline := total.Deadline()
-	withdrawCtx := total
-	var cancel context.CancelFunc
-	if hasDeadline {
-		withdrawCtx, cancel = context.WithTimeout(total, min(5*time.Second, max(0, time.Until(deadline)/4)))
-	}
-	withdrawErr := withdraw(withdrawCtx)
-	if cancel != nil {
-		cancel()
-	}
-
-	work := total
-	var cancelWork context.CancelFunc
-	var workDeadline time.Time
-	if hasDeadline {
-		reserve := min(5*time.Second, max(0, time.Until(deadline)/8))
-		workDeadline = deadline.Add(-reserve)
-		work, cancelWork = context.WithDeadline(total, workDeadline)
-		defer cancelWork()
+	deregisterTimeout := 5 * time.Second
+	ingressTimeout := 30 * time.Second
+	cleanupTimeout := 10 * time.Second
+	if deadline, hasDeadline := total.Deadline(); hasDeadline {
+		remaining := max(0, time.Until(deadline))
+		deregisterTimeout = min(5*time.Second, max(time.Millisecond, remaining/4))
+		reserve := min(5*time.Second, max(time.Millisecond, remaining/8))
+		workBudget := max(time.Millisecond, remaining-deregisterTimeout-reserve)
+		ingressTimeout = max(time.Millisecond, workBudget*3/4)
+		cleanupTimeout = max(time.Millisecond, remaining-deregisterTimeout-ingressTimeout)
 	}
 
-	// 并行停止服务并为其分配独立子预算，避免单个卡死服务饿死后续服务与资源释放。
-	var stopErr error
-	if len(started) > 0 {
-		stopCtx := work
-		var cancelStop context.CancelFunc
-		if hasDeadline {
-			remaining := max(0, time.Until(workDeadline))
-			serverBudget := remaining * 3 / 4
-			if serverBudget <= 0 {
-				serverBudget = remaining
-			}
-			stopCtx, cancelStop = context.WithTimeout(work, serverBudget)
-		}
-		errs := make([]error, len(started))
-		var wg sync.WaitGroup
-		for i, svc := range started {
-			wg.Go(func() {
-				if e := svc.Stop(stopCtx); e != nil {
-					errs[i] = fmt.Errorf("停止 %s: %w", svc.Name(), e)
-				}
-			})
-		}
-		stopDone := make(chan struct{})
-		go func() {
-			wg.Wait()
-			close(stopDone)
-		}()
-		select {
-		case <-stopDone:
-			stopErr = errors.Join(errs...)
-		case <-stopCtx.Done():
-			stopErr = stopCtx.Err()
-		}
-		if cancelStop != nil {
-			cancelStop()
-		}
+	mgr := lifecycle.NewManager(lifecycle.Options{
+		DisableProbe:          true,
+		DeregisterTimeout:     deregisterTimeout,
+		DrainPropagationWait:  -1,
+		IngressDrainTimeout:   ingressTimeout,
+		BackgroundWaitTimeout: time.Second,
+		CleanupTimeout:        cleanupTimeout,
+	})
+	if withdraw != nil {
+		mgr.OnDeregister("withdraw", withdraw)
 	}
-
-	resDone := make(chan error, 1)
-	go func() {
-		resDone <- closeResources(work)
-	}()
-	var resErr error
-	select {
-	case resErr = <-resDone:
-	case <-work.Done():
-		resErr = work.Err()
+	for _, svc := range started {
+		mgr.OnDrain(svc.Name(), svc.Stop)
 	}
-	return errors.Join(withdrawErr, stopErr, resErr, flush(total))
+	if closeResources != nil {
+		mgr.OnCleanup("resources", closeResources)
+	}
+	if flush != nil {
+		mgr.OnCleanup("telemetry", flush)
+	}
+	return mgr.ShutdownWithContext(total)
 }
 
 func Execute() {

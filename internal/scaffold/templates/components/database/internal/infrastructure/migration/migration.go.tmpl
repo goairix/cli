@@ -1,38 +1,73 @@
 package migration
 
 import (
+	"cmp"
 	"context"
+	"fmt"
 
 	"github.com/go-gormigrate/gormigrate/v2"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
+	"{{.Module}}/internal/infrastructure/config"
 	"{{.Module}}/internal/infrastructure/persistence/entity/hello"
+	"{{.Module}}/internal/infrastructure/pkg/lifecycle"
 )
+
+func migrationLockName() string {
+	if cfg := config.Current(); cfg != nil {
+		return cmp.Or(cfg.App.Name, "app")
+	}
+	return "app"
+}
+
+// withMigrationLock 在 PostgreSQL 下通过独立物理连接的会话级 Advisory Lock 串行化迁移与种子数据写入，
+// 并将原始根 *gorm.DB 透传给回调，防止 gormigrate 污染 Statement.Table；非 PostgreSQL 方言直接执行。
+func withMigrationLock(ctx context.Context, gdb *gorm.DB, fn func(lockedDB *gorm.DB) error) error {
+	if gdb == nil {
+		return fmt.Errorf("migration db is nil")
+	}
+	if gdb.Dialector == nil || gdb.Name() != "postgres" {
+		return fn(gdb)
+	}
+	sqlDB, err := gdb.DB()
+	if err != nil {
+		return fmt.Errorf("get sql.DB for migration lock: %w", err)
+	}
+	return lifecycle.WithPGAdvisoryLock(ctx, sqlDB, migrationLockName(), func() error {
+		return fn(gdb)
+	})
+}
 
 // migrations returns fresh steps for every startup, including a retry after failure.
 func migrations() []*gormigrate.Migration {
 	return []*gormigrate.Migration{
-  {
-		ID: "0001_hello_greeting",
-		Migrate: func(db *gorm.DB) error { return db.AutoMigrate(&hello.HelloGreeting{}) },
-		Rollback: func(db *gorm.DB) error { return db.Migrator().DropTable(&hello.HelloGreeting{}) },
-	},
- }
+		{
+			ID:       "0001_hello_greeting",
+			Migrate:  func(db *gorm.DB) error { return db.AutoMigrate(&hello.HelloGreeting{}) },
+			Rollback: func(db *gorm.DB) error { return db.Migrator().DropTable(&hello.HelloGreeting{}) },
+		},
+	}
 }
 
 func Migrate(ctx context.Context, db *gorm.DB) error {
-	return gormigrate.New(db.WithContext(ctx), gormigrate.DefaultOptions, migrations()).Migrate()
+	return withMigrationLock(ctx, db, func(lockedDB *gorm.DB) error {
+		return gormigrate.New(lockedDB.WithContext(ctx), gormigrate.DefaultOptions, migrations()).Migrate()
+	})
 }
 
 func Rollback(ctx context.Context, db *gorm.DB, version ...string) error {
 	m := gormigrate.New(db.WithContext(ctx), gormigrate.DefaultOptions, migrations())
-	if len(version)>0 { return m.RollbackTo(version[0]) }
+	if len(version) > 0 {
+		return m.RollbackTo(version[0])
+	}
 	return m.RollbackLast()
 }
 
 // Seed leaves a project's existing greeting intact across restarts.
 func Seed(ctx context.Context, db *gorm.DB) error {
-	return db.WithContext(ctx).Clauses(clause.OnConflict{DoNothing:true}).
-		Create(&hello.HelloGreeting{ID:1,Text:"Hello, {name}!"}).Error
+	return withMigrationLock(ctx, db, func(lockedDB *gorm.DB) error {
+		return lockedDB.WithContext(ctx).Clauses(clause.OnConflict{DoNothing: true}).
+			Create(&hello.HelloGreeting{ID: 1, Text: "Hello, {name}!"}).Error
+	})
 }

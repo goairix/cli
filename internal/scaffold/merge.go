@@ -171,6 +171,7 @@ func mergeModule(base, local, target []byte) ([]byte, error) {
 			}
 		}
 	}
+	docs[1].Cleanup()
 	for k, want := range after {
 		if want == before[k] {
 			continue
@@ -189,6 +190,7 @@ func mergeModule(base, local, target []byte) ([]byte, error) {
 			}
 		}
 	}
+	docs[1].Cleanup()
 	docs[1].SetRequire(docs[1].Require)
 	docs[1].Cleanup()
 	return docs[1].Format()

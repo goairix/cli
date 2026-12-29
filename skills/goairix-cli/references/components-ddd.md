@@ -25,7 +25,7 @@
 | 组件 | 类别 | 强制依赖 | 说明 |
 | --- | --- | --- | --- |
 | `http` | 入口 | 无 | Gin HTTP API 服务与路由/验证器 |
-| `health` | 入口 | 无 | 独立健康检查监听（liveness/readiness） |
+| `health` | 入口 | 无 | 独立健康探针服务（`/startupz`、`/livez`、`/readyz`、`/healthz`、`/-/drain`，由 `lifecycle.Manager` 驱动优雅停机） |
 | `websocket` | 入口 | 无 | WebSocket 实时连接服务（含 JWT 鉴权） |
 | `grpc-server` | 入口 | 无 | gRPC 服务端 + 独立 `api/` 子模块（Buf + Proto 生成） |
 | `mq` | 入口 | 无 | 消息队列发布/消费（内置内存驱动与 RabbitMQ 驱动） |

@@ -3,8 +3,8 @@ package app
 import (
 	"context"
 	"fmt"
-	"io"
 	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"testing"
@@ -52,19 +52,47 @@ monitor: {enabled: false}
 			t.Error(err)
 		}
 	})
+	baseURL := "http://" + address.String()
+	client := &http.Client{Timeout: 500 * time.Millisecond}
 	for ctx.Err() == nil {
-		c, err := net.DialTimeout("tcp4", address.String(), 100*time.Millisecond)
+		resp, err := client.Get(baseURL + "/readyz")
 		if err != nil {
 			time.Sleep(10 * time.Millisecond)
 			continue
 		}
-		_ = c.SetReadDeadline(time.Now().Add(time.Second))
-		b, err := io.ReadAll(c)
-		_ = c.Close()
-		if err != nil || string(b) != "running" {
-			t.Fatalf("health listener returned %q, %v", b, err)
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			time.Sleep(10 * time.Millisecond)
+			continue
+		}
+		for _, path := range []string{"/startupz", "/livez", "/health", "/healthz"} {
+			r, err := client.Get(baseURL + path)
+			if err != nil {
+				t.Fatalf("GET %s: %v", path, err)
+			}
+			_ = r.Body.Close()
+			if r.StatusCode != http.StatusOK {
+				t.Fatalf("GET %s status = %d, want 200", path, r.StatusCode)
+			}
+		}
+		// Trigger loopback /-/drain and verify /readyz immediately returns 503 while /livez stays 200.
+		drainResp, err := client.Post(baseURL+"/-/drain", "", nil)
+		if err != nil {
+			t.Fatalf("POST /-/drain: %v", err)
+		}
+		_ = drainResp.Body.Close()
+		if drainResp.StatusCode != http.StatusOK {
+			t.Fatalf("POST /-/drain status = %d, want 200", drainResp.StatusCode)
+		}
+		readyResp, err := client.Get(baseURL + "/readyz")
+		if err != nil {
+			t.Fatalf("GET /readyz after drain: %v", err)
+		}
+		_ = readyResp.Body.Close()
+		if readyResp.StatusCode != http.StatusServiceUnavailable {
+			t.Fatalf("GET /readyz after drain status = %d, want 503", readyResp.StatusCode)
 		}
 		return
 	}
-	t.Fatal("health listener did not start")
+	t.Fatal("health listener did not become ready")
 }

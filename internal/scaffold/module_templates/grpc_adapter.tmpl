@@ -3,7 +3,11 @@ package {{.Package}}
 import (
 	"cmp"
 
+{{- if .LegacyRPCMetadata}}
+	"github.com/goairix/rpc/metadata"
+{{- else}}
 	"github.com/goairix/rpc/naming"
+{{- end}}
 
 	application "{{.ApplicationPath}}"
 	"{{.ConfigPath}}"
@@ -12,8 +16,14 @@ import (
 // {{.Type}} delegates {{.Boundary}} requests to the {{.Name}} application service
 // and exposes discovery metadata for etcd service registration.
 type {{.Type}} struct {
+{{- if .LegacyRPCMetadata}}
+	metadata.UnimplementedServiceRegister
+	application application.{{.Title}}ApplicationService
+	meta        metadata.ServiceRegisterMetadata
+{{- else}}
 	application application.{{.Title}}ApplicationService
 	meta        naming.Instance
+{{- end}}
 }
 
 // New{{.Type}} constructs the gRPC service adapter.
@@ -22,14 +32,27 @@ type {{.Type}} struct {
 func New{{.Type}}(service application.{{.Title}}ApplicationService, cfg *config.Config) *{{.Type}} {
 	return &{{.Type}}{
 		application: service,
+{{- if .LegacyRPCMetadata}}
+		meta: metadata.ServiceRegisterMetadata{
+			AppName:     cfg.App.Name,
+			ServiceName: cfg.App.Name + ".{{.Title}}Service",
+			Version:     cmp.Or(cfg.App.Version, metadata.DefaultVersion),
+			Env:         cfg.App.Environment,
+		},
+{{- else}}
 		meta: naming.Instance{
 			ServiceName: cfg.App.Name + ".{{.Title}}Service",
 			Version:     cmp.Or(cfg.App.Version, "v1.0.0"),
 			Env:         cfg.App.Environment,
 			Weight:      naming.DefaultWeight,
 		},
+{{- end}}
 	}
 }
 
 // RegisterMetadata returns the service discovery identity published when registry is enabled.
+{{- if .LegacyRPCMetadata}}
+func (s *{{.Type}}) RegisterMetadata() metadata.ServiceRegisterMetadata { return s.meta }
+{{- else}}
 func (s *{{.Type}}) RegisterMetadata() naming.Instance { return s.meta }
+{{- end}}
