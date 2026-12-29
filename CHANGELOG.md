@@ -2,6 +2,14 @@
 
 本项目遵循 [Semantic Versioning 2.0.0](https://semver.org/)，版本兼容承诺见 [docs/compatibility.md](docs/compatibility.md)。
 
+## [v1.5.1] - 2026-12-29
+
+### Fixed
+- **增强 `goairix upgrade` / `goairix stack upgrade` 对存量业务项目的自动迁移能力**：
+  - `internal/infrastructure/migration/migration.go` 合并回退扩展为同时兼容自定义的 `Migrate()` 与 `Seed()`（如自定义空步骤保护或种子逻辑），自动保留自定义实现并补齐 `withMigrationLock`、`migrationLockName` 与迁移锁依赖；
+  - `internal/interfaces/grpc/grpc.go` 自动迁移升级为 AST 递归遍历 `Bind` 方法体，支持嵌套条件语句内的 `srv.Bind(...)`、`make([]metadata.ServiceRegisterMetadata, ...)`、`append(..., svc.RegisterMetadata())` 以及匿名 `rpc.LocalServer` 参数；
+  - `internal/interfaces/grpc/service/*.go` 自动迁移支持识别沿用旧版 `hello.go` 写法的 `Metadata()` 方法（读取 `meta.AppName`），自动将构造函数中的 `AppName` 提升为结构体字段 `appName string` 并改写方法内引用，彻底消除升级冲突。
+
 ## [v1.5.0] - 2026-12-29
 
 ### Added
