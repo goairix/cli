@@ -114,11 +114,11 @@ func mergeGatewayRoutes(value any, generated []any) ([]any, error) {
 			found = true
 		}
 		if !found {
-			// The gateway matches the longest literal prefix. Only an explicit child may replace project policy.
+			// Gateway v1.0 matches routes on path-segment boundaries. Only an explicit child may replace project policy.
 			prefix := expected["prefix"].(string)
 			for _, raw := range projectRoutes {
 				parent, _ := raw.(map[string]any)["prefix"].(string)
-				if parent != "" && strings.HasPrefix(prefix, parent) {
+				if hasPathSegmentPrefix(prefix, parent) {
 					return nil, fmt.Errorf("gateway.yaml: declare the route %q explicitly to preserve the policy under %q", prefix, parent)
 				}
 			}
@@ -129,6 +129,22 @@ func mergeGatewayRoutes(value any, generated []any) ([]any, error) {
 		routes = []any{}
 	}
 	return routes, nil
+}
+
+// hasPathSegmentPrefix reports whether path lies under parent on a path-segment boundary,
+// matching gateway v1.0 route prefix matching semantics.
+func hasPathSegmentPrefix(path, parent string) bool {
+	if parent == "" {
+		return false
+	}
+	if parent == "/" {
+		return strings.HasPrefix(path, "/")
+	}
+	trimmed := strings.TrimRight(parent, "/")
+	if trimmed == "" {
+		return strings.HasPrefix(path, "/")
+	}
+	return path == trimmed || strings.HasPrefix(path, trimmed+"/")
 }
 
 // gatewayConfigReferencesService reports whether a gateway.yaml document declares

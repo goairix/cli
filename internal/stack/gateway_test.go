@@ -94,36 +94,99 @@ func TestSynthesizeGatewayConfigStaticAndRegistry(t *testing.T) {
 	}
 }
 
-func TestMergeGatewayConfigSkipsDefaultExampleDigest(t *testing.T) {
-	// If the local sibling gateway checkout is present, verify its v1.0 example gateway.yaml
-	// matches gatewayExampleDigest and is replaced cleanly by synthesized stack bindings.
-	examplePath := filepath.Join("..", "..", "..", "gateway", "gateway.yaml")
-	exampleBytes, err := os.ReadFile(examplePath)
-	if err != nil {
-		t.Skip("standalone checkout; sibling gateway/gateway.yaml not present")
+func TestMergeGatewayConfigExampleAndSegmentBoundary(t *testing.T) {
+	// Standalone invariant: digest must return full 64-hex SHA-256 matching gatewayExampleDigest.
+	if got := digest([]byte("gateway-test")); len(got) != 64 {
+		t.Fatalf("digest length = %d, want 64 (%q)", len(got), got)
 	}
+	if !isDefaultGatewayExampleDigest(gatewayExampleDigest) || !isDefaultGatewayExampleDigest(legacyGatewayExampleDigest) {
+		t.Fatal("expected both v1.0 and legacy example digests to be recognized")
+	}
+
 	bindings := map[string]any{
 		"server": map[string]any{"listen": "127.0.0.1:18080"},
 		"routes": []any{
 			map[string]any{
-				"name":         "order",
-				"prefix":       "/api/order",
+				"name":         "users-admin",
+				"prefix":       "/api/v1/users-admin",
 				"strip_prefix": true,
-				"service":      "order-svc",
+				"service":      "users-admin-svc",
 			},
 		},
 	}
-	merged, err := mergeGatewayConfig(exampleBytes, bindings, &Gateway{Enabled: true})
-	if err != nil {
-		t.Fatalf("mergeGatewayConfig on default v1.0 example failed: %v", err)
+
+	t.Run("custom gateway.yaml preserves policy and allows sibling segment prefix", func(t *testing.T) {
+		customYAML := []byte(`server:
+  listen: ":8080"
+auth_schemes:
+  app_user:
+    type: jwt
+routes:
+  - name: users
+    prefix: /api/v1/users
+    service: users-svc
+`)
+		merged, err := mergeGatewayConfig(customYAML, cloneAnyMap(bindings), &Gateway{Enabled: true})
+		if err != nil {
+			t.Fatalf("expected sibling segment /api/v1/users-admin not to conflict with /api/v1/users: %v", err)
+		}
+		if _, ok := merged["auth_schemes"]; !ok {
+			t.Fatalf("expected custom auth_schemes to be preserved, got %v", merged)
+		}
+		routes, _ := merged["routes"].([]any)
+		if len(routes) != 2 {
+			t.Fatalf("expected 2 merged routes, got %d", len(routes))
+		}
+	})
+
+	t.Run("child path segment under project route still requires explicit declaration", func(t *testing.T) {
+		customYAML := []byte(`routes:
+  - name: users
+    prefix: /api/v1/users
+    service: users-svc
+`)
+		childBindings := map[string]any{
+			"server": map[string]any{"listen": "127.0.0.1:18080"},
+			"routes": []any{
+				map[string]any{
+					"name":         "profile",
+					"prefix":       "/api/v1/users/profile",
+					"strip_prefix": true,
+					"service":      "profile-svc",
+				},
+			},
+		}
+		if _, err := mergeGatewayConfig(customYAML, childBindings, &Gateway{Enabled: true}); err == nil || !strings.Contains(err.Error(), "declare the route") {
+			t.Fatalf("expected explicit child route error, got %v", err)
+		}
+	})
+
+	t.Run("sibling gateway v1.0 example is replaced by stack bindings", func(t *testing.T) {
+		examplePath := filepath.Join("..", "..", "..", "gateway", "gateway.yaml")
+		exampleBytes, err := os.ReadFile(examplePath)
+		if err != nil {
+			t.Skip("standalone checkout; sibling gateway/gateway.yaml not present")
+		}
+		merged, err := mergeGatewayConfig(exampleBytes, cloneAnyMap(bindings), &Gateway{Enabled: true})
+		if err != nil {
+			t.Fatalf("mergeGatewayConfig on default v1.0 example failed: %v", err)
+		}
+		if _, hasExampleAuth := merged["auth_schemes"]; hasExampleAuth {
+			t.Fatalf("expected default example gateway.yaml to be replaced by stack bindings, got auth_schemes in %v", merged)
+		}
+		routes, _ := merged["routes"].([]any)
+		if len(routes) != 1 {
+			t.Fatalf("expected 1 synthesized stack route, got %d", len(routes))
+		}
+	})
+}
+
+func cloneAnyMap(src map[string]any) map[string]any {
+	out := make(map[string]any, len(src))
+	for k, v := range src {
+		out[k] = v
 	}
-	if _, hasExampleAuth := merged["auth_schemes"]; hasExampleAuth {
-		t.Fatalf("expected default example gateway.yaml to be replaced by stack bindings, got auth_schemes in %v", merged)
-	}
-	routes, _ := merged["routes"].([]any)
-	if len(routes) != 1 {
-		t.Fatalf("expected 1 synthesized stack route, got %d", len(routes))
-	}
+	return out
 }
 
 func TestWriteInfraComposeOptionalManagerUI(t *testing.T) {
