@@ -278,10 +278,39 @@ func PlanAdd(ctx context.Context, root string, requested []string) (ChangeSet, e
 		}
 	}
 	var automatic map[string]File
+	manualTestSkip := map[string]bool{}
 	if helloUnavailable && needsBusinessBinding(originals, targets, p.Module) {
 		automatic, err = independentBindings(pack, installed, originals, c.Added)
 		if err != nil {
 			return c, err
+		}
+		// Any package whose newly added non-test .go files are all deferred to manual binding
+		// (e.g. internal/infrastructure/migration/migration.go) must not receive orphan whitebox tests.
+		manualDirs := map[string]bool{}
+		keptDirs := map[string]bool{}
+		for k, f := range targets {
+			if !strings.HasSuffix(k, ".go") || strings.HasSuffix(k, "_test.go") {
+				continue
+			}
+			d := path.Dir(k)
+			if _, inOrig := originals[k]; inOrig {
+				keptDirs[d] = true
+				continue
+			}
+			if businessBinding(k, f.Data, p.Module) {
+				if _, inAuto := automatic[k]; !inAuto {
+					manualDirs[d] = true
+					continue
+				}
+			}
+			keptDirs[d] = true
+		}
+		for k := range targets {
+			if strings.HasSuffix(k, "_test.go") && manualDirs[path.Dir(k)] && !keptDirs[path.Dir(k)] {
+				if _, inAuto := automatic[k]; !inAuto {
+					manualTestSkip[k] = true
+				}
+			}
 		}
 	}
 	if helloChanged {
@@ -314,7 +343,7 @@ func PlanAdd(ctx context.Context, root string, requested []string) (ChangeSet, e
 		if privateInput(k) {
 			return c, fmt.Errorf("template attempts to modify private project path %s", k)
 		}
-		if automatic != nil && (businessBinding(k, after.Data, p.Module) ||
+		if automatic != nil && (businessBinding(k, after.Data, p.Module) || manualTestSkip[k] ||
 			strings.HasPrefix(k, "internal/di/") && !strings.HasPrefix(k, "internal/di/provider/") ||
 			strings.HasPrefix(k, "cmd/app/") || !c.apiModule && strings.HasPrefix(k, "api/buf")) {
 			binding, exists := automatic[k]
