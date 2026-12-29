@@ -79,6 +79,7 @@ func planUpgradeTo(ctx context.Context, root string, newPack *Pack) (ChangeSet, 
 	}
 
 	var conflicts []error
+	failedPaths := map[string]bool{}
 	for _, k := range slices.Sorted(maps.Keys(paths)) {
 		if err := ctx.Err(); err != nil {
 			return c, err
@@ -165,6 +166,7 @@ func planUpgradeTo(ctx context.Context, root string, newPack *Pack) (ChangeSet, 
 				}
 				if err != nil {
 					conflicts = append(conflicts, fmt.Errorf("%s: %w", k, err))
+					failedPaths[k] = true
 					continue
 				}
 				if crlf {
@@ -183,15 +185,16 @@ func planUpgradeTo(ctx context.Context, root string, newPack *Pack) (ChangeSet, 
 			c.files[k] = replacement{k, actual, next}
 		}
 	}
-	// Migrate legacy goairix module add / customized gRPC service adapters from rpc/metadata (v0.x)
-	// to rpc/naming (v1.x) when upgrading a grpc-server project onto rpc v1+.
-	if upgraded.Has("grpc-server") && targetUsesRPCV1(targets["go.mod"].Data) {
-		serviceFiles, err := listGRPCServiceFiles(dir)
+	// Migrate legacy v0.x goairix/rpc APIs (rpc/metadata -> rpc/naming, rpc/config +
+	// rpc.NewLocalServer -> rpc.NewServer) in user-written Go files (adapters, tests, etc.)
+	// when upgrading a project onto rpc v1+.
+	if targetUsesRPCV1(targets["go.mod"].Data) {
+		projectFiles, err := listProjectGoFiles(dir)
 		if err != nil {
 			conflicts = append(conflicts, err)
 		} else {
-			for _, rel := range serviceFiles {
-				if _, planned := c.files[rel]; planned {
+			for _, rel := range projectFiles {
+				if _, planned := c.files[rel]; planned || failedPaths[rel] {
 					continue
 				}
 				actual, err := readState(dir, rel)
@@ -203,26 +206,56 @@ func planUpgradeTo(ctx context.Context, root string, newPack *Pack) (ChangeSet, 
 					continue
 				}
 				local, crlf := checkoutText(actual.Data)
-				migrated, changed, unresolved := migrateLegacyGRPCServiceAdapter(rel, local)
-				if len(unresolved) > 0 {
-					conflicts = append(conflicts, fmt.Errorf("%s: cannot auto-migrate legacy %s (%s); migrate to %s manually", rel, legacyRPCMetadataPath, strings.Join(unresolved, "; "), v1RPCNamingPath))
+				cur := local
+				var reasons []string
+				var migratedMetadata, migratedLocalServer bool
+
+				if nextData, changed, unresolved := migrateLegacyGRPCServiceAdapter(rel, cur); len(unresolved) > 0 {
+					reasons = append(reasons, fmt.Sprintf("legacy %s (%s); migrate to %s manually", legacyRPCMetadataPath, strings.Join(unresolved, "; "), v1RPCNamingPath))
+				} else if changed {
+					cur = nextData
+					migratedMetadata = true
+				}
+
+				if nextData, changed, unresolved := migrateLegacyRPCLocalServerFile(rel, cur); len(unresolved) > 0 {
+					reasons = append(reasons, fmt.Sprintf("legacy %s/NewLocalServer (%s); migrate to rpc.NewServer manually", legacyRPCConfigPath, strings.Join(unresolved, "; ")))
+				} else if changed {
+					cur = nextData
+					migratedLocalServer = true
+				}
+
+				if len(reasons) > 0 {
+					conflicts = append(conflicts, fmt.Errorf("%s: cannot auto-migrate %s", rel, strings.Join(reasons, "; ")))
 					continue
 				}
-				if !changed {
+				if !migratedMetadata && !migratedLocalServer {
 					continue
 				}
 				if crlf {
-					migrated = bytes.ReplaceAll(migrated, []byte("\n"), []byte("\r\n"))
+					cur = bytes.ReplaceAll(cur, []byte("\n"), []byte("\r\n"))
 				}
 				c.files[rel] = replacement{
 					Path:   rel,
 					Before: actual,
-					After:  fileState{Present: true, Mode: actual.Mode, Data: migrated},
+					After:  fileState{Present: true, Mode: actual.Mode, Data: cur},
 				}
-				c.Notes = append(c.Notes, locale.Message{
-					En: "Auto-migrated " + rel + " from " + legacyRPCMetadataPath + " to " + v1RPCNamingPath + ".",
-					Zh: "已自动将 " + rel + " 从 " + legacyRPCMetadataPath + " 迁移至 " + v1RPCNamingPath + "。",
-				})
+				switch {
+				case migratedMetadata && migratedLocalServer:
+					c.Notes = append(c.Notes, locale.Message{
+						En: "Auto-migrated " + rel + " from rpc/metadata & rpc/config (NewLocalServer) to rpc/naming & rpc.NewServer.",
+						Zh: "已自动将 " + rel + " 从 rpc/metadata 与 rpc/config（NewLocalServer）迁移至 rpc/naming 与 rpc.NewServer。",
+					})
+				case migratedMetadata:
+					c.Notes = append(c.Notes, locale.Message{
+						En: "Auto-migrated " + rel + " from " + legacyRPCMetadataPath + " to " + v1RPCNamingPath + ".",
+						Zh: "已自动将 " + rel + " 从 " + legacyRPCMetadataPath + " 迁移至 " + v1RPCNamingPath + "。",
+					})
+				case migratedLocalServer:
+					c.Notes = append(c.Notes, locale.Message{
+						En: "Auto-migrated " + rel + " from rpc/config (NewLocalServer) to rpc.NewServer.",
+						Zh: "已自动将 " + rel + " 从 rpc/config（NewLocalServer）迁移至 rpc.NewServer。",
+					})
+				}
 			}
 		}
 	}

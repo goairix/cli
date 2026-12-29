@@ -951,3 +951,205 @@ func (s *AuthService) Metadata(context.Context, *commonv1.MetadataRequest) (*com
 		t.Fatalf("migrated auth.go still contains legacy metadata references:\n%s", out)
 	}
 }
+
+func TestMigrateLegacyRPCLocalServerFile(t *testing.T) {
+	t.Run("migrates passport-style grpc_test.go with aliased rpc/config", func(t *testing.T) {
+		src := `package grpc_test
+
+import (
+	"testing"
+
+	"github.com/goairix/rpc"
+	rpcConfig "github.com/goairix/rpc/config"
+	"github.com/stretchr/testify/require"
+	"go.uber.org/zap"
+
+	"go.xiangxiangdao.com/passport/internal/infrastructure/config"
+	grpcRegistry "go.xiangxiangdao.com/passport/internal/interfaces/grpc"
+	"go.xiangxiangdao.com/passport/internal/interfaces/grpc/service"
+)
+
+func TestServiceRegistry_BindPublishesAuthAndSmsV1(t *testing.T) {
+	cfg := &config.Config{
+		App: config.AppConfig{
+			Name:        "passport",
+			Environment: "development",
+		},
+	}
+	authSrv := service.NewAuthService(nil, cfg, zap.NewNop())
+	smsSrv := service.NewSmsService(nil, cfg, zap.NewNop())
+	registry := grpcRegistry.NewServiceRegistry(authSrv, smsSrv)
+
+	srv := rpc.NewLocalServer(&rpcConfig.ServerConfig{ServiceAddr: "127.0.0.1:0"})
+	t.Cleanup(func() {
+		_ = srv.Shutdown(t.Context())
+	})
+
+	metas, err := registry.Bind(srv)
+	require.NoError(t, err)
+	require.Len(t, metas, 2)
+	require.Equal(t, "passport.v1.AuthService", metas[0].ServiceName)
+	require.Equal(t, "passport.v1.SmsService", metas[1].ServiceName)
+}
+`
+		got, changed, unresolved := migrateLegacyRPCLocalServerFile("internal/interfaces/grpc/grpc_test.go", []byte(src))
+		if !changed || len(unresolved) > 0 {
+			t.Fatalf("expected migration to succeed, changed=%v unresolved=%v\n%s", changed, unresolved, got)
+		}
+		out := string(got)
+		if _, err := parser.ParseFile(token.NewFileSet(), "grpc_test.go", out, parser.ParseComments); err != nil {
+			t.Fatalf("migrated grpc_test.go failed to parse: %v\n%s", err, out)
+		}
+		if strings.Contains(out, "rpc/config") || strings.Contains(out, "NewLocalServer") || strings.Contains(out, "rpcConfig") {
+			t.Fatalf("migrated grpc_test.go still contains legacy rpc/config or NewLocalServer:\n%s", out)
+		}
+		for _, want := range []string{
+			`srv, srvErr := rpc.NewServer(rpc.WithAddress("127.0.0.1:0"))`,
+			"if srvErr != nil {\n\t\tt.Fatal(srvErr)\n\t}",
+			`require.Equal(t, "passport.v1.AuthService", metas[0].ServiceName)`,
+		} {
+			if !strings.Contains(out, want) {
+				t.Errorf("migrated grpc_test.go missing %q:\n%s", want, out)
+			}
+		}
+	})
+
+	t.Run("migrates nil config, reflection, subtest, assignment, and helper returning error", func(t *testing.T) {
+		src := `package grpc_test
+
+import (
+	"testing"
+
+	"github.com/goairix/rpc"
+	rpcConfig "github.com/goairix/rpc/config"
+)
+
+func newHelperServer() (rpc.LocalServer, error) {
+	srv := rpc.NewLocalServer(&rpcConfig.ServerConfig{
+		ServiceAddr:       "127.0.0.1:0",
+		ServiceReflection: true,
+	})
+	return srv, nil
+}
+
+func TestSubtests(t *testing.T) {
+	t.Run("nil", func(t *testing.T) {
+		var srv rpc.LocalServer
+		srv = rpc.NewLocalServer(nil)
+		_ = srv
+	})
+	t.Run("closure", func(t *testing.T) {
+		makeSrv := func() rpc.LocalServer {
+			s := rpc.NewLocalServer(nil)
+			return s
+		}
+		_ = makeSrv()
+	})
+}
+`
+		got, changed, unresolved := migrateLegacyRPCLocalServerFile("grpc_test.go", []byte(src))
+		if !changed || len(unresolved) > 0 {
+			t.Fatalf("expected migration to succeed, changed=%v unresolved=%v\n%s", changed, unresolved, got)
+		}
+		out := string(got)
+		if _, err := parser.ParseFile(token.NewFileSet(), "grpc_test.go", out, parser.ParseComments); err != nil {
+			t.Fatalf("migrated grpc_test.go failed to parse: %v\n%s", err, out)
+		}
+		if strings.Contains(out, "rpc/config") || strings.Contains(out, "LocalServer") {
+			t.Fatalf("migrated grpc_test.go still contains legacy symbols:\n%s", out)
+		}
+		for _, want := range []string{
+			"func newHelperServer() (rpc.Server, error)",
+			`srv, srvErr := rpc.NewServer(rpc.WithAddress("127.0.0.1:0"), rpc.WithReflection(true))`,
+			"return nil, srvErr",
+			"var srv rpc.Server",
+			"var srvErr error",
+			"srv, srvErr = rpc.NewServer()",
+			"makeSrv := func() rpc.Server",
+			"s, srvErr := rpc.NewServer()",
+		} {
+			if !strings.Contains(out, want) {
+				t.Errorf("migrated grpc_test.go missing %q:\n%s", want, out)
+			}
+		}
+	})
+
+	t.Run("rejects unsupported ServerConfig fields instead of silently dropping them", func(t *testing.T) {
+		src := `package grpc_test
+
+import (
+	"testing"
+
+	"github.com/goairix/rpc"
+	rpcConfig "github.com/goairix/rpc/config"
+)
+
+func TestUnsupported(t *testing.T) {
+	srv := rpc.NewLocalServer(&rpcConfig.ServerConfig{
+		ServiceAddr:           "127.0.0.1:0",
+		OtelCollectorEndpoint: "127.0.0.1:4317",
+		EtcdConfig:            rpcConfig.EtcdConfig{Endpoints: []string{"127.0.0.1:2379"}},
+	})
+	_ = srv
+}
+`
+		got, changed, unresolved := migrateLegacyRPCLocalServerFile("grpc_test.go", []byte(src))
+		if changed || len(unresolved) == 0 {
+			t.Fatalf("expected unresolved conflict for OtelCollectorEndpoint/EtcdConfig, changed=%v unresolved=%v\n%s", changed, unresolved, got)
+		}
+		if string(got) != src {
+			t.Fatal("expected source to remain unchanged on unresolved migration")
+		}
+	})
+}
+
+func TestUpgradeAutoMigratesLegacyGRPCTestFile(t *testing.T) {
+	oldPack, err := readPack(legacy030Archive, TemplateLock{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	projectDir := t.TempDir()
+	proj, err := NewProject(oldPack, "demo", "example.com/team/demo", []string{"grpc-server", "health"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	files, err := oldPack.Render(proj)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for rel, f := range files {
+		full := filepath.Join(projectDir, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, f.Data, f.Mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Simulate a user-written gRPC test file with CRLF endings using legacy rpc/config + NewLocalServer.
+	testFile := "package grpc_test\r\n\r\nimport (\r\n\t\"testing\"\r\n\r\n\t\"github.com/goairix/rpc\"\r\n\trpcConfig \"github.com/goairix/rpc/config\"\r\n)\r\n\r\nfunc TestBind(t *testing.T) {\r\n\tsrv := rpc.NewLocalServer(&rpcConfig.ServerConfig{ServiceAddr: \"127.0.0.1:0\"})\r\n\t_ = srv\r\n}\r\n"
+	testPath := filepath.Join(projectDir, "internal", "interfaces", "grpc", "grpc_test.go")
+	if err := os.WriteFile(testPath, []byte(testFile), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	changes, err := PlanUpgrade(t.Context(), projectDir)
+	if err != nil {
+		t.Fatalf("PlanUpgrade failed: %v", err)
+	}
+	rep, ok := changes.files["internal/interfaces/grpc/grpc_test.go"]
+	if !ok {
+		t.Fatal("expected internal/interfaces/grpc/grpc_test.go in upgrade ChangeSet")
+	}
+	after := string(rep.After.Data)
+	if !strings.Contains(after, "\r\n") {
+		t.Fatalf("expected CRLF endings preserved in grpc_test.go:\n%q", after)
+	}
+	if strings.Contains(after, "rpc/config") || strings.Contains(after, "NewLocalServer") {
+		t.Fatalf("expected legacy rpc/config and NewLocalServer removed:\n%s", after)
+	}
+	if !strings.Contains(after, `rpc.NewServer(rpc.WithAddress("127.0.0.1:0"))`) {
+		t.Fatalf("expected rpc.NewServer(rpc.WithAddress(...)) in migrated grpc_test.go:\n%s", after)
+	}
+}
