@@ -120,7 +120,7 @@ func (s *ProductService) RegisterMetadata() metadata.ServiceRegisterMetadata { r
 	}
 
 	// 2. Apply upgrade end-to-end (runs buf, wire, go mod tidy, go build ./..., go test ./...).
-	run(root, bin, "upgrade")
+	run(root, bin, "upgrade", "--yes")
 
 	// 3. Verify the upgraded service passes `go test -race ./...` including lifecycle, health probes, and migration lock tests.
 	run(root, "go", "test", "-race", "-count=1", "./...")
